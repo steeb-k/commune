@@ -266,3 +266,12 @@ server still running.
 
 This is where to confirm that a report Commune sent actually arrived, and that
 the reason travelled with it.
+
+## Running the desktop where nobody is looking
+
+`testing/headless/` starts the development build in a headless compositor with
+its own session bus, keyring and data folders, and drives it through AT-SPI, a
+virtual pointer and screenshots. It is how the desktop half of
+`doc/media-saving.md` was run on 17 December 2026 without touching the desktop
+of the person at the machine. Its `README.md` has the commands and the five
+things that had to be found out the hard way.

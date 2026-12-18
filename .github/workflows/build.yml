@@ -284,6 +284,13 @@ jobs:
           flatpak remote-add --if-not-exists --system flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak remotes --system
 
+      # The action runs flatpak-builder under `xvfb-run`, and the runtime
+      # image stopped carrying it: every nightly from 13 December 2026 failed
+      # here with "Unable to locate executable file: xvfb-run". The image is
+      # a rolling tag, so ask rather than assume either way.
+      - name: Make sure xvfb-run exists
+        run: command -v xvfb-run || dnf -y install xorg-x11-server-Xvfb
+
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: io.github.steeb_k.Commune-${{ matrix.arch }}.flatpak

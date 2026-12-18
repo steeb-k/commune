@@ -61,6 +61,13 @@ class CommuneState(context: Context) {
     private val appContext = context.applicationContext
     private val notifier = Notifier(appContext) { app }
 
+    /// Where saved media goes, and the saving of new media on its own.
+    val mediaSaver = MediaSaver(appContext) { app }
+
+    /// The saves of whole rooms, which run in the background and carry on
+    /// across restarts.
+    val saveJobs = MediaSaveJobs(appContext, { app }, mediaSaver)
+
     /// The rooms offered on other apps' share sheets; lazily, since it
     /// needs the core.
     private val shareShortcuts by lazy { ShareShortcuts(appContext, app) }
@@ -72,6 +79,9 @@ class CommuneState(context: Context) {
         set(value) {
             field = value
             notifier.visibleRoomId = if (value) openRoom?.roomId else null
+            // A window is what allows the save service to be raised, if a
+            // background start of the process could not.
+            if (value) saveJobs.wake()
             // Coming to the front over the room history reads it, as the
             // GTK history sends its receipts when its window turns active.
             if (value) markReadIfActive()
@@ -172,6 +182,8 @@ class CommuneState(context: Context) {
     /// The room-list bridge. The core binds a listener to one session, so
     /// it must be re-armed whenever a new session replaces an old one —
     /// after a fresh login, not just at startup.
+    private var savesWoken = false
+
     private val roomListListener = object : RoomListListener {
         override fun onUpdate(rooms: List<FfiRoom>) {
             main.post {
@@ -194,6 +206,13 @@ class CommuneState(context: Context) {
                 notifier.enabled = settings?.notificationsEnabled != false
                 notifier.update(rooms)
                 shareShortcuts.update(rooms)
+                mediaSaver.onRooms(rooms)
+                // The session is ready, so a save that was cut off by the
+                // last end of the process can carry on.
+                if (!savesWoken) {
+                    savesWoken = true
+                    saveJobs.wake()
+                }
             }
         }
     }
@@ -1007,10 +1026,11 @@ class CommuneState(context: Context) {
                 } catch (_: Exception) {
                     null
                 }
-                val saved = path != null && saveToDownloads(path, event.body, null)
+                val saved = path != null &&
+                    mediaSaver.save(path, event.body, null, event.eventId)
                 endSave()
                 if (saved) {
-                    toast("Saved to Downloads")
+                    toast("Saved to ${mediaSaver.folderLabel}")
                 } else {
                     toast("Could not save the file")
                 }
@@ -1018,10 +1038,11 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// Where a save to Downloads stands: how many files are done, how
-    /// many there are, and which one is being fetched. Null when nothing
-    /// is saving. A single file counts as one of one, and its bar moves
-    /// without a fraction, so a long fetch is visibly alive.
+    /// Where a save stands: how many files are done, how many there are,
+    /// and which one is being fetched. Null when nothing is saving. A
+    /// single file counts as one of one, and its bar moves without a
+    /// fraction, so a long fetch is visibly alive. A whole room is not
+    /// saved through this: that is a job in `saveJobs`.
     data class SaveProgress(val done: Int, val total: Int, val name: String)
 
     var saveProgress by mutableStateOf<SaveProgress?>(null)
@@ -1302,8 +1323,8 @@ class CommuneState(context: Context) {
         thread { runBlocking { try { app.retrySends() } catch (_: Exception) {} } }
     }
 
-    /// Save the given history events into the device's Downloads, fetching
-    /// any that are not cached yet. Calls back with how many were saved.
+    /// Save the given history events into the save folder, fetching any
+    /// that are not cached yet. Calls back with how many were saved.
     fun downloadHistoryEvents(events: List<FfiHistoryEvent>, onDone: (Int) -> Unit) {
         val room = openRoom ?: return
         thread {
@@ -1318,43 +1339,14 @@ class CommuneState(context: Context) {
                     } catch (_: Exception) {
                         null
                     } ?: continue
-                    if (saveToDownloads(path, event.body, event.mimeType)) saved += 1
+                    if (mediaSaver.save(path, event.body, event.mimeType, event.eventId)) {
+                        saved += 1
+                    }
                 }
             }
             endSave()
             main.post { onDone(saved) }
         }
-    }
-
-    /// Copy one media file into MediaStore's Downloads collection — the
-    /// scoped-storage way, no permission needed on our minSdk.
-    private fun saveToDownloads(path: String, name: String, mime: String?): Boolean = try {
-        val values = android.content.ContentValues().apply {
-            put(
-                android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
-                name.ifBlank { "commune-media" },
-            )
-            mime?.let { put(android.provider.MediaStore.MediaColumns.MIME_TYPE, it) }
-            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val resolver = appContext.contentResolver
-        val uri = resolver.insert(
-            android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            values,
-        )
-        if (uri == null) {
-            false
-        } else {
-            resolver.openOutputStream(uri)!!.use { out ->
-                java.io.File(path).inputStream().use { it.copyTo(out) }
-            }
-            values.clear()
-            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            true
-        }
-    } catch (_: Exception) {
-        false
     }
 
     // How notifications arrive: UnifiedPush (ntfy) preferred, the
@@ -1797,6 +1789,8 @@ class CommuneState(context: Context) {
     /// Log out: pusher first (its removal needs the access token that
     /// logout invalidates), then the session, then back to the login page.
     fun logout() {
+        // They name rooms of the session that is about to go.
+        saveJobs.cancelAll()
         thread {
             runBlocking {
                 PushManager.endpoint(appContext)?.let { endpoint ->
@@ -2117,7 +2111,12 @@ class CommuneState(context: Context) {
                     dir.mkdirs()
                     val file = java.io.File(dir, "commune-keys.txt")
                     app.exportRoomKeys(file.absolutePath, passphrase)
-                    if (!saveToDownloads(file.absolutePath, "commune-keys.txt", "text/plain")) {
+                    if (!mediaSaver.saveToDownloads(
+                            file.absolutePath,
+                            "commune-keys.txt",
+                            "text/plain",
+                        )
+                    ) {
                         throw RuntimeException("Could not write to Downloads")
                     }
                     file.delete()

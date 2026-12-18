@@ -11,7 +11,7 @@
 
 use matrix_sdk::room::MessagesOptions;
 use ruma::{
-    OwnedEventId, UInt,
+    MilliSecondsSinceUnixEpoch, OwnedEventId, UInt,
     api::client::filter::{RoomEventFilter, UrlFilter},
     assign,
     events::{
@@ -20,7 +20,14 @@ use ruma::{
     },
 };
 
-use crate::{UserFacingError, matrix::original_message_event_from_raw, spawn_tokio};
+use crate::{
+    UserFacingError,
+    matrix::{
+        media::{MediaExportError, MediaMessage},
+        original_message_event_from_raw,
+    },
+    spawn_tokio,
+};
 
 /// The number of events requested per page, as the application requests
 /// them.
@@ -107,6 +114,82 @@ impl MediaHistoryEvent {
     pub fn kind(&self) -> MediaHistoryKind {
         self.kind
     }
+
+    /// The name of the file this event carries: its `filename`, or its
+    /// body when no filename travelled.
+    #[must_use]
+    pub fn file_name(&self) -> &str {
+        match &self.event.content.msgtype {
+            MessageType::Image(c) => c.filename(),
+            MessageType::Video(c) => c.filename(),
+            MessageType::Audio(c) => c.filename(),
+            MessageType::File(c) => c.filename(),
+            // Only the four kinds above make a history event.
+            _ => self.event.content.body(),
+        }
+    }
+
+    /// The time the sender's homeserver gave this event, in milliseconds
+    /// since the Unix epoch.
+    #[must_use]
+    pub fn timestamp(&self) -> u64 {
+        self.event.origin_server_ts.0.into()
+    }
+}
+
+/// Load one page of the room's media history, asking the homeserver for
+/// `limit` events — what [`super::Room::media_history_page_sized`] does,
+/// for a caller that holds the SDK's room rather than ours.
+pub async fn page_of(
+    matrix_room: &matrix_sdk::room::Room,
+    from: Option<&str>,
+    limit: u32,
+) -> Result<MediaHistoryPage, MediaHistoryError> {
+    let is_encrypted = matrix_room.encryption_state().is_encrypted();
+    load_page(matrix_room, is_encrypted, from, Some(limit)).await
+}
+
+/// The room's media sent at or after the given time — what
+/// [`super::Room::media_history_since`] does, for a caller that holds the
+/// SDK's room rather than ours.
+pub async fn since_of(
+    matrix_room: &matrix_sdk::room::Room,
+    since: MilliSecondsSinceUnixEpoch,
+) -> Result<Vec<MediaHistoryEvent>, MediaHistoryError> {
+    let is_encrypted = matrix_room.encryption_state().is_encrypted();
+    load_since(matrix_room, is_encrypted, since).await
+}
+
+/// Fetch the media of the given event of the room into a file for saving
+/// elsewhere; see [`crate::matrix::media::fetch_media_for_export`] for
+/// what the two halves of the answer are.
+///
+/// The event is fetched again by its ID — from the store when it is
+/// there — because a save of a whole room keeps a list of IDs on disk,
+/// not events in memory.
+pub async fn fetch_for_export(
+    matrix_room: &matrix_sdk::room::Room,
+    event_id: &ruma::EventId,
+) -> Result<(std::path::PathBuf, bool), MediaExportError> {
+    let room = matrix_room.clone();
+    let owned_id = event_id.to_owned();
+    let event = spawn_tokio!(async move { room.event(&owned_id, None).await })
+        .await
+        .expect("task was not aborted")
+        .map_err(|fetch_error| MediaExportError::from_sdk(&fetch_error))?;
+
+    let Some(message) = original_message_event_from_raw(event.raw()) else {
+        return Err(MediaExportError::Gone(
+            "The message could not be read".to_owned(),
+        ));
+    };
+    let Some(media) = MediaMessage::from_message(&message.content.msgtype) else {
+        return Err(MediaExportError::Gone(
+            "The message carries no file".to_owned(),
+        ));
+    };
+
+    media.into_export_file(&matrix_room.client()).await
 }
 
 /// One page of the media history.
@@ -122,11 +205,94 @@ pub struct MediaHistoryPage {
 
 /// Load one page of the media history of the given room, going backwards
 /// from the given token, or from the end of the room without one.
+///
+/// `limit` is how many events to ask the homeserver for; without one it
+/// is the application's viewer page.
 pub(super) async fn load_page(
     matrix_room: &matrix_sdk::room::Room,
     is_encrypted: bool,
     from: Option<&str>,
+    limit: Option<u32>,
 ) -> Result<MediaHistoryPage, MediaHistoryError> {
+    let limit = limit.unwrap_or(PAGE_SIZE);
+    let response = request(matrix_room, is_encrypted, from, limit).await?;
+
+    let events = response
+        .chunk
+        .iter()
+        .filter_map(|event| MediaHistoryEvent::try_new(event.raw()))
+        .collect();
+
+    Ok(MediaHistoryPage {
+        events,
+        end: response.end,
+    })
+}
+
+/// The number of events requested per page while looking for what is new.
+///
+/// Larger than a viewer's page: nothing is drawn from this, and in an
+/// encrypted room every message counts against it, not only the media.
+const SINCE_PAGE_SIZE: u32 = 50;
+
+/// How many pages [`load_since`] reads before it gives up on reaching the
+/// given time, so a room that was busy for months costs a bounded number
+/// of requests.
+const SINCE_MAX_PAGES: usize = 20;
+
+/// Load the media events of the given room that were sent at or after the
+/// given time, newest first.
+///
+/// Walks backward from the end of the room and stops at the first page
+/// that reaches past `since` — judged on every event the homeserver
+/// returned, not only the media, so a quiet stretch costs one request.
+/// This has no counterpart in the application: it is what saving new
+/// media automatically asks for, and a viewer never does.
+pub(super) async fn load_since(
+    matrix_room: &matrix_sdk::room::Room,
+    is_encrypted: bool,
+    since: MilliSecondsSinceUnixEpoch,
+) -> Result<Vec<MediaHistoryEvent>, MediaHistoryError> {
+    let mut events = Vec::new();
+    let mut from = None;
+
+    for _ in 0..SINCE_MAX_PAGES {
+        let response = request(matrix_room, is_encrypted, from.as_deref(), SINCE_PAGE_SIZE).await?;
+
+        let mut reached_past = false;
+        for event in &response.chunk {
+            let raw = event.raw();
+            let is_older = raw
+                .get_field::<MilliSecondsSinceUnixEpoch>("origin_server_ts")
+                .ok()
+                .flatten()
+                .is_some_and(|timestamp| timestamp < since);
+
+            if is_older {
+                reached_past = true;
+            } else if let Some(event) = MediaHistoryEvent::try_new(raw) {
+                events.push(event);
+            }
+        }
+
+        if reached_past || response.end.is_none() {
+            break;
+        }
+        from = response.end;
+    }
+
+    Ok(events)
+}
+
+/// Request one page of the room's messages that can carry media, going
+/// backwards from the given token, or from the end of the room without
+/// one.
+async fn request(
+    matrix_room: &matrix_sdk::room::Room,
+    is_encrypted: bool,
+    from: Option<&str>,
+    limit: u32,
+) -> Result<matrix_sdk::room::Messages, MediaHistoryError> {
     let matrix_room = matrix_room.clone();
     let from = from.map(ToOwned::to_owned);
 
@@ -149,26 +315,15 @@ pub(super) async fn load_page(
             })
         };
         let options = assign!(MessagesOptions::backward().from(from.as_deref()), {
-            limit: UInt::from(PAGE_SIZE),
+            limit: UInt::from(limit),
             filter,
         });
 
         matrix_room.messages(options).await
     });
 
-    let response = handle
+    Ok(handle
         .await
         .expect("task was not aborted")
-        .map_err(Box::new)?;
-
-    let events = response
-        .chunk
-        .iter()
-        .filter_map(|event| MediaHistoryEvent::try_new(event.raw()))
-        .collect();
-
-    Ok(MediaHistoryPage {
-        events,
-        end: response.end,
-    })
+        .map_err(Box::new)?)
 }

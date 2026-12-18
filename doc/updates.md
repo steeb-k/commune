@@ -650,6 +650,17 @@ genuinely does not matter for what is being tested.
 
 ## What has not been seen working
 
+**The nightly failed every week from 15 November to 13 December 2026**, and
+nobody was looking. Two causes, found on 17 December:
+
+* The macOS universal job is refused by Apple's notary service with 403, "A
+  required agreement is missing or has expired". Nothing in this repository
+  can fix that: the account holder accepts the agreement on Apple's developer
+  site. Until then a tag pushed for a release fails in the same job.
+* From 13 December both Flatpak jobs fail with "Unable to locate executable
+  file: xvfb-run" — the runtime image, a rolling tag, dropped it. `build.yml`
+  now installs it when it is missing. That step has not been seen to run.
+
 Kept honest rather than hopeful. Ticked off as each one actually runs.
 
 **Run, on 12 September 2026.** The gate, the Android APK, the Flatpak bundle,

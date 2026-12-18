@@ -122,7 +122,8 @@ pub use self::{
         SearchError, SearchResult, ServerAclError, ServerNotice, TargetRoomCategory, ThreadList,
         ThreadListError, Timeline, TimelineError, TimelineFocusKind, UpgradeInfo, acls_are_equal,
         add_room_to_space, check_acl, check_upload_size, cmp_room_versions, compose_message,
-        compute_join_rule, emoticon_plain, parent_spaces, remove_room_from_space, unrestricted_acl,
+        compute_join_rule, emoticon_plain, media_history, parent_spaces, remove_room_from_space,
+        unrestricted_acl,
     },
     room_list::{DirectChatError, JoinError, RoomList, RoomMetainfo},
     security::{
@@ -296,6 +297,8 @@ struct SessionInner {
     notifications_settings: std::sync::OnceLock<NotificationsSettings>,
     /// The image packs available to this account, built on first use.
     image_packs: std::sync::OnceLock<ImagePacks>,
+    /// The saving of media to a folder, built on first use.
+    media_saver: std::sync::OnceLock<crate::media_save::MediaSaver>,
     /// The account's other sessions.
     user_sessions: std::sync::OnceLock<UserSessions>,
     /// The security of this session, built on first use.
@@ -378,6 +381,7 @@ impl Session {
             remote_cache: std::sync::OnceLock::new(),
             notifications_settings: std::sync::OnceLock::new(),
             image_packs: std::sync::OnceLock::new(),
+            media_saver: std::sync::OnceLock::new(),
             user_sessions: std::sync::OnceLock::new(),
             security: std::sync::OnceLock::new(),
             verification_list: std::sync::OnceLock::new(),
@@ -675,6 +679,32 @@ impl Session {
             let packs = ImagePacks::new(self.downgrade());
             image_packs::spawn_load(&packs);
             packs
+        })
+    }
+
+    /// The saving of this session's media to a folder: the folder, the
+    /// saves of whole rooms and the saving of new media as it arrives.
+    ///
+    /// Built on first use, which is also what carries on a save the last
+    /// run was closed over and starts looking for new media — so the
+    /// embedder asks for it once the session is ready, not only when a
+    /// window that shows it opens. This has no counterpart in the
+    /// application's own session; see `doc/media-saving.md`.
+    #[must_use]
+    pub fn media_saver(&self) -> &crate::media_save::MediaSaver {
+        self.inner.media_saver.get_or_init(|| {
+            let dir = crate::paths::DataType::Persistent
+                .dir_path()
+                .join("media-save")
+                .join(self.session_id());
+            let saver = crate::media_save::MediaSaver::new(
+                self.client(),
+                dir,
+                crate::media_save::default_folder(),
+            );
+            saver.start();
+            crate::media_save::spawn_sweeps(&saver, self.downgrade());
+            saver
         })
     }
 
@@ -1298,6 +1328,10 @@ impl SessionInner {
             .take()
         {
             handle.abort();
+        }
+        // The saves name rooms that are no longer there to be fetched.
+        if let Some(saver) = self.media_saver.get() {
+            saver.cancel_all();
         }
         self.settings.delete();
         self.info.clone().delete().await;

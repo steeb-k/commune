@@ -107,6 +107,23 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
     }
   }
 
+  Adw.PreferencesGroup {
+    Adw.ComboRow save_media_row {
+      title: _("Save New Media");
+      subtitle: _("Save the pictures and videos other people send here to the save folder as they arrive");
+
+      model: Gtk.StringList {
+        strings [
+          _("Default"),
+          _("Always"),
+          _("Never"),
+        ]
+      };
+
+      notify::selected => $save_media_changed() swapped;
+    }
+  }
+
   Adw.PreferencesGroup notifications {
     title: _("Notifications");
     description: _("Which messages trigger notifications in this room");

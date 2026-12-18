@@ -1,8 +1,10 @@
 // The media history pages under room details — the GTK history viewers:
 // Media is a grid of thumbnails, Files and Audio are lists. All three
 // walk the room backward as the user scrolls. Long-pressing enters
-// selection mode, where a save button copies the picks into the
-// device's Downloads — an Android-first addition, not in the GTK app.
+// selection mode, where a save button copies the picks into the save
+// folder, and with nothing selected the same button saves the whole
+// page's kind from the whole room as a background job — Android-first
+// additions, not in the GTK app; see doc/media-saving.md.
 package io.github.steeb_k.commune.ui
 
 import android.widget.Toast
@@ -28,7 +30,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -65,7 +69,16 @@ private val WHEN = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 @Composable
 fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
     var selected by remember { mutableStateOf(setOf<String>()) }
+    var saveAllOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val folder = state.mediaSaver.folderLabel
+    val roomId = state.openRoom?.roomId
+    val roomJobs = state.saveJobs.jobs.filter { it.roomId == roomId && it.kind == kind }
+    val noun = when (kind) {
+        FfiHistoryKind.MEDIA -> "picture and video"
+        FfiHistoryKind.FILE -> "file"
+        FfiHistoryKind.AUDIO -> "audio file"
+    }
 
     val toggle: (String) -> Unit = { eventId ->
         selected = if (eventId in selected) selected - eventId else selected + eventId
@@ -89,7 +102,19 @@ fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
                         FfiHistoryKind.AUDIO -> "Audio"
                     },
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
                 )
+                if (state.historyEvents.isNotEmpty() && roomJobs.none {
+                        it.phase != io.github.steeb_k.commune.MediaSaveJobs.Phase.DONE
+                    }
+                ) {
+                    IconButton(onClick = { saveAllOpen = true }) {
+                        Icon(
+                            painterResource(R.drawable.ic_save_symbolic),
+                            contentDescription = "Save all to $folder",
+                        )
+                    }
+                }
             } else {
                 IconButton(onClick = { selected = emptySet() }) {
                     Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
@@ -105,21 +130,51 @@ fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
                     state.downloadHistoryEvents(picks) { saved ->
                         Toast.makeText(
                             context,
-                            if (saved == 1) "Saved 1 file to Downloads"
-                            else "Saved $saved files to Downloads",
+                            if (saved == 1) "Saved 1 file to $folder"
+                            else "Saved $saved files to $folder",
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
                 }) {
                     Icon(
                         painterResource(R.drawable.ic_save_symbolic),
-                        contentDescription = "Save to Downloads",
+                        contentDescription = "Save to $folder",
                     )
                 }
             }
         }
 
+        if (saveAllOpen) {
+            AlertDialog(
+                onDismissRequest = { saveAllOpen = false },
+                title = { Text("Save Everything?") },
+                text = {
+                    Text(
+                        "Every $noun this room has ever held is saved to $folder. " +
+                            "Anything already saved is skipped. It runs in the " +
+                            "background and carries on if the connection drops or the " +
+                            "app is closed; its progress is here, in the notification " +
+                            "and in Account Settings, where it can be paused or stopped."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        saveAllOpen = false
+                        state.openRoom?.let { room ->
+                            state.saveJobs.enqueue(room.roomId, roomName(room), kind)
+                        }
+                    }) { Text("Save All") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { saveAllOpen = false }) { Text("Cancel") }
+                },
+            )
+        }
+
         SaveProgressBar(state)
+        for (job in roomJobs) {
+            SaveJobRow(state.saveJobs, job, showRoom = false)
+        }
         when {
             state.historyEvents.isEmpty() && state.historyBusy ->
                 LoadingFace(modifier = Modifier.fillMaxSize())

@@ -1570,3 +1570,107 @@ from a room with nothing unread and nothing in the shade.
       after the shot the "Send File?" preview shows it; sending puts the
       photo in the room. Rotating the phone inside the camera still brings
       the shot back, and cancelling the camera sends nothing.
+
+---
+
+## Saving media — 17 December 2026 — `doc/media-saving.md`
+
+Needs two accounts in one room, bob sending pictures from the desktop.
+Entries marked `[x]` were seen on the emulator on 17 December 2026, driven by
+`adb` against the local homeserver; none of this has been on a phone.
+
+* [x] **The save folder can be chosen.** Account Settings ▸ Media ▸ Save
+      Folder reads Downloads. Change opens the system folder picker; after
+      choosing a folder the row names it and a Reset button appears. Force-stop
+      and reopen the app: the row still names the folder.
+* [ ] **A single save lands in the folder.** Long-press a picture in a room:
+      the sheet's action reads "Save to" and the folder's name, and the file
+      turns up in that folder. After Reset the same action reads Save to
+      Downloads and the file lands there.
+* [x] **Save everything.** Room Details ▸ Media, with nothing selected: a
+      save glyph sits at the end of the header. It asks first; on Save All a
+      row appears under the header — "Listing the room", then "N of total"
+      with a bar, a pause button and a cancel button — and a notification
+      shows the same. At the end the row reads "Saved N files", a
+      notification says so, and every picture and video of the room is in
+      the folder. Run it again: nothing new is written and the result says
+      how many were already saved. Emulator, 17 December 2026, 801 pictures;
+      not yet on a phone.
+* [x] **It waits out a dead connection.** Mid-run, stop the homeserver (or
+      on a phone, walk out of range): the row says the homeserver cannot be
+      reached and counts down to the next try, and no file is written. Bring
+      it back: the job carries on and finishes with nothing saved twice.
+      Emulator, 17 December 2026, by stopping the homeserver.
+* [x] **It survives being killed.** Mid-run, force-stop the app. Open it
+      again and do not open the room: the notification returns and the count
+      carries on from where it was; the folder ends with every file once.
+      Emulator, 17 December 2026.
+* [x] **Pause and resume.** Pause from the row: the count stops, the ongoing
+      notification is replaced by one that says paused and offers Resume.
+      Resume from the row finishes the job. Emulator, 17 December 2026.
+* [ ] **Pause, Cancel and Resume from the notification.** The same three
+      from the notification's own buttons, with the app in the background.
+* [x] **A file the server no longer has is counted, not waited for.** With a
+      few of the room's media deleted on the server, the job finishes and its
+      result says how many could not be fetched. Emulator, 17 December 2026.
+* [ ] **Two rooms queue.** Start Save All in one room, then in another: the
+      second row says nothing is happening yet, the notification says one
+      more room is queued, and it starts when the first ends. Account
+      Settings ▸ Media lists both, each with its room's name.
+* [ ] **Hours, with the screen off.** On the Pixel, a room with thousands of
+      real photos, started and the phone put down: it is still going, or
+      done, when the phone is picked up, and the phone is not hot.
+* [ ] **Only on Wi-Fi holds a job too.** With the switch on, start a job on
+      Wi-Fi and turn Wi-Fi off: the row says it is waiting for Wi-Fi and the
+      count stops; back on Wi-Fi it carries on.
+* [ ] **A selection still saves.** Long-press two cells, press save: the two
+      files land in the folder even if they were saved before.
+* [x] **A room set to Always saves what arrives.** Room Details ▸ Save New
+      Media ▸ Always save; the row reads Always. Bob sends a picture: within
+      a few seconds it is in the folder, with the room open or not. A picture
+      bob sent before the switch is not saved; one alice sends herself is not
+      either. A file or a voice message from bob is not saved.
+* [x] **It catches up.** With the room on Always, force-stop the app, have bob
+      send two pictures, open the app: both land in the folder without the
+      room being opened.
+* [ ] **Every room, and Never.** Turn on Save New Media in Every Room: a
+      room on Default reads "Default (on)" and saves bob's next picture; a
+      room set to Never does not.
+* [ ] **Only on Wi-Fi holds on mobile data.** With Only on Wi-Fi on and the
+      phone on mobile data, bob's picture is not saved; back on Wi-Fi it is
+      saved with the next thing that happens in any room. The emulator's
+      network counts as unmetered and cannot show the first half.
+* [ ] **A folder that went away falls back.** Choose a folder, delete it in
+      the Files app, save a picture: it lands in Downloads, and the Save
+      Folder row turns red and says the folder could not be written to.
+* [ ] **Encrypted rooms.** Repeat "A room set to Always" and "Save
+      everything" in an encrypted room: the saved files open as pictures.
+* [ ] **The push path.** On the Pixel with UnifiedPush and the app asleep,
+      bob sends a picture to an Always room: it is in the folder when the app
+      is next opened at the latest, and possibly before.
+
+## A share is offered once — fix of 17 December 2026
+
+`doc/android-room-screen.md`, "A launch intent is acted on once". A user saw
+the same photo offered in "Send File?" on the first launch of every day.
+Never seen on a device, before or after the fix. Each check starts with
+Commune swiped out of Recents, so that the share is what starts it.
+
+* [ ] **A share does not come back after the process dies.** From the
+      gallery, share a photo to Commune and pick a room: "Send File?" shows
+      it; tap Cancel. Press Home, then `adb shell am kill
+      io.github.steeb_k.commune` (if the sync service keeps it alive, turn
+      on Developer options ▸ Don't keep activities instead and press Home),
+      and open Commune from the launcher and again from Recents: the app
+      opens with no preview and no room picker.
+* [ ] **Nor after back and Recents.** Share a photo the same way, cancel,
+      leave with the back button until the app is gone, then open it from
+      Recents: no preview.
+* [ ] **A new share still works, cold and warm.** With Commune swiped away,
+      share a photo to one of its rooms on the share sheet: the room opens
+      with the preview. With Commune open, share two photos at once from the
+      gallery: the picker, then the preview with a "Send All (2)" button.
+* [ ] **A notification's room is not reopened either.** With Commune swiped
+      away, tap a message notification: its room opens. Go back to the room
+      list, press Home, kill the process as above, and open Commune from the
+      launcher: it does not jump into that room again.

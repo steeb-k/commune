@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Whether the connection is metered, for saving media on its own. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -118,6 +120,11 @@
         </service>
         <service
             android:name=".SyncService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- Keeps the process alive while a whole room's media is saved. -->
+        <service
+            android:name=".MediaSaveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

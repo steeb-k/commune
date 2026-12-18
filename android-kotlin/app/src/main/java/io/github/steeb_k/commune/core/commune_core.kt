@@ -943,6 +943,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_export_room_keys(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_finish_oauth_login(
@@ -1064,6 +1066,10 @@ external fun uniffi_commune_core_checksum_method_coreapp_room_history_visibility
 external fun uniffi_commune_core_checksum_method_coreapp_room_join_rule(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_room_media_history(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_room_media_index(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_room_media_since(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_room_member(
 ): Short
@@ -1338,6 +1344,8 @@ external fun uniffi_commune_core_fn_method_coreapp_export_room_keys(`ptr`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_fetch_gif_preview(`ptr`: Long,`url`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_for_save(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_finish_oauth_login(`ptr`: Long,`redirectQuery`: RustBuffer.ByValue,
@@ -1459,6 +1467,10 @@ external fun uniffi_commune_core_fn_method_coreapp_room_history_visibility(`ptr`
 external fun uniffi_commune_core_fn_method_coreapp_room_join_rule(`ptr`: Long,`roomId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_room_media_history(`ptr`: Long,`roomId`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_room_media_index(`ptr`: Long,`roomId`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,`limit`: Int,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_room_media_since(`ptr`: Long,`roomId`: RustBuffer.ByValue,`since`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_room_member(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
 ): Long
@@ -1957,6 +1969,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview() != 17739.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save() != 19612.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification() != 32103.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2138,6 +2153,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_room_media_history() != 24819.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_room_media_index() != 62526.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_room_media_since() != 64126.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_room_member() != 37003.toShort()) {
@@ -3561,6 +3582,17 @@ public interface CoreAppInterface {
     suspend fun `fetchGifPreview`(`url`: kotlin.String): kotlin.ByteArray
     
     /**
+     * Fetch the media of a history event into a file for saving
+     * elsewhere, saying why when it cannot be.
+     *
+     * What a save of a whole room calls instead of `get_history_media`:
+     * it tells a file that is gone from a homeserver that is unreachable,
+     * so the caller knows whether to wait and try again, and it does not
+     * fill the media caches with every file it passes through.
+     */
+    suspend fun `fetchHistoryMediaForSave`(`roomId`: kotlin.String, `eventId`: kotlin.String): FfiMediaFetch
+    
+    /**
      * Fetch, and where needed decrypt, the one event a push names, and
      * say what a notification for it would say — the application's
      * Android push path. Waits, bounded, for the sessions of a process
@@ -3942,6 +3974,28 @@ public interface CoreAppInterface {
      * by message type on our side.
      */
     suspend fun `roomMediaHistory`(`roomId`: kotlin.String, `from`: kotlin.String?): FfiHistoryPage
+    
+    /**
+     * One page of the room's media history as `room_media_history` gives
+     * it, asking the homeserver for `limit` events at a time.
+     *
+     * For listing everything a room holds before saving it: the viewer's
+     * page is sized for a screen, and walking a long room at that size
+     * takes five times the requests. Not something the GTK history
+     * viewers do.
+     */
+    suspend fun `roomMediaIndex`(`roomId`: kotlin.String, `from`: kotlin.String?, `limit`: kotlin.UInt): FfiHistoryPage
+    
+    /**
+     * The room's media sent at or after `since`, in milliseconds since
+     * the Unix epoch, newest first.
+     *
+     * What saving new media automatically asks: the embedder keeps the
+     * time it last looked and gets what came after, in as few requests
+     * as the room's activity since then allows. Not something the GTK
+     * history viewers do.
+     */
+    suspend fun `roomMediaSince`(`roomId`: kotlin.String, `since`: kotlin.ULong): List<FfiHistoryEvent>
     
     /**
      * One member of the given room, read from the store without loading
@@ -5307,6 +5361,35 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { FfiConverterByteArray.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Fetch the media of a history event into a file for saving
+     * elsewhere, saying why when it cannot be.
+     *
+     * What a save of a whole room calls instead of `get_history_media`:
+     * it tells a file that is gone from a homeserver that is unreachable,
+     * so the caller knows whether to wait and try again, and it does not
+     * fill the media caches with every file it passes through.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fetchHistoryMediaForSave`(`roomId`: kotlin.String, `eventId`: kotlin.String) : FfiMediaFetch {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_history_media_for_save(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiMediaFetch.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
     )
     }
 
@@ -6833,6 +6916,66 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeFfiHistoryPage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * One page of the room's media history as `room_media_history` gives
+     * it, asking the homeserver for `limit` events at a time.
+     *
+     * For listing everything a room holds before saving it: the viewer's
+     * page is sized for a screen, and walking a long room at that size
+     * takes five times the requests. Not something the GTK history
+     * viewers do.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `roomMediaIndex`(`roomId`: kotlin.String, `from`: kotlin.String?, `limit`: kotlin.UInt) : FfiHistoryPage {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_room_media_index(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterOptionalString.lower(`from`),FfiConverterUInt.lower(`limit`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiHistoryPage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The room's media sent at or after `since`, in milliseconds since
+     * the Unix epoch, newest first.
+     *
+     * What saving new media automatically asks: the embedder keeps the
+     * time it last looked and gets what came after, in as few requests
+     * as the room's activity since then allows. Not something the GTK
+     * history viewers do.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `roomMediaSince`(`roomId`: kotlin.String, `since`: kotlin.ULong) : List<FfiHistoryEvent> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_room_media_since(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterULong.lower(`since`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeFfiHistoryEvent.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -14915,6 +15058,130 @@ public object FfiConverterTypeFfiMatrixLink : FfiConverterRustBuffer<FfiMatrixLi
             is FfiMatrixLink.User -> {
                 buf.putInt(2)
                 FfiConverterString.write(value.`userId`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What came of fetching one media for saving.
+ */
+sealed class FfiMediaFetch {
+    
+    /**
+     * The file is at `path`. When `temporary`, it was fetched for this
+     * call alone and the caller deletes it once it has been copied.
+     */
+    data class Fetched(
+        val `path`: kotlin.String, 
+        val `temporary`: kotlin.Boolean) : FfiMediaFetch()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The media is not there to fetch and will not be.
+     */
+    data class Gone(
+        val `reason`: kotlin.String) : FfiMediaFetch()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The homeserver could not be reached; worth trying again later.
+     */
+    data class Unreachable(
+        val `reason`: kotlin.String) : FfiMediaFetch()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMediaFetch : FfiConverterRustBuffer<FfiMediaFetch>{
+    override fun read(buf: ByteBuffer): FfiMediaFetch {
+        return when(buf.getInt()) {
+            1 -> FfiMediaFetch.Fetched(
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            2 -> FfiMediaFetch.Gone(
+                FfiConverterString.read(buf),
+                )
+            3 -> FfiMediaFetch.Unreachable(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FfiMediaFetch) = when(value) {
+        is FfiMediaFetch.Fetched -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`path`)
+                + FfiConverterBoolean.allocationSize(value.`temporary`)
+            )
+        }
+        is FfiMediaFetch.Gone -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
+        }
+        is FfiMediaFetch.Unreachable -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
+        }
+    }
+
+    override fun write(value: FfiMediaFetch, buf: ByteBuffer) {
+        when(value) {
+            is FfiMediaFetch.Fetched -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`path`, buf)
+                FfiConverterBoolean.write(value.`temporary`, buf)
+                Unit
+            }
+            is FfiMediaFetch.Gone -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is FfiMediaFetch.Unreachable -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

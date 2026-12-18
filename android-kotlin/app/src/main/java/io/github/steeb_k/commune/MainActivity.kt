@@ -210,7 +210,9 @@ class MainActivity : ComponentActivity() {
         val text = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
         if (uris.isEmpty() && text.isNullOrBlank()) return
         val target = intent.getStringExtra(android.content.Intent.EXTRA_SHORTCUT_ID)
-        // Handled once: the intent stays on the activity across rotations.
+        // Handled once: the intent stays on the activity for as long as
+        // this instance lives. That covers this process only — a relaunch
+        // gets the system's untouched copy, which `onCreate` turns away.
         intent.action = null
         state.receiveShare(uris, text, target)
     }
@@ -346,11 +348,33 @@ class MainActivity : ComponentActivity() {
         if (PushManager.mode(this) != PushManager.MODE_UNIFIEDPUSH) {
             SyncService.start(this)
         }
-        intent?.getStringExtra("room_id")?.let { state.openRoomById(it) }
-        handleRedirect(intent)
-        handleMatrixLink(intent)
-        handleShare(intent)
-        handleCallAction(intent)
+        // The launch intent is acted on by the launch it came with and by
+        // no other. Android keeps the intent an activity was started with
+        // in its own record of the task, outside this process, and hands
+        // that same intent back whenever it builds the activity again:
+        // after the process was killed in the background, after the window
+        // alone was destroyed, and when a finished task is reopened from
+        // Recents. An app that was cold-started by a share therefore got
+        // the share again on every such relaunch — the same photo in the
+        // "Send File?" preview each morning, for as long as the task
+        // lived — and Cancel could not stop it, because nothing done to the
+        // intent in here (`handleShare` clearing its action, `setIntent`)
+        // reaches the system's copy. The same held for a notification's
+        // room, a Matrix link, a login redirect and a call button. A saved
+        // state means this is a rebuild of a window that has already had
+        // its intent; the history flag means the system replayed the
+        // task's first intent from Recents. `onNewIntent` needs no such
+        // guard: what arrives there is never kept for a relaunch.
+        val replayed = savedInstanceState != null ||
+            ((intent?.flags ?: 0) and
+                android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (!replayed) {
+            intent?.getStringExtra("room_id")?.let { state.openRoomById(it) }
+            handleRedirect(intent)
+            handleMatrixLink(intent)
+            handleShare(intent)
+            handleCallAction(intent)
+        }
 
         setContent {
             // Showing over the keyguard is a privilege for one situation:

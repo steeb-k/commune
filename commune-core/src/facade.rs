@@ -3399,6 +3399,91 @@ impl CoreApp {
         })
     }
 
+    /// The room's media sent at or after `since`, in milliseconds since
+    /// the Unix epoch, newest first.
+    ///
+    /// What saving new media automatically asks: the embedder keeps the
+    /// time it last looked and gets what came after, in as few requests
+    /// as the room's activity since then allows. Not something the GTK
+    /// history viewers do.
+    pub async fn room_media_since(
+        &self,
+        room_id: String,
+        since: u64,
+    ) -> Result<Vec<FfiHistoryEvent>, CoreError> {
+        let room = self.room(&room_id)?;
+        let since = ruma::UInt::try_from(since)
+            .map(ruma::MilliSecondsSinceUnixEpoch)
+            .map_err(|_| CoreError::Failed {
+                msg: "The time is out of range".to_owned(),
+            })?;
+
+        let events = room
+            .media_history_since(since)
+            .await
+            .map_err(CoreError::from)?;
+
+        Ok(events.iter().map(FfiHistoryEvent::from).collect())
+    }
+
+    /// One page of the room's media history as `room_media_history` gives
+    /// it, asking the homeserver for `limit` events at a time.
+    ///
+    /// For listing everything a room holds before saving it: the viewer's
+    /// page is sized for a screen, and walking a long room at that size
+    /// takes five times the requests. Not something the GTK history
+    /// viewers do.
+    pub async fn room_media_index(
+        &self,
+        room_id: String,
+        from: Option<String>,
+        limit: u32,
+    ) -> Result<FfiHistoryPage, CoreError> {
+        let room = self.room(&room_id)?;
+
+        let page = room
+            .media_history_page_sized(from.as_deref(), limit.clamp(1, 1000))
+            .await
+            .map_err(CoreError::from)?;
+
+        Ok(FfiHistoryPage {
+            events: page.events.iter().map(FfiHistoryEvent::from).collect(),
+            next_token: page.end,
+        })
+    }
+
+    /// Fetch the media of a history event into a file for saving
+    /// elsewhere, saying why when it cannot be.
+    ///
+    /// What a save of a whole room calls instead of `get_history_media`:
+    /// it tells a file that is gone from a homeserver that is unreachable,
+    /// so the caller knows whether to wait and try again, and it does not
+    /// fill the media caches with every file it passes through.
+    pub async fn fetch_history_media_for_save(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> FfiMediaFetch {
+        let gone = |reason: &str| FfiMediaFetch::Gone {
+            reason: reason.to_owned(),
+        };
+
+        let Ok(room) = self.room(&room_id) else {
+            return gone("The room is not known");
+        };
+        let Ok(event_id) = ruma::EventId::parse(&event_id) else {
+            return gone("The event ID is not valid");
+        };
+
+        match crate::session::media_history::fetch_for_export(room.matrix_room(), &event_id).await {
+            Ok((path, temporary)) => FfiMediaFetch::Fetched {
+                path: path.to_string_lossy().into_owned(),
+                temporary,
+            },
+            Err(export_error) => export_error.into(),
+        }
+    }
+
     /// Log the session out and remove it from the app.
     ///
     /// The pusher, if one was set, must be removed before this: logging
@@ -5586,6 +5671,29 @@ impl From<&crate::session::SearchResult> for FfiSearchResult {
             sender: result.sender_id().to_string(),
             body: result.body(),
             timestamp: result.timestamp().get().into(),
+        }
+    }
+}
+
+/// What came of fetching one media for saving.
+#[derive(uniffi::Enum)]
+pub enum FfiMediaFetch {
+    /// The file is at `path`. When `temporary`, it was fetched for this
+    /// call alone and the caller deletes it once it has been copied.
+    Fetched { path: String, temporary: bool },
+    /// The media is not there to fetch and will not be.
+    Gone { reason: String },
+    /// The homeserver could not be reached; worth trying again later.
+    Unreachable { reason: String },
+}
+
+impl From<crate::matrix::media::MediaExportError> for FfiMediaFetch {
+    fn from(error: crate::matrix::media::MediaExportError) -> Self {
+        use crate::matrix::media::MediaExportError;
+
+        match error {
+            MediaExportError::Gone(reason) => Self::Gone { reason },
+            MediaExportError::Unreachable(reason) => Self::Unreachable { reason },
         }
     }
 }

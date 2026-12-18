@@ -1,0 +1,317 @@
+# Saving media: a folder, a whole room, and new media on its own — downstream implementation notes
+
+This file is the ledger for three things both applications do with the
+pictures, videos and files of a room: they save them to a folder the person
+chose rather than only to Downloads, they save everything a room has ever held
+in one go, and they save new pictures and videos as they arrive, per room or
+for every room. See `fork.md` for why none of this goes upstream.
+
+**There are two implementations of one set of rules.** The Kotlin application
+got it first, in Kotlin, against Android's storage (`MediaSaver.kt`,
+`MediaSaveJobs.kt`, `MediaSaveService.kt`). The desktop got it the same day in
+`commune-core/src/media_save.rs`, headless, with the GTK application drawing
+it. Most of this document describes the Android one, section by section; "The
+desktop" below says what is the same, what differs, and where it lives. They
+share the three core functions that do the walking and the error sorting —
+`room_media_since`, `room_media_index` and `fetch_history_media_for_save` on
+the facade, `session::media_history::{since_of, page_of, fetch_for_export}`
+under it. Moving the Kotlin application onto `media_save.rs` is possible and
+not done: its destination is a content URI, which the core cannot write to.
+
+**Status: built on 17 December 2026.** What has and has not been seen running
+is in `doc/eyeball-android.md` and `doc/eyeball-tests.md`, under the sections
+with that date.
+
+## What was already there
+
+Since 28 August 2026 (`a4562dad`) the Media, Files and Audio pages under Room
+Details select on a long press and save the selection to Downloads, and since
+4 September (`18a53e51`) a strip shows where a save stands. Both are still
+there; what changed is where the files go and what the save button does with
+nothing selected.
+
+## The save folder
+
+`MediaSaver` (`android-kotlin/.../MediaSaver.kt`) owns the destination, and
+every save in the app goes through `MediaSaver.save()`: one file from a
+message's action sheet, a selection, a whole room, and the automatic saves.
+
+Without a choice it is Downloads, through `MediaStore.Downloads` as before.
+Account Settings ▸ Media ▸ Save Folder ▸ Change opens the system folder picker
+(`ACTION_OPEN_DOCUMENT_TREE`); the grant is persisted with
+`takePersistableUriPermission`, the tree URI is kept in the `media_save`
+preferences, and files are written with `DocumentsContract.createDocument`.
+No storage permission is involved either way. The provider picks another name
+when one is taken, so two `image.png` become `image.png` and `image (1).png`.
+
+Decisions:
+
+* **One destination for everything.** A folder for automatic saves and
+  Downloads for manual ones would be two places to look for the same kind of
+  file. The exception is the room-key export, which is not media and always
+  goes to Downloads (`MediaSaver.saveToDownloads`).
+* **A folder that stops working falls back to Downloads** rather than losing
+  the file — a deleted folder, or a grant the system took back. The Save
+  Folder row turns red and says so; it clears on the next write that works.
+* **Flat, no folder per room.** The usual reason to choose a folder is that
+  something else watches it — a sync or a gallery app — and those want files,
+  not a tree keyed by room IDs.
+
+## Saving a whole room
+
+On a history page with nothing selected, the header carries the save glyph.
+It asks first, then queues a job: `MediaSaveJobs.enqueue(room, name, kind)`.
+The first version of this, the same day, was a loop behind the button; it was
+replaced before it shipped because a room can hold tens of thousands of
+pictures, and saving them is hours of work on a connection that will drop, in
+a process that may be killed.
+
+**A job is state on disk** — `filesDir/save-jobs/<id>/`:
+
+| File | Holds |
+| --- | --- |
+| `job.json` | Room, kind, phase, pagination token, counts, the batch in flight, paused or not |
+| `manifest.tsv` | One line per event to save: event ID, MIME type, file name |
+| `failed.txt` | The event IDs that could not be fetched |
+
+It runs in two phases:
+
+1. **Listing.** It walks the room to its start with `room_media_index`, 100
+   events a page, appending every event of its kind to the manifest and
+   writing the token down after each page.
+2. **Saving.** It works through the manifest in batches of six, three fetches
+   at once, and writes its position and counts down after each batch.
+
+Listing first is what makes the progress real: "412 of 9,800" instead of "412
+so far". It also means the save phase needs no pagination, so a resume is a
+line number.
+
+Decisions:
+
+* **Gone is not the same as unreachable**, and the core says which.
+  `fetch_history_media_for_save` returns `Fetched`, `Gone` or `Unreachable`
+  (`MediaExportError::from_sdk`): a Matrix error answer other than 429 or a
+  5xx is Gone, as is media that will not decrypt; no answer at all, a 429 or
+  a 5xx is Unreachable. Gone is counted and passed over. Unreachable is
+  waited for — 2 s, doubling to a minute — **for as long as it takes**; only
+  the person gives up, with Cancel. `get_history_media` could not be used: it
+  answers `None` for both.
+* **The fetch keeps nothing.** `fetch_media_for_export` bypasses the SDK's
+  media cache and writes to `cache/media-export/`, and the job deletes that
+  file once it is copied. Through `get_history_media` every file would have
+  been left twice more on the device, in the SDK's cache and in
+  `cache/media/`. A file the viewers already fetched is reused as it is.
+* **A kill costs at most the batch in flight.** The lines of the current
+  batch that are settled are in `job.json` (`batchDone`), so a retry after an
+  outage does not count a file twice, and the record of saved events
+  (below) keeps a batch that was cut off from writing one twice.
+* **It resumes by itself.** `CommuneState` wakes the jobs on the first
+  room-list delivery, which is the session being ready, and again whenever a
+  window appears.
+* **One job runs at a time**, in the order they were asked for. Asking again
+  for a room that is queued wakes that job; a finished one is replaced.
+* **A destination that cannot be written to pauses the job** with the reason
+  on its row — a full disk is not something to retry in a loop.
+* **Only on Wi-Fi applies.** A job that started on Wi-Fi does not carry on
+  over mobile data with the switch on; its row says it is waiting for Wi-Fi.
+
+`MediaSaveService` is the foreground service (`dataSync`) that keeps the
+process alive meanwhile. Like `SyncService` it does no work; it carries the
+notification — room, "N of total", a progress bar, Pause and Cancel — and is
+where those buttons land. With everything left paused the service goes and a
+plain notification offers Resume; a finished job posts its result. A process
+started in the background is not allowed to raise a foreground service, so
+`MediaSaveService.start` is allowed to fail: the job runs without it for as
+long as the process lasts and the next window raises it. The worker holds a
+partial wake lock, renewed per step.
+
+Progress is in three places: the history page the save was asked from,
+Account Settings ▸ Media (every job, with pause, resume and cancel), and the
+notification.
+
+`MediaSaver` keeps a record of every event it has saved, one ID per line in
+`filesDir/saved-media.txt`. A job skips what is in it, so a second run over
+the same room fetches only what is new, and its result says how many were
+skipped. A save of a selection does not consult the record — picking a file
+by hand is asking for it again. Changing the save folder empties the record:
+it is a fact about a folder.
+
+Seen on the emulator on 17 December 2026 against a room of 801 pictures: the
+homeserver stopped mid-run (the job waited at 336 with nothing written, then
+finished), the app force-stopped mid-run (carried on from 120 after relaunch
+without the room being opened; 801 files, none twice), pause and resume, and
+three files deleted on the server (798 saved, 3 counted, the job finished).
+Not seen: two jobs queued, a metered network, a full disk, an encrypted room,
+anything on a real phone with the screen off for hours.
+
+Known limits:
+
+* **A file is held in memory whole while it is fetched** — the SDK's
+  `get_media_content` returns bytes — and three are in flight at once. A
+  room of long videos is three long videos of memory.
+* **Android stops a `dataSync` foreground service after six hours in a day**
+  from Android 15 on. The job is not lost; it carries on at the next launch.
+* **Messages that cannot be decrypted are not listed**, so they are not in
+  the total and not in the failed count either.
+
+## Saving new media on its own
+
+Room Details ▸ Save New Media is Default, Always or Never for that room;
+Account Settings ▸ Media ▸ Save New Media in Every Room is what Default means.
+Only on Wi-Fi, on by default, holds everything while the active network is
+metered.
+
+What is saved: images and videos (`FfiHistoryKind.MEDIA`) sent by somebody
+else, from the moment the switch was turned on. Not files, not audio — a voice
+message is audio — not the account's own uploads, and nothing older: the
+history page's save-all is how the past is fetched.
+
+**It does not listen for events.** The process is not always there to hear
+them: under UnifiedPush it exists for moments at a time, and a sync after
+time away delivers a gapped timeline. Instead:
+
+* Each room keeps `seen:<room>` — the latest activity that has been dealt
+  with. `MediaSaver.onRooms()` runs on every room-list update (the listener
+  lives in `CommuneState`, which the `Application` owns, so it is armed
+  however the process came to exist) and queues every auto-saving room whose
+  `latest_activity` is newer than that.
+* One worker thread drains the queue. For each room it calls
+  `room_media_since(room, since)`, saves what comes back oldest first, and
+  moves `seen` up to the activity that asked.
+* `since` is ten minutes behind `seen`, because an event carries its sender's
+  server's clock and a slow federation delivers it "in the past". The record
+  of saved events keeps the overlap from writing anything twice.
+* A file that will not download holds `seen` just behind it and the room is
+  left alone for five minutes, then tried again with the next update. After a
+  day it stops holding the room back.
+
+So media that arrived while the app was asleep, killed, or on mobile data is
+picked up the next time a room-list update finds the room on a connection
+that qualifies. Nothing depends on having been awake.
+
+`room_media_since` (`commune-core/src/session/room/media_history.rs`,
+`load_since`) is the core function behind this. It walks `/messages` backward in pages
+of 50 and stops at the first page that reaches past `since` — judged on every
+event returned, not only the media, which is the stop condition the history
+viewer's pager cannot give a caller. An unencrypted room filters for events
+with a URL on the server, so a quiet stretch is one small request. It gives up
+after 20 pages.
+
+Known limits:
+
+* **A message that could not be decrypted when the sweep ran is missed** once
+  the ten-minute overlap has passed it. Keys that arrive later do not bring
+  the sweep back. Save-all from the history page picks it up.
+* **Under UnifiedPush the process may be frozen mid-download.** The sweep has
+  no wake lock; the file is fetched the next time the process runs.
+* **A room whose `latest_activity` was pinned in the future** by a server
+  with a wrong clock never looks newer than `seen`. The core's sidebar order
+  has the same blind spot.
+* **The cost is one `/messages` request per auto-saving room per burst of
+  activity**, and one per such room with unseen activity at process start.
+  With the every-room switch on in an account with hundreds of busy rooms
+  that is a real number of requests.
+
+## Preferences
+
+All in the `media_save` `SharedPreferences`, device-wide rather than per
+account — a room ID is globally unique:
+
+| Key | Meaning |
+| --- | --- |
+| `folder` | Tree URI of the chosen folder; absent for Downloads |
+| `auto_all`, `auto_since` | The every-room switch and when it was last flipped |
+| `wifi_only` | Hold automatic saves on a metered network; default true |
+| `room:<id>` | `always` or `never`; absent for Default |
+| `since:<id>` | When the room was set to Always |
+| `seen:<id>` | Latest activity of the room dealt with |
+
+## The desktop
+
+`commune-core/src/media_save.rs` is `MediaSaver` and `MediaSaveJobs` in one
+headless type, `MediaSaver`, one per session (`Session::media_saver()`, built
+when the GTK session attaches to its core, which is what resumes a job and
+starts the sweeps). It is built on the SDK's `Client` rather than on the
+core's session so that `examples/media_save_driver.rs` can run it against a
+homeserver with nothing else around it.
+
+The same, rule for rule: the two phases and the manifest, batches of six with
+three fetches at once, state written after every page and batch, Gone counted
+and Unreachable waited for with the same backoff, one job at a time, the
+record of saved events, and the rules for new media (images and videos,
+not one's own, from the moment it is turned on, ten minutes of overlap, five
+minutes after a sweep that could not finish, a day before a file stops holding
+a room back).
+
+What differs:
+
+* **State is files under the data directory**,
+  `media-save/<session id>/`: `config.json` (folder, the every-room switch,
+  each room's mode and marks), `saved.txt`, `jobs/<id>/`. Not `GSettings`: it
+  is the core's state, and the marks change as often as rooms are busy.
+* **The folder is a path.** Without a choice it is the desktop's downloads
+  folder — `Application` hands GLib's answer to
+  `media_save::set_default_folder` at startup. A name that is taken gets
+  `(1)` after a space, before its extension; the pick and the rename happen under a lock,
+  because three files are saved at once and a room is full of `image.png`. A
+  file is copied under a dot-name and renamed, so nothing watching the folder
+  sees half of one.
+* **New media is found by looking, every twenty seconds.**
+  `media_save::spawn_sweeps` walks the room list in memory and hands
+  `sweep()` each joined room's latest activity. The desktop has no room-list
+  callback of the kind `CommuneState` has, and a walk over memory is cheap.
+* **No service, no notification, no wake lock.** The job runs while the
+  application does and carries on at the next start. A desktop notification
+  when a job ends would be reasonable and is not built.
+* **No Wi-Fi switch.** `gio::NetworkMonitor` can say a connection is metered;
+  nothing asks it.
+* **Logging out drops the jobs** (`SessionInner::clean_up`).
+
+In the GTK application:
+
+* `src/components/media_save_jobs.rs` — `MediaSaveJobs`, the rows that draw
+  jobs, built in code. It follows the core's jobs through an `ObjectWatcher`.
+  It is also where the "Save Everything?" dialog is.
+* The three history viewers (`history_viewer/{visual_media,file,audio}`) each
+  gained a save button in the header bar and a `MediaSaveJobs` under it,
+  filtered to that room and kind.
+* Room details ▸ Save New Media, a combo row (`general_page`).
+* Account settings ▸ General ▸ Media: the folder with Choose and a reset, the
+  every-room switch, and every job.
+
+The single-file save on a message and on a file row still goes through the
+file chooser, as upstream's does: asking where is the desktop's convention,
+and the save folder is for the saves nobody is there to be asked about.
+
+Seen on 17 December 2026 through the driver, against the same room of 801
+pictures with three deleted on the server: the homeserver stopped mid-run
+(waited at 690 with nothing written), the driver killed and run again
+(carried on from the batch it was in), 798 files at the end, none twice, no
+temporary file left.
+
+Seen the same day in the application itself — the development build in a
+headless sway under `bwrap`, with its own session bus, keyring, settings and
+data folders, driven through AT-SPI and a virtual pointer: the Media group
+and the folder chooser, Save All from the Media page (798 saved, 3 gone), a
+second Save All (0 saved, 798 already saved), the application killed at 174
+of 804 and started again without the room being opened (801 files, none
+twice), Pause holding at 321 and Carry On finishing, and a room on Always
+saving two pictures somebody else sent and neither their file nor one's own
+picture. Not driven there: Files and Audio, the every-room switch, and an
+outage while the window is up. `doc/eyeball-tests.md` lists all of it as
+unseen by a person.
+
+## Rebase guide
+
+`commune-core` is this fork's own crate and the Kotlin application has no
+upstream, so an upstream release touches neither. In `src/` the additions to
+upstream files are small and marked by their comments: one template child, one
+`ensure_type()`, a few lines at the top of `set_timeline` and one callback in
+each of the three history viewers, with a button and a `$MediaSaveJobs` in
+their blueprints; a combo row and its callback on the room details page; a
+group and four callbacks on the account settings page; one line in
+`Session::attach` and one block in `Application::startup`. Upstream changing a
+history viewer's header bar is the likeliest conflict. After a facade change,
+regenerate the Kotlin bindings as `android-kotlin/README.md` says —
+`roomMediaSince`, `roomMediaIndex` and `fetchHistoryMediaForSave` are in the
+committed `core/commune_core.kt`.

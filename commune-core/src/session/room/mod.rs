@@ -21,7 +21,7 @@ mod aliases;
 mod category;
 mod composer;
 mod join_rule;
-mod media_history;
+pub mod media_history;
 mod member;
 mod permissions;
 mod search;
@@ -1051,7 +1051,39 @@ impl Room {
         &self,
         from: Option<&str>,
     ) -> Result<MediaHistoryPage, MediaHistoryError> {
-        media_history::load_page(&self.inner.matrix_room, self.is_encrypted(), from).await
+        media_history::load_page(&self.inner.matrix_room, self.is_encrypted(), from, None).await
+    }
+
+    /// One page of the media history as [`Self::media_history_page`]
+    /// gives it, asking the homeserver for `limit` events at a time.
+    ///
+    /// For listing everything a room holds rather than drawing it: a
+    /// viewer's page is sized for a screen, and walking a long room at
+    /// that size is five times the requests it needs to be.
+    pub async fn media_history_page_sized(
+        &self,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<MediaHistoryPage, MediaHistoryError> {
+        media_history::load_page(
+            &self.inner.matrix_room,
+            self.is_encrypted(),
+            from,
+            Some(limit),
+        )
+        .await
+    }
+
+    /// The media of this room sent at or after the given time, newest
+    /// first.
+    ///
+    /// For saving new media as it arrives: the caller keeps the time it
+    /// last looked and asks for what came after.
+    pub async fn media_history_since(
+        &self,
+        since: MilliSecondsSinceUnixEpoch,
+    ) -> Result<Vec<MediaHistoryEvent>, MediaHistoryError> {
+        media_history::load_since(&self.inner.matrix_room, self.is_encrypted(), since).await
     }
 
     /// A timeline of the room's pinned events.

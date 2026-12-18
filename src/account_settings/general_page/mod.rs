@@ -79,6 +79,14 @@ mod imp {
         #[template_child]
         url_previews_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        save_folder_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        save_folder_reset_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        save_new_media_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        save_jobs: TemplateChild<crate::components::MediaSaveJobs>,
+        #[template_child]
         share_presence_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
         identity_server_row: TemplateChild<adw::ActionRow>,
@@ -120,6 +128,8 @@ mod imp {
         type ParentType = adw::PreferencesPage;
 
         fn class_init(klass: &mut Self::Class) {
+            crate::components::MediaSaveJobs::ensure_type();
+
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
             TemplateCallbacks::bind_template_callbacks(klass);
@@ -177,6 +187,72 @@ mod imp {
 
     #[gtk::template_callbacks]
     impl GeneralPage {
+        /// Show where saved media goes.
+        fn update_save_folder(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let saver = session.core().media_saver();
+
+            self.save_folder_row
+                .set_subtitle(&saver.folder().display().to_string());
+            self.save_folder_reset_button
+                .set_visible(saver.has_chosen_folder());
+        }
+
+        /// Choose the folder saved media goes to.
+        #[template_callback]
+        async fn choose_save_folder(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let saver = session.core().media_saver().clone();
+
+            let dialog = gtk::FileDialog::builder()
+                .title(gettext("Save Media To…"))
+                .modal(true)
+                .accept_label(gettext("Choose"))
+                .initial_folder(&gtk::gio::File::for_path(saver.folder()))
+                .build();
+
+            let parent_window = self.obj().root().and_downcast::<gtk::Window>();
+            // An error here is the dialog being dismissed.
+            let Ok(folder) = dialog.select_folder_future(parent_window.as_ref()).await else {
+                return;
+            };
+            // A folder that is not on this machine's file system has no
+            // path, and there is nowhere to write then.
+            let Some(path) = folder.path() else {
+                toast!(self.obj(), gettext("That folder cannot be saved to"));
+                return;
+            };
+
+            saver.set_folder(Some(path));
+            self.update_save_folder();
+        }
+
+        /// Go back to saving media to the downloads folder.
+        #[template_callback]
+        fn reset_save_folder(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            session.core().media_saver().set_folder(None);
+            self.update_save_folder();
+        }
+
+        /// Keep whether new media is saved in every room.
+        #[template_callback]
+        fn save_new_media_changed(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            session
+                .core()
+                .media_saver()
+                .set_auto_all(self.save_new_media_row.is_active());
+        }
+
         /// Bind the Updates group to the application's updater.
         ///
         /// The whole group is present whatever the platform: a Flatpak has a
@@ -380,6 +456,13 @@ mod imp {
             };
 
             self.user_id.set_subtitle(session.user_id().as_str());
+
+            // The saving of media: the folder, the switch, and the saves of
+            // whole rooms that are under way.
+            self.save_new_media_row
+                .set_active(session.core().media_saver().auto_all());
+            self.save_jobs.set_session(&session, None);
+            self.update_save_folder();
             self.homeserver.set_subtitle(session.homeserver().as_str());
             self.session_id.set_subtitle(session.session_id());
 

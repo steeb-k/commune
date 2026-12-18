@@ -105,6 +105,9 @@ fun SettingsScreen(state: CommuneState) {
         }
         KeywordRows(state)
 
+        SettingsGroup("Media")
+        MediaRows(state)
+
         SettingsGroup("Safety")
         SettingSwitch(
             title = "Send Read Receipts",
@@ -802,6 +805,60 @@ private fun RecoveryRow(state: CommuneState) {
                 TextButton(onClick = { keyDialog = false }) { Text("Cancel") }
             },
         )
+    }
+}
+
+/// Where saved media goes, and whether new media saves itself.
+@Composable
+private fun MediaRows(state: CommuneState) {
+    val saver = state.mediaSaver
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) saver.setFolder(uri) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Save Folder", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                if (saver.folderFailed) {
+                    "${saver.folderLabel} could not be written to; saving to Downloads"
+                } else {
+                    saver.folderLabel
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (saver.folderFailed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        if (saver.folder != null) {
+            TextButton(onClick = { saver.setFolder(null) }) { Text("Reset") }
+        }
+        TextButton(onClick = { pickFolder.launch(null) }) { Text("Change") }
+    }
+    SettingSwitch(
+        title = "Save New Media in Every Room",
+        subtitle = "Pictures and videos other people send, as they arrive; " +
+            "each room can say otherwise in its details",
+        checked = saver.autoAll,
+        onChange = { saver.changeAutoAll(it) },
+    )
+    SettingSwitch(
+        title = "Only on Wi-Fi",
+        subtitle = "Saving new media, and saving a whole room, wait for a " +
+            "connection that is not metered",
+        checked = saver.wifiOnly,
+        onChange = { saver.changeWifiOnly(it) },
+    )
+    for (job in state.saveJobs.jobs) {
+        SaveJobRow(state.saveJobs, job, showRoom = true)
     }
 }
 

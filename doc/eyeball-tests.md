@@ -1571,3 +1571,44 @@ status pages too.
 * [ ] **The drop target still is.** Drag a file over the room: the "Drop Here
       to Send" page is still accent-tinted, with accent-coloured text, as it
       was.
+
+## Saving media — `doc/media-saving.md` — 17 December 2026
+
+Every entry here was driven once on 17 December 2026 in a headless compositor
+with its own session bus, keyring and data folders, against the local
+homeserver and a room of 801 pictures, and did what it says. That is a
+machine reading the accessibility tree and a screenshot, not a person at a
+desktop, so none of them is struck.
+
+* [ ] **Account Settings has a Media group.** General ▸ Media: a Save Folder
+      row naming the downloads folder with a Choose… button, and a "Save New
+      Media in Every Room" switch that is off.
+* [ ] **Choosing a folder sticks.** Choose…, pick a folder: the row names it,
+      and an undo button appears beside Choose… that goes back to the
+      downloads folder. Both survive a restart.
+* [ ] **Save All on the Media page.** Room details ▸ Media: a save button in
+      the header bar. It asks "Save Everything?" and names the folder; Save
+      All puts a row under the header bar with a progress bar, "N of M", a
+      pause button and a cancel button, and the files appear in the folder.
+* [ ] **The same on Files and on Audio**, each saving only its own kind.
+      Neither was pressed in the headless run; only Media was.
+* [ ] **A finished save says what it did.** "Saved 798 files · 3 could not be
+      fetched" with a Dismiss button, here and in Account Settings.
+* [ ] **A second Save All saves nothing twice.** "Saved 0 files · 798 already
+      saved", and the folder has no `name (1).png`.
+* [ ] **Pause holds and Carry On finishes.** While paused the row reads
+      "Paused · N of M", the count of files in the folder stops moving, and
+      Carry On takes it to the end.
+* [ ] **Closing the app mid-save loses nothing.** Close it (or kill it) part
+      way: at the next start the save carries on without the room being
+      opened, Account Settings ▸ Media shows it, and the folder ends with
+      every file once.
+* [ ] **Save New Media in room details.** A row under Media/Files/Audio with
+      Default, Always and Never. On Always, a picture somebody else sends
+      appears in the folder within half a minute; a file they send and a
+      picture of one's own do not.
+* [ ] **The switch for every room** does the same for every room that is on
+      Default. Not driven in the headless run.
+* [ ] **The connection dropping mid-save.** The row should read that the
+      homeserver cannot be reached and count down to the next try, then
+      carry on. Seen in the engine through the driver, never in the window.

@@ -266,6 +266,13 @@ mod imp {
                 )),
             });
 
+            // Where saved media goes until a folder is chosen. Only GLib
+            // knows what the downloads folder is called on this desktop;
+            // without one the core falls back on `~/Downloads`.
+            if let Some(downloads) = glib::user_special_dir(glib::UserDirectory::Downloads) {
+                commune_core::media_save::set_default_folder(downloads);
+            }
+
             // Needs libadwaita started, so it cannot be done at construction.
             self.set_up_color_scheme();
 

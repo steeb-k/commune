@@ -152,6 +152,25 @@ impl MediaMessage {
         get_media_file(client, request).await
     }
 
+    /// Fetch the content of this media into a file for saving elsewhere;
+    /// see [`fetch_media_for_export()`].
+    pub async fn into_export_file(
+        self,
+        client: &Client,
+    ) -> Result<(PathBuf, bool), MediaExportError> {
+        let Some(source) = self.source() else {
+            return Err(MediaExportError::Gone(
+                "The message carries no file".to_owned(),
+            ));
+        };
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+
+        fetch_media_for_export(client, request).await
+    }
+
     /// The source of the still picture the sender attached to this media,
     /// if any: the `thumbnail_source` of its info.
     ///
@@ -262,6 +281,95 @@ pub async fn get_media_file(client: &Client, request: MediaRequestParameters) ->
             None
         }
     }
+}
+
+/// Why a media could not be fetched for an export.
+///
+/// The split is the one a long-running save needs: whether trying again
+/// later can help.
+#[derive(Debug, Clone)]
+pub enum MediaExportError {
+    /// The media is not there to fetch and will not be: the homeserver
+    /// answered and refused, or what came back could not be decrypted.
+    Gone(String),
+    /// The homeserver could not be reached, or asked to be left alone for
+    /// a while, or the file could not be written. Worth another try.
+    Unreachable(String),
+}
+
+impl MediaExportError {
+    /// Sort the given SDK error into the two kinds.
+    #[must_use]
+    pub fn from_sdk(error: &matrix_sdk::Error) -> Self {
+        let message = error.to_string();
+
+        if let Some(api_error) = error.as_client_api_error() {
+            let status = api_error.status_code;
+            return if status.is_server_error() || status.as_u16() == 429 {
+                Self::Unreachable(message)
+            } else {
+                Self::Gone(message)
+            };
+        }
+
+        // Any other HTTP failure never got an answer in the Matrix format:
+        // no connection, a timeout, a proxy's error page.
+        if matches!(error, matrix_sdk::Error::Http(_)) {
+            Self::Unreachable(message)
+        } else {
+            Self::Gone(message)
+        }
+    }
+}
+
+/// Fetch the media for the given request into a file for saving
+/// elsewhere, returning its path and whether the file is the caller's to
+/// delete.
+///
+/// Unlike [`get_media_file()`] this says why a fetch failed, and it keeps
+/// nothing: the SDK's media cache is bypassed and the file is written
+/// outside the directory the viewers read, so saving ten thousand pictures
+/// does not leave two more copies of each on the device. A media the
+/// viewers already fetched is handed back as it is, and is not the
+/// caller's to delete.
+pub async fn fetch_media_for_export(
+    client: &Client,
+    request: MediaRequestParameters,
+) -> Result<(PathBuf, bool), MediaExportError> {
+    use matrix_sdk::media::UniqueKey;
+
+    let file_name: String = request
+        .unique_key()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+
+    let cached = DataType::Cache.dir_path().join("media").join(&file_name);
+    if cached.exists() {
+        return Ok((cached, false));
+    }
+
+    let client = client.clone();
+    let bytes =
+        spawn_tokio!(async move { client.media().get_media_content(&request, false).await })
+            .await
+            .expect("task was not aborted")
+            .map_err(|fetch_error| MediaExportError::from_sdk(&fetch_error))?;
+
+    let path = DataType::Cache
+        .dir_path()
+        .join("media-export")
+        .join(file_name);
+    let path_clone = path.clone();
+    spawn_tokio!(async move {
+        tokio::fs::create_dir_all(path_clone.parent().expect("export dir has a parent")).await?;
+        tokio::fs::write(&path_clone, bytes).await
+    })
+    .await
+    .expect("task was not aborted")
+    .map_err(|write_error| MediaExportError::Unreachable(write_error.to_string()))?;
+
+    Ok((path, true))
 }
 
 /// Fetch a square thumbnail of the media at the given `mxc:` URI — an

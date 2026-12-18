@@ -61,6 +61,8 @@ timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,
 `doc/android-notifications.md` for the Android message notifications,
 `doc/android-room-screen.md` for long press, swipe to reply and Take Photo
 in the Android room,
+`doc/media-saving.md` for the save folder, saving a whole room's media and
+saving new media as it arrives,
 and `doc/calls.md` for one-to-one
 voice and video calls — that last one answers every event in its module, and
 its top says which parts have never been put in front of a second client.

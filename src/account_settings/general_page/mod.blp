@@ -129,6 +129,44 @@ template $AccountSettingsGeneralPage: Adw.PreferencesPage {
   }
 
   Adw.PreferencesGroup {
+    title: _("Media");
+
+    Adw.ActionRow save_folder_row {
+      title: _("Save Folder");
+      subtitle-selectable: true;
+
+      [suffix]
+      Gtk.Button save_folder_reset_button {
+        icon-name: "edit-undo-symbolic";
+        tooltip-text: _("Use the Downloads Folder");
+        valign: center;
+        clicked => $reset_save_folder() swapped;
+
+        styles [
+          "flat",
+        ]
+      }
+
+      [suffix]
+      Gtk.Button {
+        label: _("Choose…");
+        valign: center;
+        clicked => $choose_save_folder() swapped;
+      }
+    }
+
+    Adw.SwitchRow save_new_media_row {
+      title: _("Save New Media in Every Room");
+      subtitle: _("Save the pictures and videos other people send to the save folder as they arrive. Each room can say otherwise in its details.");
+      notify::active => $save_new_media_changed() swapped;
+    }
+
+    $MediaSaveJobs save_jobs {
+      margin-top: 12;
+    }
+  }
+
+  Adw.PreferencesGroup {
     title: _("Privacy");
 
     Adw.SwitchRow share_presence_row {

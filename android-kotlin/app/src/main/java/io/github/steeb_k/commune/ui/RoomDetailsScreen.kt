@@ -44,6 +44,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.steeb_k.commune.CommuneState
+import io.github.steeb_k.commune.MediaSaver
+import io.github.steeb_k.commune.R
+import androidx.compose.ui.res.painterResource
 import io.github.steeb_k.commune.core.FfiRoom
 
 @Composable
@@ -116,6 +119,23 @@ fun RoomDetailsScreen(state: CommuneState, room: FfiRoom) {
         )
         if (notifOpen) {
             NotificationModeDialog(state, onDismiss = { notifOpen = false })
+        }
+        var autoSaveOpen by remember { mutableStateOf(false) }
+        val saver = state.mediaSaver
+        DetailsRow(
+            icon = {
+                Icon(painterResource(R.drawable.ic_save_symbolic), contentDescription = null)
+            },
+            title = "Save New Media",
+            value = when (saver.roomMode(room.roomId)) {
+                MediaSaver.RoomMode.DEFAULT -> if (saver.autoAll) "Default (on)" else "Default (off)"
+                MediaSaver.RoomMode.ALWAYS -> "Always"
+                MediaSaver.RoomMode.NEVER -> "Never"
+            },
+            onClick = { autoSaveOpen = true },
+        )
+        if (autoSaveOpen) {
+            AutoSaveDialog(saver, room.roomId, onDismiss = { autoSaveOpen = false })
         }
         DetailsRow(
             icon = { Icon(Icons.Filled.Image, contentDescription = null) },
@@ -289,6 +309,57 @@ private fun DetailsRow(
     }
 }
 
+
+/// Pick whether this room's new pictures and videos save themselves.
+@Composable
+private fun AutoSaveDialog(saver: MediaSaver, roomId: String, onDismiss: () -> Unit) {
+    val options = listOf(
+        MediaSaver.RoomMode.DEFAULT to
+            if (saver.autoAll) "Default (save)" else "Default (do not save)",
+        MediaSaver.RoomMode.ALWAYS to "Always save",
+        MediaSaver.RoomMode.NEVER to "Never save",
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save New Media") },
+        text = {
+            Column {
+                Text(
+                    "Pictures and videos other people send here from now on are saved " +
+                        "to ${saver.folderLabel} as they arrive. The folder and the " +
+                        "default are in Account Settings.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for ((mode, label) in options) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                saver.setRoomMode(roomId, mode)
+                                onDismiss()
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(
+                            selected = saver.roomMode(roomId) == mode,
+                            onClick = {
+                                saver.setRoomMode(roomId, mode)
+                                onDismiss()
+                            },
+                        )
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+}
 
 /// Pick how this room notifies.
 @Composable

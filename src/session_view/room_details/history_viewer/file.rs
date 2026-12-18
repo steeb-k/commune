@@ -4,7 +4,7 @@ use tracing::error;
 
 use super::{FileRow, HistoryViewerEvent, HistoryViewerEventType, HistoryViewerTimeline};
 use crate::{
-    components::LoadingRow,
+    components::{LoadingRow, MediaSaveJobs},
     prelude::*,
     spawn,
     utils::{BoundConstructOnlyObject, LoadingState},
@@ -28,6 +28,8 @@ mod imp {
         stack: TemplateChild<gtk::Stack>,
         #[template_child]
         list_view: TemplateChild<gtk::ListView>,
+        #[template_child]
+        save_jobs: TemplateChild<MediaSaveJobs>,
         /// The timeline containing the file events.
         #[property(get, set = Self::set_timeline, construct_only)]
         timeline: BoundConstructOnlyObject<HistoryViewerTimeline>,
@@ -40,6 +42,8 @@ mod imp {
         type ParentType = adw::NavigationPage;
 
         fn class_init(klass: &mut Self::Class) {
+            MediaSaveJobs::ensure_type();
+
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
 
@@ -101,6 +105,18 @@ mod imp {
     impl FileHistoryViewer {
         /// Set the timeline containing the media events.
         fn set_timeline(&self, timeline: HistoryViewerTimeline) {
+            // The save of everything this viewer lists, if there is one.
+            let room = timeline.room();
+            if let Some(session) = room.session() {
+                self.save_jobs.set_session(
+                    &session,
+                    Some((
+                        room.room_id().to_owned(),
+                        commune_core::session::MediaHistoryKind::File,
+                    )),
+                );
+            }
+
             let filter = gtk::CustomFilter::new(|obj| {
                 obj.downcast_ref::<HistoryViewerEvent>()
                     .is_some_and(|e| e.event_type() == HistoryViewerEventType::File)
@@ -162,6 +178,19 @@ mod imp {
         }
 
         /// Load more items in this viewer.
+        /// Ask whether to save everything this viewer lists to the save
+        /// folder, as a job that carries on in the background.
+        #[template_callback]
+        async fn save_all(&self) {
+            if self.save_jobs.is_saving() {
+                return;
+            }
+            let room = self.timeline.obj().room();
+            self.save_jobs
+                .ask_save_all(&room, commune_core::session::MediaHistoryKind::File)
+                .await;
+        }
+
         #[template_callback]
         async fn load_more_items(&self) {
             self.timeline

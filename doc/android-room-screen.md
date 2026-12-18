@@ -112,6 +112,39 @@ declares an interest in, so the manifest gains a `<queries>` entry for
 `android.media.action.IMAGE_CAPTURE`; without it the intent resolves to
 nothing on a phone that has a camera.
 
+## A launch intent is acted on once
+
+`MainActivity.onCreate` acts on its launch intent — a share (`ACTION_SEND`,
+`ACTION_SEND_MULTIPLE`, with or without a share target's
+`EXTRA_SHORTCUT_ID`), a notification's or launcher shortcut's `room_id`, a
+Matrix link, a login redirect, a call notification's answer or decline —
+only when `savedInstanceState` is null and the intent does not carry
+`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`. `onNewIntent` is unguarded.
+
+The reason is a user's report (December 2026): the same photo came up in the
+"Send File?" preview on the first launch of every day, and Cancel never made
+it stop. Android keeps the intent an activity was started with in the
+system's record of the task, not in the app, and delivers that same intent to
+`onCreate` every time it rebuilds the activity: after the process was killed
+in the background, after the activity alone was destroyed, and (with the
+history flag) when a finished task is reopened from Recents. So an app that
+was cold-started by a share replayed the share on every relaunch for as long
+as the task stayed in Recents. `handleShare` already set `intent.action =
+null` after handling, but that changes the copy inside the process and is
+gone with it; Cancel clears `pendingAttachment`, which is in memory too. A
+share that arrived through `onNewIntent`, with the app already running, was
+never affected, because the system does not keep those for a relaunch —
+which is why it took one particular share to start it.
+
+Both conditions are needed. Saved state covers a rebuild of a live activity
+record, whose intent carries no history flag; the flag covers a task whose
+activity was finished (back, on Android 11 and older) and is started afresh
+from Recents with no saved state.
+
+The same replay applied to every other launch intent: a task started by a
+notification tap reopened that room after each process death, and one started
+by a Matrix link ran the link again. The guard covers them all.
+
 ## Rebase guide
 
 Nothing here is in a file Fractal has, so an upstream release cannot conflict
@@ -121,3 +154,6 @@ on it again; a new list that shows messages passes `onSwipeReply` only if its
 composer is the room's. Anyone renaming the `updates` provider authority
 changes `MainActivity.takePhoto` with it, and anyone narrowing
 `updates_paths.xml` keeps `outgoing/camera/` or Take Photo stops resolving.
+Anything new that `MainActivity.onCreate` reads from its launch intent goes
+inside the `if (!replayed)` block, or it fires again after every process
+death.

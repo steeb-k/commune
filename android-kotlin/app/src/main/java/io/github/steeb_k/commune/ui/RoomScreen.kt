@@ -354,7 +354,7 @@ internal fun EventActionSheet(state: CommuneState) {
             state.dismissActionSheet()
         }
         if (event.kind is FfiEventKind.Media) {
-            SheetAction("Save to Downloads") {
+            SheetAction("Save to ${state.mediaSaver.folderLabel}") {
                 state.saveEventMedia(event)
                 state.dismissActionSheet()
             }

@@ -12,7 +12,21 @@ template $ContentVisualMediaHistoryViewer: Adw.NavigationPage {
 
     Adw.ToolbarView {
       [top]
-      Adw.HeaderBar {}
+      Adw.HeaderBar {
+        [end]
+        Gtk.Button {
+          icon-name: "save-symbolic";
+          tooltip-text: _("Save All…");
+          clicked => $save_all() swapped;
+        }
+      }
+
+      [top]
+      $MediaSaveJobs save_jobs {
+        margin-start: 12;
+        margin-end: 12;
+        margin-bottom: 6;
+      }
 
       content: Gtk.Stack stack {
         transition-type: crossfade;

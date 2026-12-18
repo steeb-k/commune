@@ -73,6 +73,40 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc7" type="development" date="2026-12-17">
+      <description>
+        <p>
+          The seventh release candidate is about keeping what people send you. The saving was
+          run on an Android emulator and on the desktop against a room of 801 pictures, through
+          a homeserver outage and the app being killed part way; the fix for the repeated share
+          prompt was not run on a device.
+        </p>
+        <ul>
+          <li>
+            Media can be saved to a folder you choose, in the settings, rather than only to
+            Downloads.
+          </li>
+          <li>
+            Everything a room has ever held — its pictures and videos, its files or its audio —
+            can be saved in one go from the room's media pages. The save runs in the background,
+            waits out a dropped connection, carries on after the app is closed and opened again,
+            can be paused, and never saves a file twice.
+          </li>
+          <li>
+            New pictures and videos can be saved as they arrive, for every room or room by
+            room. On Android this can be kept to Wi-Fi.
+          </li>
+          <li>
+            On Android, a picture shared into the app once is no longer offered for sending
+            again each time the app is reopened after a while.
+          </li>
+          <li>
+            Security updates to curve25519-dalek, serde_json and url (RUSTSEC-2026-0620, -0649,
+            -0650, -0659 and -0592).
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc6" type="development" date="2026-11-01">
       <description>
         <p>
