@@ -1,24 +1,24 @@
 {
   "channel": "rc",
-  "version": "1.0.0-rc6",
-  "build": 4030,
-  "published": "2026-11-01T23:05:41Z",
-  "notes_url": "https://github.com/steeb-k/commune/releases/tag/v1.rc6",
+  "version": "1.0.0-rc7",
+  "build": 4031,
+  "published": "2026-12-18T02:36:39Z",
+  "notes_url": "https://github.com/steeb-k/commune/releases/tag/v1.rc7",
   "assets": {
     "windows-x86_64-msi": {
-      "url": "https://github.com/steeb-k/commune/releases/download/v1.rc6/Commune-1.0.0-rc6-x64.msi",
-      "sha256": "5fee449ee07457fc1bd5ee57b9fa9498bbb35b86dc81c09208ecc75f12315cc2",
-      "size": 98586624
+      "url": "https://github.com/steeb-k/commune/releases/download/v1.rc7/Commune-1.0.0-rc7-x64.msi",
+      "sha256": "de4bf2aa3e41390dec54e4baf4dbc12c255dee890a0f01b95b406b3b301daccd",
+      "size": 99287040
     },
     "macos-universal-tar": {
-      "url": "https://github.com/steeb-k/commune/releases/download/v1.rc6/commune-1.0.0-rc6-universal.tar.gz",
-      "sha256": "f87524c0f2cd688bf851ff0428cd28fad15ac64406dc2f13eb054dc9c45bbbf1",
-      "size": 197526073
+      "url": "https://github.com/steeb-k/commune/releases/download/v1.rc7/commune-1.0.0-rc7-universal.tar.gz",
+      "sha256": "ea3b8adf8ddd70f008ae1b0ee3a8e9cdb1c7c4a4b8996fdfceb3a46e70b152c3",
+      "size": 198440296
     },
     "android-arm64-apk": {
-      "url": "https://github.com/steeb-k/commune/releases/download/v1.rc6/commune-1.0.0-rc6-arm64-v8a.apk",
-      "sha256": "79d13baadd8f97e87568c284482662c7d9d891649d81f55814723fac6f224752",
-      "size": 160753628
+      "url": "https://github.com/steeb-k/commune/releases/download/v1.rc7/commune-1.0.0-rc7-arm64-v8a.apk",
+      "sha256": "4eb948172b174131d002d5045e08fafef3273c746fa9dab654cef67b76f0175c",
+      "size": 160983036
     }
   }
 }
