@@ -157,3 +157,31 @@ changes `MainActivity.takePhoto` with it, and anyone narrowing
 Anything new that `MainActivity.onCreate` reads from its launch intent goes
 inside the `if (!replayed)` block, or it fires again after every process
 death.
+
+## The room keeps its place, and opens at the newest message
+
+Changed on 17 December 2026, after 1.rc7.
+
+A room opens at the newest message. It used to open at the oldest unread one
+when it was opened from a notification, and hold the read marker there for
+the visit; that is gone, with `jumpToUnread`, `completeUnreadJump` and
+`suppressMarkRead`. A notification tap now opens the room like any other tap
+and the room is marked read as it is shown.
+
+The timeline's scroll state is `CommuneState.TimelineScroll` — the
+`LazyListState`, whether the view is holding the bottom, and whether it has
+landed — and `openRoom` makes a new one. It is in the state because the room
+screen leaves composition whenever something covers it, the picture viewer
+above all, and a screen that came back with a list of its own landed at the
+bottom again however far up the reader had been. Going back from a picture
+now returns to where the room was. A thread's timeline keeps its own, in the
+screen.
+
+The view goes back to holding the bottom only when a scroll ends there. It
+used to do so whenever nothing was below, and that is also true for a moment
+while the pictures on screen reload and have no height: back from the viewer,
+the view was dragged to the bottom, and the two effects that hold the bottom
+could chase each other. That is the likeliest cause of a report of the screen
+flickering after going back from a picture at the bottom of a room until it
+was scrolled up a little; the flicker itself was never reproduced on the
+emulator, only the drag to the bottom was.

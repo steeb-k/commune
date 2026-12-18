@@ -1674,3 +1674,21 @@ Commune swiped out of Recents, so that the share is what starts it.
       away, tap a message notification: its room opens. Go back to the room
       list, press Home, kill the process as above, and open Commune from the
       launcher: it does not jump into that room again.
+
+## The room keeps its place — fix of 17 December 2026
+
+`doc/android-room-screen.md`, "The room keeps its place". The first three were
+seen on the emulator on 17 December 2026; the flicker that prompted the change
+was never reproduced there, so only a phone that showed it can say it is gone.
+
+* [x] **A room opens at the newest message.**
+* [x] **Back from a picture at the bottom stays at the bottom.**
+* [x] **Back from a picture further up returns to the same place.** Scroll
+      up, open a picture, go back: the same messages are on screen.
+* [ ] **No flicker.** On the phone that showed it: open the last picture of a
+      room, go back, and the screen is still.
+* [ ] **A notification opens the room at the newest message**, not at the
+      oldest unread one.
+* [ ] **Scrolling back down holds the bottom again.** After scrolling up and
+      back to the end, a new message appears without scrolling. Seen once on
+      the emulator.

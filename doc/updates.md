@@ -656,10 +656,11 @@ nobody was looking. Two causes, found on 17 December:
 * The macOS universal job is refused by Apple's notary service with 403, "A
   required agreement is missing or has expired". Nothing in this repository
   can fix that: the account holder accepts the agreement on Apple's developer
-  site. Until then a tag pushed for a release fails in the same job.
+  site. It was accepted on 17 December and the 1.rc7 release notarized.
 * From 13 December both Flatpak jobs fail with "Unable to locate executable
   file: xvfb-run" — the runtime image, a rolling tag, dropped it. `build.yml`
-  now installs it when it is missing. That step has not been seen to run.
+  now installs it when it is missing, and both Flatpak jobs of the 1.rc7
+  release passed with it.
 
 Kept honest rather than hopeful. Ticked off as each one actually runs.
 

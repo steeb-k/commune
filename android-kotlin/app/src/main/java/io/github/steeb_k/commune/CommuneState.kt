@@ -638,21 +638,20 @@ class CommuneState(context: Context) {
     /// the bottom has no entry and opens at the newest message.
     val savedScroll = mutableMapOf<String, Pair<String, Int>>()
 
-    /// Set while a notification tap wants the room opened at the oldest
-    /// unread message; cleared once the timeline has made the jump.
-    var jumpToUnread by mutableStateOf(false)
-        private set
-
-    /// Set for the whole of a notification-opened visit: marking read
-    /// would remove the read-marker line (and the timeline anchor with
-    /// it) while the user is still reading up. The room is marked read
-    /// when it is left instead.
-    private var suppressMarkRead = false
-
-    /// The unread jump landed (or gave up).
-    fun completeUnreadJump() {
-        jumpToUnread = false
+    /// Where the open room's timeline is scrolled to, and whether it is
+    /// holding the newest message. It lives here and not in the screen
+    /// because the screen leaves composition whenever something covers
+    /// it — the picture viewer above all — and a screen that came back
+    /// with a new list would land at the bottom again, however far up the
+    /// reader had been. A room opens with a new one, at the newest message.
+    class TimelineScroll {
+        val list = androidx.compose.foundation.lazy.LazyListState()
+        var stickToBottom by mutableStateOf(true)
+        var positioned by mutableStateOf(false)
     }
+
+    var timelineScroll by mutableStateOf(TimelineScroll())
+        private set
 
     /// Whether the room screen is the one on the display: set by the
     /// screen itself as it enters and leaves composition. A member list,
@@ -673,7 +672,7 @@ class CommuneState(context: Context) {
 
     private fun markReadIfActive() {
         val room = openRoom ?: return
-        if (!suppressMarkRead && roomHistoryActive()) markRead(room.roomId)
+        if (roomHistoryActive()) markRead(room.roomId)
     }
 
     private var paginatingOlder = false
@@ -689,7 +688,7 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun openRoom(room: FfiRoom, toUnread: Boolean = false) {
+    fun openRoom(room: FfiRoom) {
         if (room.category == FfiRoomCategory.SPACE) {
             openSpace(room)
             return
@@ -698,8 +697,7 @@ class CommuneState(context: Context) {
         // which outranks the room in the routing chain.
         closeSpace()
         openRoom = room
-        jumpToUnread = toUnread
-        suppressMarkRead = toUnread
+        timelineScroll = TimelineScroll()
         roomNotifMode = FfiRoomNotificationMode.DEFAULT
         loadRoomNotificationMode()
         timeline = emptyList()
@@ -755,12 +753,8 @@ class CommuneState(context: Context) {
     fun closeRoom() {
         openRoom?.let { room ->
             app.sendTyping(room.roomId, false)
-            // A notification-opened visit marks read on the way out.
-            if (suppressMarkRead) markRead(room.roomId)
         }
-        suppressMarkRead = false
         openRoom = null
-        jumpToUnread = false
         notifier.visibleRoomId = null
         timeline = emptyList()
         typingUsers = emptyList()
@@ -2803,16 +2797,15 @@ class CommuneState(context: Context) {
         closeDevices()
         closeExplore()
         closeAccountSwitcher()
-        // A notification names unread messages: land on the oldest one.
-        openRoomWhenListed(roomId, toUnread = true)
+        openRoomWhenListed(roomId)
     }
 
-    private fun openRoomWhenListed(roomId: String, attempt: Int = 0, toUnread: Boolean = false) {
+    private fun openRoomWhenListed(roomId: String, attempt: Int = 0) {
         val room = rooms.find { it.roomId == roomId }
         when {
-            room != null -> openRoom(room, toUnread)
+            room != null -> openRoom(room)
             attempt < 20 ->
-                main.postDelayed({ openRoomWhenListed(roomId, attempt + 1, toUnread) }, 500)
+                main.postDelayed({ openRoomWhenListed(roomId, attempt + 1) }, 500)
         }
     }
 

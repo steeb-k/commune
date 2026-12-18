@@ -73,6 +73,24 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc8" type="development" date="2026-12-17">
+      <description>
+        <p>
+          The eighth release candidate follows the seventh by a few hours, for the Android room.
+          The scrolling was run on an emulator; the flicker that was reported was not reproduced
+          there.
+        </p>
+        <ul>
+          <li>
+            On Android, going back from a picture returns to where the room was, instead of
+            jumping to the bottom, and no longer sets the screen flickering.
+          </li>
+          <li>
+            On Android, a room always opens at the newest message, including from a notification.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc7" type="development" date="2026-12-17">
       <description>
         <p>

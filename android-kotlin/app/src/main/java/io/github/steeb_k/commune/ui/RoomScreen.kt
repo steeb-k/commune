@@ -755,31 +755,30 @@ internal fun Timeline(
     onSwipeReply: ((FfiTimelineItem.Event) -> Unit)? = null,
     live: Boolean = false,
 ) {
-    val listState = rememberLazyListState()
     val roomId = room.roomId
+    // The room's own timeline keeps its place in the state, so that it is
+    // where it was when the picture viewer or anything else that covered
+    // the room goes away. A thread's has nothing to come back to.
+    val scroll = if (live) {
+        state.timelineScroll
+    } else {
+        remember(roomId) { CommuneState.TimelineScroll() }
+    }
+    val listState = scroll.list
     val currentItems by androidx.compose.runtime.rememberUpdatedState(items)
 
-    // A room opens at the newest message. The only exception in the whole
-    // screen is a notification tap, which asked for the oldest unread.
-    var positioned by remember(roomId) { mutableStateOf(false) }
-    var searchPages by remember(roomId) { mutableStateOf(0) }
+    // A room opens at the newest message, always.
+    var positioned by scroll::positioned
 
     // Landing at the newest message is not one scroll: pictures measure
     // after they decode and grow the content under the viewport, which
     // would leave the view stranded above the end. So the bottom is a
     // state to hold — until the reader scrolls away themselves.
-    var stickToBottom by remember(roomId) { mutableStateOf(!state.jumpToUnread) }
+    var stickToBottom by scroll::stickToBottom
 
-    // A notification jump holds onto the first unread it landed on: the
-    // timeline's read marker can open stale (cached account data) and
-    // relocate moments later, and the view follows it — until the user
-    // scrolls somewhere themselves.
-    var jumpAnchor by remember(roomId) { mutableStateOf<String?>(null) }
-    var userScrolled by remember(roomId) { mutableStateOf(false) }
     LaunchedEffect(roomId) {
         listState.interactionSource.interactions.collect {
             if (it is androidx.compose.foundation.interaction.DragInteraction.Start) {
-                userScrolled = true
                 stickToBottom = false
             }
         }
@@ -788,74 +787,27 @@ internal fun Timeline(
     // ...and a scroll that comes to rest on the newest message is the
     // reader choosing the bottom again. Without this the flag above is a
     // one-way latch: scroll up once and the room is never "at the bottom"
-    // again, so leaving it remembers a position it should have forgotten.
+    // again.
+    //
+    // It has to be a scroll that ended there. "Nothing below" on its own
+    // is also true for a moment whenever the pictures on screen are
+    // reloading and have no height yet — coming back from the picture
+    // viewer, for one — and taking that for the reader's choice dragged
+    // the view to the bottom from wherever it had been, and could set
+    // this and the effect below chasing each other.
     LaunchedEffect(roomId) {
-        androidx.compose.runtime.snapshotFlow {
-            listState.isScrollInProgress to listState.canScrollForward
-        }.collect { (scrolling, canScrollDown) ->
-            if (positioned && !scrolling && !canScrollDown) {
-                stickToBottom = true
+        var wasScrolling = false
+        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling ->
+                if (wasScrolling && !scrolling && positioned && !listState.canScrollForward) {
+                    stickToBottom = true
+                }
+                wasScrolling = scrolling
             }
-        }
     }
 
     LaunchedEffect(items) {
-        if (items.isEmpty()) return@LaunchedEffect
-
-        // The one and only case that does not open at the newest message.
-        if (!positioned && live && state.jumpToUnread) {
-            // More pages may hold the marker; the timeline start, or
-            // enough fruitless pages, means it is not coming.
-            val exhausted = items.firstOrNull() is FfiTimelineItem.TimelineStart ||
-                searchPages >= 4
-            val marker = items.indexOfFirst { it is FfiTimelineItem.ReadMarker }
-            when {
-                marker >= 0 -> {
-                    // Anchor on the first unread event, not the virtual
-                    // marker: marking read removes the marker item, and a
-                    // vanished anchor lets concurrent pagination drag the
-                    // viewport off. The negative offset keeps the divider
-                    // peeking in above it.
-                    val firstUnread = (marker + 1 until items.size)
-                        .firstOrNull { items[it] is FfiTimelineItem.Event }
-                        ?: marker
-                    listState.scrollToItem(firstUnread, -130)
-                    jumpAnchor = (items.getOrNull(firstUnread)
-                        as? FfiTimelineItem.Event)?.eventId
-                    positioned = true
-                    state.completeUnreadJump()
-                }
-                exhausted -> {
-                    // The marker never turned up. Fall through to the
-                    // bottom, which is where everything else lands.
-                    positioned = true
-                    stickToBottom = true
-                    state.completeUnreadJump()
-                }
-                else -> {
-                    searchPages += 1
-                    state.paginateOlder()
-                }
-            }
-            return@LaunchedEffect
-        }
-
-        positioned = true
-
-        if (jumpAnchor != null && !userScrolled) {
-            // The read marker settled somewhere else: follow it there.
-            val marker = items.indexOfFirst { it is FfiTimelineItem.ReadMarker }
-            if (marker >= 0) {
-                val firstUnread = (marker + 1 until items.size)
-                    .firstOrNull { items[it] is FfiTimelineItem.Event } ?: marker
-                val id = (items.getOrNull(firstUnread)
-                    as? FfiTimelineItem.Event)?.eventId
-                if (id != null && id != jumpAnchor) {
-                    listState.scrollToItem(firstUnread, -130)
-                    jumpAnchor = id
-                }
-            }
-        }
+        if (items.isNotEmpty()) positioned = true
     }
 
     // Hold the bottom against everything that grows the content after
