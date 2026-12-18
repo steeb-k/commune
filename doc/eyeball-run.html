@@ -196,7 +196,7 @@ th { font-family:var(--f-mono); font-size:10.5px; letter-spacing:.09em;
 </style>
 
 <div class="bar"><div class="bar-in">
-<div class="mark"><b>Eyeball Run</b><span>Commune &middot; 614ef4b5</span></div>
+<div class="mark"><b>Eyeball Run</b><span>Commune &middot; 72fc92c2</span></div>
 <div class="tally">
 <div class="n-pass"><b id="t-pass">0</b><span>Passed</span></div>
 <div class="n-fail"><b id="t-fail">0</b><span>Failed</span></div>
@@ -4463,12 +4463,12 @@ curl -X PUT &quot;http://localhost:8008/_matrix/client/v3/rooms/$(jq -r .invite_
 <div class="shot-acts"></div>
 </div>
 </div>
-</div><div class="chk" data-id="ke1fd68a99c" data-state="" data-lead="The same on Files and on Audio">
+</div><div class="chk" data-id="ka404d650a0" data-state="" data-lead="The same on Files and on Audio">
 <div class="ctl">
 <button type="button" data-act="pass" title="Behaves as described" aria-label="Passed">&#10003;</button>
 <button type="button" data-act="fail" title="Does not behave as described" aria-label="Failed">&#10007;</button>
 </div>
-<div class="txt"><strong>The same on Files and on Audio</strong>, each saving only its own kind. Neither was pressed in the headless run; only Media was.</div>
+<div class="txt"><strong>The same on Files and on Audio</strong>, each saving only its own kind. Files was pressed in a later headless run and saved the room&#x27;s two files; Audio never was.</div>
 <div class="extra">
 <textarea placeholder="What happened? Not what should have."></textarea>
 <div class="shot">
@@ -4541,12 +4541,12 @@ curl -X PUT &quot;http://localhost:8008/_matrix/client/v3/rooms/$(jq -r .invite_
 <div class="shot-acts"></div>
 </div>
 </div>
-</div><div class="chk" data-id="ke01ac28aea" data-state="" data-lead="The switch for every room">
+</div><div class="chk" data-id="k27101d988b" data-state="" data-lead="The switch for every room">
 <div class="ctl">
 <button type="button" data-act="pass" title="Behaves as described" aria-label="Passed">&#10003;</button>
 <button type="button" data-act="fail" title="Does not behave as described" aria-label="Failed">&#10007;</button>
 </div>
-<div class="txt"><strong>The switch for every room</strong> does the same for every room that is on Default. Not driven in the headless run.</div>
+<div class="txt"><strong>The switch for every room</strong> does the same for every room that is on Default. Driven in a later headless run.</div>
 <div class="extra">
 <textarea placeholder="What happened? Not what should have."></textarea>
 <div class="shot">

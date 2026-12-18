@@ -297,8 +297,10 @@ second Save All (0 saved, 798 already saved), the application killed at 174
 of 804 and started again without the room being opened (801 files, none
 twice), Pause holding at 321 and Carry On finishing, and a room on Always
 saving two pictures somebody else sent and neither their file nor one's own
-picture. Not driven there: Files and Audio, the every-room switch, and an
-outage while the window is up. `doc/eyeball-tests.md` lists all of it as
+picture. After 1.rc9 was tagged, the same day: the every-room switch (one
+picture somebody else sent saved; a file of theirs and a picture of one's own
+not) and Save All on the Files page (both files in the room). Not driven
+there: Audio, and an outage while the window is up. `doc/eyeball-tests.md` lists all of it as
 unseen by a person.
 
 ## Whose media, and a selection — changes of 17 December 2026, after 1.rc8
@@ -310,6 +312,8 @@ save what I sent", that is off; a job carries the answer as `include_own`
 events unless it is set. Until this the save of a room took everything, which
 was reported as wrong the day it shipped. Seen through the driver against the
 test room: 803 files and not the one picture of one's own; 804 with the box.
+The Kotlin engine's was seen on the emulator after 1.rc9 was tagged: 806
+listed without the box, 807 with it.
 
 **The desktop's Media page has a selection mode.** Android could already save
 a handful of picked media; the desktop could save one or all. A Select toggle

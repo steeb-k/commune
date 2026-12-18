@@ -1695,8 +1695,10 @@ was never reproduced there, so only a phone that showed it can say it is gone.
 
 ## Save All leaves one's own uploads alone — 17 December 2026
 
-`doc/media-saving.md`, "Whose media, and a selection". Built, and not run on
-the emulator; the listing rule was seen in the core's twin of it.
+`doc/media-saving.md`, "Whose media, and a selection". Seen on
+the emulator on 17 December 2026, after 1.rc9 was tagged: left alone the job
+listed 806 files and not the one picture of one's own, and ticked it listed
+807 and saved that one.
 
-* [ ] **The Save Everything dialog has an unticked "Also save what I sent".**
+* [x] **The Save Everything dialog has an unticked "Also save what I sent".**
       Left alone, nothing one sent is saved; ticked, it is.

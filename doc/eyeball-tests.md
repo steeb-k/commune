@@ -1591,7 +1591,8 @@ desktop, so none of them is struck.
       All puts a row under the header bar with a progress bar, "N of M", a
       pause button and a cancel button, and the files appear in the folder.
 * [ ] **The same on Files and on Audio**, each saving only its own kind.
-      Neither was pressed in the headless run; only Media was.
+      Files was pressed in a later headless run and saved the room's two
+      files; Audio never was.
 * [ ] **A finished save says what it did.** "Saved 798 files · 3 could not be
       fetched" with a Dismiss button, here and in Account Settings.
 * [ ] **A second Save All saves nothing twice.** "Saved 0 files · 798 already
@@ -1608,7 +1609,7 @@ desktop, so none of them is struck.
       appears in the folder within half a minute; a file they send and a
       picture of one's own do not.
 * [ ] **The switch for every room** does the same for every room that is on
-      Default. Not driven in the headless run.
+      Default. Driven in a later headless run.
 * [ ] **The connection dropping mid-save.** The row should read that the
       homeserver cannot be reached and count down to the next try, then
       carry on. Seen in the engine through the driver, never in the window.
