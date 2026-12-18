@@ -288,8 +288,16 @@ jobs:
       # image stopped carrying it: every nightly from 13 December 2026 failed
       # here with "Unable to locate executable file: xvfb-run". The image is
       # a rolling tag, so ask rather than assume either way.
+      # Tried three times: the aarch64 job of the 1.rc9 release died here
+      # when one Fedora mirror dropped the metadata download halfway.
       - name: Make sure xvfb-run exists
-        run: command -v xvfb-run || dnf -y install xorg-x11-server-Xvfb
+        run: |
+          command -v xvfb-run && exit 0
+          for attempt in 1 2 3; do
+            dnf -y install xorg-x11-server-Xvfb && exit 0
+            sleep 15
+          done
+          exit 1
 
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
