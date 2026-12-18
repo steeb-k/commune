@@ -218,6 +218,12 @@ mod imp {
             };
             job_row.title.set_label(&if name_room {
                 format!("{} · {what}", job.room_name)
+            } else if job.selection {
+                if done {
+                    gettext("Saved the Selection")
+                } else {
+                    gettext("Saving the Selection")
+                }
             } else if done {
                 gettext("Saved Everything")
             } else {
@@ -330,19 +336,19 @@ impl MediaSaveJobs {
             MediaHistoryKind::Media => gettext_f(
                 // Translators: Do NOT translate the content between '{' and '}',
                 // this is a variable name. It is the path of a folder.
-                "Every picture and video this room has ever held is saved to {folder}. Anything already saved is skipped.",
+                "Every picture and video other people have sent to this room is saved to {folder}. Anything already saved is skipped.",
                 &[("folder", &folder)],
             ),
             MediaHistoryKind::File => gettext_f(
                 // Translators: Do NOT translate the content between '{' and '}',
                 // this is a variable name. It is the path of a folder.
-                "Every file this room has ever held is saved to {folder}. Anything already saved is skipped.",
+                "Every file other people have sent to this room is saved to {folder}. Anything already saved is skipped.",
                 &[("folder", &folder)],
             ),
             MediaHistoryKind::Audio => gettext_f(
                 // Translators: Do NOT translate the content between '{' and '}',
                 // this is a variable name. It is the path of a folder.
-                "Every audio file this room has ever held is saved to {folder}. Anything already saved is skipped.",
+                "Every audio file other people have sent to this room is saved to {folder}. Anything already saved is skipped.",
                 &[("folder", &folder)],
             ),
         };
@@ -365,8 +371,20 @@ impl MediaSaveJobs {
         ]);
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
 
+        // Off, so that the save does what the saving of new media does.
+        let include_own = gtk::CheckButton::builder()
+            .label(gettext("Also save what I sent"))
+            .halign(gtk::Align::Center)
+            .build();
+        dialog.set_extra_child(Some(&include_own));
+
         if dialog.choose_future(Some(self)).await == "save" {
-            saver.enqueue(room.room_id(), &room.display_name(), kind);
+            saver.enqueue(
+                room.room_id(),
+                &room.display_name(),
+                kind,
+                include_own.is_active(),
+            );
         }
     }
 }

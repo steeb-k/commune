@@ -150,6 +150,16 @@ pub struct SaveJob {
     pub room_name: String,
     /// The kind of media saved.
     pub kind: SaveKind,
+    /// Whether what the user sent themselves is saved too. Not unless it
+    /// was asked for: a save of a room is the saving of new media done for
+    /// the past, and that leaves one's own uploads alone.
+    #[serde(default)]
+    pub include_own: bool,
+    /// Whether the job saves a handful of files that were picked, rather
+    /// than the room. One that does was never listed from the room: its
+    /// manifest was written when it was asked for.
+    #[serde(default)]
+    pub selection: bool,
     /// The phase the job is in.
     pub phase: SavePhase,
     /// Where the listing got to.
@@ -515,14 +525,20 @@ impl MediaSaver {
     /// Save everything of the given kind the room holds. Asking again for a
     /// room that is already queued wakes that job rather than adding a
     /// second one; a finished one is replaced.
-    pub fn enqueue(&self, room_id: &RoomId, room_name: &str, kind: MediaHistoryKind) {
+    pub fn enqueue(
+        &self,
+        room_id: &RoomId,
+        room_name: &str,
+        kind: MediaHistoryKind,
+        include_own: bool,
+    ) {
         let kind = SaveKind::from(kind);
         {
             let mut state = self.state();
             let existing = state
                 .jobs
                 .iter()
-                .position(|job| job.room_id == room_id && job.kind == kind);
+                .position(|job| job.room_id == room_id && job.kind == kind && !job.selection);
 
             match existing {
                 Some(index) if state.jobs[index].phase != SavePhase::Done => {
@@ -541,6 +557,8 @@ impl MediaSaver {
                         room_id: room_id.to_owned(),
                         room_name: room_name.to_owned(),
                         kind,
+                        include_own,
+                        selection: false,
                         phase: SavePhase::Indexing,
                         token: None,
                         total: 0,
@@ -557,6 +575,63 @@ impl MediaSaver {
                     state.jobs.push(job);
                 }
             }
+            self.0.jobs.set(state.jobs.clone());
+        }
+        self.start();
+    }
+
+    /// Queue a save of the given events of a room, each with the name its
+    /// file is saved under. It is a job like the save of a room, with the
+    /// same waiting and carrying on, that starts with its list made.
+    pub fn enqueue_selection(
+        &self,
+        room_id: &RoomId,
+        room_name: &str,
+        kind: MediaHistoryKind,
+        events: &[(ruma::OwnedEventId, String)],
+    ) {
+        if events.is_empty() {
+            return;
+        }
+        let job = SaveJob {
+            id: format!("{:x}", now_ms()),
+            room_id: room_id.to_owned(),
+            room_name: room_name.to_owned(),
+            kind: SaveKind::from(kind),
+            include_own: true,
+            selection: true,
+            phase: SavePhase::Saving,
+            token: None,
+            total: events.len(),
+            next: 0,
+            batch_done: Vec::new(),
+            saved: 0,
+            skipped: 0,
+            failed: 0,
+            paused: false,
+            error: None,
+            waiting: None,
+        };
+
+        let mut lines = String::new();
+        for (event_id, name) in events {
+            lines.push_str(event_id.as_str());
+            lines.push('\t');
+            lines.push_str(&name.replace(['\t', '\n', '\r'], " "));
+            lines.push('\n');
+        }
+        let dir = self.job_dir(&job.id);
+        let written = std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(dir.join("manifest.tsv"), lines));
+        if let Err(error) = written {
+            warn!("Could not write the list of a selection to save: {error}");
+            return;
+        }
+
+        {
+            let mut state = self.state();
+            self.write_job(&job);
+            state.jobs.push(job);
             self.0.jobs.set(state.jobs.clone());
         }
         self.start();
@@ -711,9 +786,14 @@ impl MediaSaver {
             .map_err(|error| error.to_string())?;
 
         let kind = MediaHistoryKind::from(job.kind);
+        // What other people sent, as the saving of new media has it,
+        // unless the job was asked for one's own as well.
+        let own = self.0.client.user_id().filter(|_| !job.include_own);
         let mut lines = String::new();
         let mut found = 0;
-        for event in page.events.iter().filter(|event| event.kind() == kind) {
+        for event in page.events.iter().filter(|event| {
+            event.kind() == kind && own.is_none_or(|own| event.event().sender != *own)
+        }) {
             found += 1;
             lines.push_str(event.event_id().as_str());
             lines.push('\t');

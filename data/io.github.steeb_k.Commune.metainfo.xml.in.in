@@ -73,6 +73,27 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc9" type="development" date="2026-12-17">
+      <description>
+        <p>
+          The ninth release candidate is about what saving a room saves. The desktop changes
+          were run against a test room; the Android checkbox was built and not run.
+        </p>
+        <ul>
+          <li>
+            Saving everything in a room now leaves out what you sent yourself, as the saving of
+            new media always did. A checkbox in the dialog includes it.
+          </li>
+          <li>
+            On the desktop, the Media page has a Select button: pick several pictures and
+            videos, then save just those.
+          </li>
+          <li>
+            On the desktop, the Save All button says what it is rather than being only an icon.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc8" type="development" date="2026-12-17">
       <description>
         <p>

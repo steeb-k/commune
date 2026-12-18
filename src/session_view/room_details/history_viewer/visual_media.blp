@@ -14,10 +14,20 @@ template $ContentVisualMediaHistoryViewer: Adw.NavigationPage {
       [top]
       Adw.HeaderBar {
         [end]
-        Gtk.Button {
-          icon-name: "save-symbolic";
-          tooltip-text: _("Save All…");
+        Gtk.Button save_button {
           clicked => $save_all() swapped;
+
+          child: Adw.ButtonContent save_button_content {
+            icon-name: "save-symbolic";
+            label: _("Save All…");
+          };
+        }
+
+        [end]
+        Gtk.ToggleButton select_button {
+          label: _("Select");
+          tooltip-text: _("Pick the media to save");
+          toggled => $selection_mode_changed() swapped;
         }
       }
 

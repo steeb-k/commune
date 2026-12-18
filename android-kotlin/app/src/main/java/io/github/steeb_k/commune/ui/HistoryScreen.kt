@@ -10,6 +10,7 @@ package io.github.steeb_k.commune.ui
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,7 @@ private val WHEN = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
     var selected by remember { mutableStateOf(setOf<String>()) }
     var saveAllOpen by remember { mutableStateOf(false) }
+    var saveOwnToo by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val folder = state.mediaSaver.folderLabel
     val roomId = state.openRoom?.roomId
@@ -149,19 +151,33 @@ fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
                 onDismissRequest = { saveAllOpen = false },
                 title = { Text("Save Everything?") },
                 text = {
-                    Text(
-                        "Every $noun this room has ever held is saved to $folder. " +
-                            "Anything already saved is skipped. It runs in the " +
-                            "background and carries on if the connection drops or the " +
-                            "app is closed; its progress is here, in the notification " +
-                            "and in Account Settings, where it can be paused or stopped."
-                    )
+                    Column {
+                        Text(
+                            "Every $noun other people have sent to this room is saved to " +
+                                "$folder. Anything already saved is skipped. It runs in the " +
+                                "background and carries on if the connection drops or the " +
+                                "app is closed; its progress is here, in the notification " +
+                                "and in Account Settings, where it can be paused or stopped."
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .clickable { saveOwnToo = !saveOwnToo },
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = saveOwnToo,
+                                onCheckedChange = { saveOwnToo = it },
+                            )
+                            Text("Also save what I sent")
+                        }
+                    }
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         saveAllOpen = false
                         state.openRoom?.let { room ->
-                            state.saveJobs.enqueue(room.roomId, roomName(room), kind)
+                            state.saveJobs.enqueue(room.roomId, roomName(room), kind, saveOwnToo)
                         }
                     }) { Text("Save All") }
                 },

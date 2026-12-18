@@ -301,6 +301,28 @@ picture. Not driven there: Files and Audio, the every-room switch, and an
 outage while the window is up. `doc/eyeball-tests.md` lists all of it as
 unseen by a person.
 
+## Whose media, and a selection — changes of 17 December 2026, after 1.rc8
+
+**A save of a room leaves one's own uploads alone**, as the saving of new
+media does: it is that, done for the past. The confirmation has a box, "Also
+save what I sent", that is off; a job carries the answer as `include_own`
+(`includeOwn` in the Kotlin one) and the listing drops the account's own
+events unless it is set. Until this the save of a room took everything, which
+was reported as wrong the day it shipped. Seen through the driver against the
+test room: 803 files and not the one picture of one's own; 804 with the box.
+
+**The desktop's Media page has a selection mode.** Android could already save
+a handful of picked media; the desktop could save one or all. A Select toggle
+in the header bar makes a click on a media pick it instead of opening it —
+`HistoryViewerEvent` grew a `selected` property and the item draws a check
+from it — and the save button, which now carries its label rather than only
+an icon, reads "Save N Selected" while the mode is on. What is picked is
+saved by `MediaSaver::enqueue_selection`: a job like the save of a room, with
+the same waiting and carrying on, whose manifest is written when it is asked
+for and which never lists the room (`selection` on the job; it does not
+replace or block the room's own job). Leaving the mode lets go of everything
+picked. Files and Audio got the labeled button and no selection mode.
+
 ## Rebase guide
 
 `commune-core` is this fork's own crate and the Kotlin application has no

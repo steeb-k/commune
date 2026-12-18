@@ -4,10 +4,11 @@
 //! says was seen running on the desktop engine was seen through this.
 //!
 //! Usage: `cargo run --example media_save_driver -- <homeserver> <user>
-//! <password> <room-id> <state-dir> <folder> [auto]`
+//! <password> <room-id> <state-dir> <folder> [auto|own]`
 //!
-//! With `auto`, no job is queued: the room is set to save on its own and
-//! swept every five seconds instead.
+//! With `own`, the job saves what the user sent as well. With `auto`, no job is
+//! queued: the room is set to save on its own and swept every five seconds
+//! instead.
 //!
 //! The state directory is what makes a second run a resume: stop the
 //! driver in the middle and run it again with the same arguments.
@@ -31,7 +32,9 @@ async fn main() -> anyhow::Result<()> {
     let room_id = RoomId::parse(args.next().expect("room id"))?;
     let state_dir = PathBuf::from(args.next().expect("state dir"));
     let folder = PathBuf::from(args.next().expect("folder"));
-    let auto = args.next().as_deref() == Some("auto");
+    let mode = args.next();
+    let auto = mode.as_deref() == Some("auto");
+    let own = mode.as_deref() == Some("own");
 
     config::init(config::CoreConfig {
         app_id: "io.github.steeb_k.Commune.Driver".to_owned(),
@@ -91,7 +94,7 @@ async fn main() -> anyhow::Result<()> {
         println!("resuming");
         saver.start();
     } else {
-        saver.enqueue(&room_id, "driver room", MediaHistoryKind::Media);
+        saver.enqueue(&room_id, "driver room", MediaHistoryKind::Media, own);
     }
 
     loop {

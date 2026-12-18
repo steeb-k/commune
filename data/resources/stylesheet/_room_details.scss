@@ -159,3 +159,12 @@ permissions-member-row {
   color: var(--dim-label-color, inherit);
   opacity: 0.85;
 }
+
+// The mark on a media that is picked, in the viewer's selection mode.
+visual-media-history-viewer-item image.media-selected {
+  padding: 4px;
+  -gtk-icon-size: 16px;
+  border-radius: 9999px;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}

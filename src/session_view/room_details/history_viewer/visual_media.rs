@@ -49,6 +49,12 @@ mod imp {
         #[template_child]
         save_jobs: TemplateChild<MediaSaveJobs>,
         #[template_child]
+        save_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        save_button_content: TemplateChild<adw::ButtonContent>,
+        #[template_child]
+        select_button: TemplateChild<gtk::ToggleButton>,
+        #[template_child]
         date_indicator_revealer: TemplateChild<gtk::Revealer>,
         #[template_child]
         date_indicator: TemplateChild<gtk::Label>,
@@ -422,20 +428,91 @@ mod imp {
             self.hide_date_indicator.replace(Some(source_id));
         }
 
-        /// Load more items in this viewer.
-        /// Ask whether to save everything this viewer lists to the save
-        /// folder, as a job that carries on in the background.
+        /// Save to the save folder, as a job that carries on in the
+        /// background: the media that was picked while the selection mode
+        /// is on, and otherwise everything this viewer lists, after asking.
         #[template_callback]
         async fn save_all(&self) {
+            let room = self.timeline.obj().room();
+            let kind = commune_core::session::MediaHistoryKind::Media;
+
+            if self.select_button.is_active() {
+                let Some(session) = room.session() else {
+                    return;
+                };
+                let events: Vec<_> = self
+                    .selected_events()
+                    .iter()
+                    .filter_map(|event| {
+                        let name = event.visual_media_message()?.filename();
+                        Some((event.event_id(), name))
+                    })
+                    .collect();
+                session.core().media_saver().enqueue_selection(
+                    room.room_id(),
+                    &room.display_name(),
+                    kind,
+                    &events,
+                );
+                // Picking is over once what was picked is being saved.
+                self.select_button.set_active(false);
+                return;
+            }
+
             if self.save_jobs.is_saving() {
                 return;
             }
-            let room = self.timeline.obj().room();
-            self.save_jobs
-                .ask_save_all(&room, commune_core::session::MediaHistoryKind::Media)
-                .await;
+            self.save_jobs.ask_save_all(&room, kind).await;
         }
 
+        /// The media events that are picked.
+        fn selected_events(&self) -> Vec<HistoryViewerEvent> {
+            self.media()
+                .iter::<glib::Object>()
+                .filter_map(|item| item.ok().and_downcast::<HistoryViewerEvent>())
+                .filter(HistoryViewerEvent::selected)
+                .collect()
+        }
+
+        /// The selection mode was turned on or off.
+        #[template_callback]
+        fn selection_mode_changed(&self) {
+            // Nothing stays picked behind a mode that is off.
+            if !self.select_button.is_active() {
+                for event in self.selected_events() {
+                    event.set_selected(false);
+                }
+            }
+            self.update_save_button();
+        }
+
+        /// Make the save button say what it would save.
+        pub(super) fn update_save_button(&self) {
+            if self.select_button.is_active() {
+                let n = self.selected_events().len();
+                self.save_button_content.set_label(&crate::i18n::ngettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}',
+                    // this is a variable name.
+                    "Save {n} Selected",
+                    "Save {n} Selected",
+                    u32::try_from(n).unwrap_or(u32::MAX),
+                    &[("n", &n.to_string())],
+                ));
+                self.save_button.set_sensitive(n > 0);
+                self.save_button.add_css_class("suggested-action");
+            } else {
+                self.save_button_content.set_label(&gettext("Save All…"));
+                self.save_button.set_sensitive(true);
+                self.save_button.remove_css_class("suggested-action");
+            }
+        }
+
+        /// Whether a click on a media picks it rather than opening it.
+        pub(super) fn is_selecting(&self) -> bool {
+            self.select_button.is_active()
+        }
+
+        /// Load more items in this viewer.
         #[template_callback]
         async fn load_more_items(&self) {
             self.timeline
@@ -622,6 +699,16 @@ impl VisualMediaHistoryViewer {
         glib::Object::builder()
             .property("timeline", timeline)
             .build()
+    }
+
+    /// Whether a click on a media picks it rather than opening it.
+    pub(crate) fn is_selecting(&self) -> bool {
+        self.imp().is_selecting()
+    }
+
+    /// What is picked has changed.
+    pub(crate) fn selection_changed(&self) {
+        self.imp().update_save_button();
     }
 
     /// Show the given media item in the media viewer.

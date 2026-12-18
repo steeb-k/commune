@@ -9,9 +9,12 @@ template $ContentFileHistoryViewer: Adw.NavigationPage {
     Adw.HeaderBar {
       [end]
       Gtk.Button {
-        icon-name: "save-symbolic";
-        tooltip-text: _("Save All…");
         clicked => $save_all() swapped;
+
+        child: Adw.ButtonContent {
+          icon-name: "save-symbolic";
+          label: _("Save All…");
+        };
       }
     }
 

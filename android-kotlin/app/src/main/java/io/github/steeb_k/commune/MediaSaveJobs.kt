@@ -83,6 +83,8 @@ class MediaSaveJobs(
         val roomId: String,
         val roomName: String,
         val kind: FfiHistoryKind,
+        /// Whether what the user sent themselves is saved too.
+        val includeOwn: Boolean = false,
         val phase: Phase = Phase.INDEXING,
         /// Where the listing got to.
         val token: String? = null,
@@ -142,7 +144,7 @@ class MediaSaveJobs(
     /// Save everything of the given kind the room holds. Asking again for
     /// a room that is already queued wakes that job rather than adding a
     /// second one; a finished one is replaced.
-    fun enqueue(roomId: String, roomName: String, kind: FfiHistoryKind) {
+    fun enqueue(roomId: String, roomName: String, kind: FfiHistoryKind, includeOwn: Boolean) {
         synchronized(lock) {
             val existing = all.values.firstOrNull { it.roomId == roomId && it.kind == kind }
             if (existing != null && existing.phase != Phase.DONE) {
@@ -155,6 +157,7 @@ class MediaSaveJobs(
                         roomId = roomId,
                         roomName = roomName,
                         kind = kind,
+                        includeOwn = includeOwn,
                     )
                 )
             }
@@ -287,8 +290,19 @@ class MediaSaveJobs(
         }
         unreachable = 0
 
+        // What other people sent, as the saving of new media has it,
+        // unless the job was asked for one's own as well.
+        val own = if (job.includeOwn) {
+            null
+        } else {
+            try {
+                app().sessionUserId()
+            } catch (_: Exception) {
+                null
+            }
+        }
         val lines = page.events
-            .filter { it.kind == job.kind }
+            .filter { it.kind == job.kind && it.sender != own }
             .joinToString("") { event ->
                 listOf(event.eventId, event.mimeType.orEmpty(), clean(event.body))
                     .joinToString("\t") + "\n"
@@ -484,6 +498,7 @@ class MediaSaveJobs(
         put("roomId", job.roomId)
         put("roomName", job.roomName)
         put("kind", job.kind.name)
+        put("includeOwn", job.includeOwn)
         put("phase", job.phase.name)
         put("token", job.token ?: JSONObject.NULL)
         put("total", job.total)
@@ -503,6 +518,7 @@ class MediaSaveJobs(
             roomId = json.getString("roomId"),
             roomName = json.getString("roomName"),
             kind = FfiHistoryKind.valueOf(json.getString("kind")),
+            includeOwn = json.optBoolean("includeOwn", false),
             phase = Phase.valueOf(json.getString("phase")),
             token = if (json.isNull("token")) null else json.getString("token"),
             total = json.getInt("total"),

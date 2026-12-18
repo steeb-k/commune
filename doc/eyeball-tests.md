@@ -1612,3 +1612,20 @@ desktop, so none of them is struck.
 * [ ] **The connection dropping mid-save.** The row should read that the
       homeserver cannot be reached and count down to the next try, then
       carry on. Seen in the engine through the driver, never in the window.
+
+## Saving media: whose, and a selection — 17 December 2026
+
+`doc/media-saving.md`, "Whose media, and a selection".
+
+* [ ] **Save All is a button that says so**, on Media, Files and Audio, with
+      the save icon beside the words.
+* [ ] **Save All leaves one's own uploads alone.** The dialog has an unticked
+      "Also save what I sent"; left alone, nothing one sent is in the folder,
+      and ticked, it is.
+* [ ] **Select on the Media page.** Press Select: a click on a media marks it
+      with a check instead of opening it, and a second click lets go. The
+      save button reads "Save N Selected" and is greyed at none.
+* [ ] **Save N Selected saves those and only those**, shows a "Saving the
+      Selection" row, and turns the selection mode off.
+* [ ] **Leaving the selection mode lets go of everything**: no check is left
+      on any media, and a click opens the viewer again.

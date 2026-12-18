@@ -1692,3 +1692,11 @@ was never reproduced there, so only a phone that showed it can say it is gone.
 * [ ] **Scrolling back down holds the bottom again.** After scrolling up and
       back to the end, a new message appears without scrolling. Seen once on
       the emulator.
+
+## Save All leaves one's own uploads alone — 17 December 2026
+
+`doc/media-saving.md`, "Whose media, and a selection". Built, and not run on
+the emulator; the listing rule was seen in the core's twin of it.
+
+* [ ] **The Save Everything dialog has an unticked "Also save what I sent".**
+      Left alone, nothing one sent is saved; ticked, it is.
