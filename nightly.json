@@ -1,24 +1,24 @@
 {
   "channel": "nightly",
-  "version": "1.0.0-rc6",
-  "build": 4030,
-  "published": "2026-11-08T11:41:26Z",
+  "version": "1.0.0-rc9",
+  "build": 4036,
+  "published": "2026-12-20T10:32:55Z",
   "notes_url": "https://github.com/steeb-k/commune/commits/main",
   "assets": {
     "windows-x86_64-msi": {
-      "url": "https://github.com/steeb-k/commune/releases/download/nightly/Commune-Devel-1.0.0-rc6-x64.msi",
-      "sha256": "5841b7f3cc3d55b5bdaeee93dac0f6ee2ca45e7ef4b243d86cb1c1fc739896ee",
-      "size": 103796736
+      "url": "https://github.com/steeb-k/commune/releases/download/nightly/Commune-Devel-1.0.0-rc9-x64.msi",
+      "sha256": "5ef702c82b553a2cdfa9ba4f1be51b43ddf8ba6fb3e04b85e4f8f749c09ff577",
+      "size": 103948288
     },
     "macos-universal-tar": {
-      "url": "https://github.com/steeb-k/commune/releases/download/nightly/commune-1.0.0-rc6-universal.tar.gz",
-      "sha256": "4ff65f89c13c7a47caa5675cdb97ae8654b43ab354d7757d4e32e6eac3711835",
-      "size": 216032268
+      "url": "https://github.com/steeb-k/commune/releases/download/nightly/commune-1.0.0-rc9-universal.tar.gz",
+      "sha256": "2a092dedbe0d8ab99092d4972da17490d339db907d2d3c7109d47562a864d27e",
+      "size": 217085999
     },
     "android-arm64-apk": {
-      "url": "https://github.com/steeb-k/commune/releases/download/nightly/commune-1.0.0-rc6-arm64-v8a.apk",
-      "sha256": "201452f5c64ecb5c36d7fb5a86ff061838574895bd8870056b8d27d68a5b9325",
-      "size": 160753628
+      "url": "https://github.com/steeb-k/commune/releases/download/nightly/commune-1.0.0-rc9-arm64-v8a.apk",
+      "sha256": "b3de12e7f95f62ebc9e3d36da1056d074a2e41f80e01b863aab050a187354812",
+      "size": 161032188
     }
   }
 }
