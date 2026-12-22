@@ -80,6 +80,8 @@ fun SidebarScreen(state: CommuneState) {
             },
         )
 
+        OfflineBanner()
+
         if (searchOpen) {
             OutlinedTextField(
                 value = query,
@@ -225,8 +227,77 @@ private fun AccountSwitcherSheet(state: CommuneState) {
                 }
                 .padding(horizontal = 24.dp, vertical = 12.dp),
         )
+        // The application's own settings, which are the same whichever
+        // account is selected. Also in the primary menu.
+        Text(
+            "Settings",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    state.closeAccountSwitcher()
+                    state.openAppSettings()
+                }
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+        )
         Spacer(Modifier.size(24.dp))
     }
+}
+
+/// A slim bar under the header while the device has no network at all.
+///
+/// This is the device's answer, from `ConnectivityManager`, and not the
+/// session's: the core knows more — a homeserver that stopped answering
+/// while the network is fine — but its `Session::is_offline` is not
+/// exposed through the facade yet (doc/android-settings.md, "Offline").
+/// A network without validated internet access is not called offline
+/// here, because a homeserver on the local network is reachable over one.
+@Composable
+private fun OfflineBanner() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val manager = remember {
+        context.getSystemService(android.net.ConnectivityManager::class.java)
+    }
+    var online by remember { mutableStateOf(manager?.activeNetwork != null) }
+
+    androidx.compose.runtime.DisposableEffect(manager) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                main.post { online = true }
+            }
+
+            override fun onLost(network: android.net.Network) {
+                // The default network went; another may already have
+                // taken its place, in which case `onAvailable` follows.
+                main.post { online = manager?.activeNetwork != null }
+            }
+        }
+        try {
+            manager?.registerDefaultNetworkCallback(callback)
+        } catch (_: RuntimeException) {
+            // Too many callbacks registered, on a device that is having a
+            // worse day than a missing banner.
+        }
+        onDispose {
+            try {
+                manager?.unregisterNetworkCallback(callback)
+            } catch (_: RuntimeException) {
+            }
+        }
+    }
+
+    if (online) return
+    Text(
+        "Offline — waiting for a network connection",
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    )
 }
 
 /// Header bar: account avatar at the start, search and primary menu at the
@@ -243,7 +314,11 @@ private fun SidebarHeader(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val userId = state.ownUserId ?: "?"
+        // Null for the moment between the window appearing and the
+        // session answering who it is. That moment used to be drawn as a
+        // "?" avatar beside a "?" name.
+        val ownUserId = state.ownUserId
+        val userId = ownUserId ?: ""
         val localpart = userId.removePrefix("@").substringBefore(':')
         // The account's real avatar and name, tappable into settings.
         Row(
@@ -264,15 +339,35 @@ private fun SidebarHeader(
                     targetSizePx = 96,
                     fill = true,
                 )
+            } else if (ownUserId == null) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
             } else {
                 InitialsAvatar(identifier = userId, name = localpart, size = 32.dp)
             }
             Spacer(Modifier.size(8.dp))
-            Text(
-                state.profileName ?: localpart,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-            )
+            val name = state.profileName ?: localpart
+            if (ownUserId == null && state.profileName == null) {
+                // A bar where the name will be, so the header does not
+                // jump when it arrives.
+                Box(
+                    modifier = Modifier
+                        .size(width = 96.dp, height = 14.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(7.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+            } else {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onToggleSearch) {
@@ -341,6 +436,14 @@ private fun PrimaryMenu(state: CommuneState) {
                 onClick = {
                     menuOpen = false
                     dialog = MenuDialog.JoinRoom
+                },
+            )
+            androidx.compose.material3.HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Settings") },
+                onClick = {
+                    menuOpen = false
+                    state.openAppSettings()
                 },
             )
         }

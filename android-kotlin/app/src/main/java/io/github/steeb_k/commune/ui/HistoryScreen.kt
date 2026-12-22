@@ -129,12 +129,20 @@ fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
                 IconButton(onClick = {
                     val picks = state.historyEvents.filter { it.eventId in selected }
                     selected = emptySet()
-                    state.downloadHistoryEvents(picks) { saved ->
+                    state.downloadHistoryEvents(picks) { saved, failed ->
+                        val done = if (saved == 1) {
+                            "Saved 1 file to $folder"
+                        } else {
+                            "Saved $saved files to $folder"
+                        }
                         Toast.makeText(
                             context,
-                            if (saved == 1) "Saved 1 file to $folder"
-                            else "Saved $saved files to $folder",
-                            Toast.LENGTH_SHORT,
+                            when (failed) {
+                                0 -> done
+                                1 -> "$done. 1 file could not be saved."
+                                else -> "$done. $failed files could not be saved."
+                            },
+                            if (failed == 0) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
                         ).show()
                     }
                 }) {
@@ -378,19 +386,12 @@ private fun MediaCell(
     selected: Set<String>,
     toggle: (String) -> Unit,
 ) {
-    // A picture fetches itself; a video shows the still it carries, as the
-    // GTK media history does, and never the video.
-    val path = if (event.isVideo) {
-        state.historyThumbnails[event.eventId]
-    } else {
-        state.historyMedia[event.eventId]
-    }
+    // A cell draws a small picture: a scaled copy of an image, the still a
+    // video carries, as the GTK media history does. Neither the image
+    // itself nor the video is fetched until it is opened.
+    val path = state.historyThumbnails[event.eventId]
     LaunchedEffect(event.eventId) {
-        if (event.isVideo) {
-            state.fetchHistoryThumbnail(event.eventId)
-        } else {
-            state.fetchHistoryMedia(event.eventId)
-        }
+        state.fetchHistoryThumbnail(event.eventId, event.isVideo)
     }
     val isSelected = event.eventId in selected
 
@@ -414,15 +415,12 @@ private fun MediaCell(
                     if (selected.isNotEmpty()) {
                         toggle(event.eventId)
                     } else {
-                        state.fetchHistoryMedia(event.eventId) { mediaPath ->
-                            if (mediaPath == null) {
-                                return@fetchHistoryMedia
-                            }
-                            if (event.isVideo) {
-                                state.openViewer(mediaPath, isVideo = true)
-                            } else {
-                                state.openHistoryImage(event.eventId, mediaPath)
-                            }
+                        // The viewer opens now and shows the fetch, where
+                        // this used to fetch first and open afterwards.
+                        if (event.isVideo) {
+                            state.openHistoryPlayer(event)
+                        } else {
+                            state.openHistoryImage(event.eventId)
                         }
                     }
                 },
@@ -493,12 +491,10 @@ private fun FileRow(
                     if (selected.isNotEmpty()) {
                         toggle(event.eventId)
                     } else {
-                        state.fetchHistoryMedia(event.eventId) { mediaPath ->
-                            // ExoPlayer handles the audio; plain files are
-                            // saved through selection instead.
-                            if (event.kind == FfiHistoryKind.AUDIO) {
-                                mediaPath?.let { state.openViewer(it, isVideo = true) }
-                            }
+                        // ExoPlayer handles the audio; plain files are
+                        // saved through selection instead.
+                        if (event.kind == FfiHistoryKind.AUDIO) {
+                            state.openHistoryPlayer(event)
                         }
                     }
                 },

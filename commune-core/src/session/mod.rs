@@ -101,8 +101,8 @@ pub use self::{
     },
     notifications::{
         NotificationBody, NotificationsError, NotificationsGlobalSetting, NotificationsRoomSetting,
-        NotificationsSettings, NotificationsSpecialRule, PushError, PushedNotification,
-        fetch_pushed_event,
+        NotificationsSettings, NotificationsSpecialRule, PushError, PushedFetchError,
+        PushedNotification, fetch_pushed_event,
     },
     presence::{Presence, PresenceError, PresenceList, UserPresence},
     remote::{

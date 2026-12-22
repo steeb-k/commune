@@ -16,7 +16,10 @@ use ruma::{OwnedEventId, OwnedRoomId, events::AnyStrippedStateEvent};
 use tracing::{debug, warn};
 
 use super::body::NotificationBody;
-use crate::{matrix::AnySyncOrStrippedTimelineEvent, session::Session, session_list::SessionList};
+use crate::{
+    matrix::AnySyncOrStrippedTimelineEvent, session::Session, session_list::SessionList,
+    utils::LoadingState,
+};
 
 /// How long to wait for the sessions to restore in a process the push
 /// itself started: sixteen half-seconds, well inside the ten seconds the
@@ -49,18 +52,40 @@ pub struct PushedNotification {
     pub timestamp: u64,
 }
 
+/// Why a pushed event could not be looked at, as opposed to looked at and
+/// found to be nothing to show.
+///
+/// The two used to be one `None`, and the embedder took both for "stay
+/// quiet". A phone in Doze has no network, so the fetch of a perfectly
+/// good message failed and the push for it vanished: the embedder's
+/// fallback on the push payload only ran for an error it could see, and
+/// there was none to see.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PushedFetchError {
+    /// The sessions had not finished restoring when the wait ran out.
+    #[error("No session was ready to fetch the pushed event")]
+    NotReady,
+    /// The request, or the setup around it, failed.
+    #[error("Could not fetch the pushed event: {0}")]
+    Fetch(String),
+    /// The request did not answer in time.
+    #[error("Fetching the pushed event timed out")]
+    TimedOut,
+}
+
 /// Fetch, and where needed decrypt, the one event a push names, and say
 /// what a notification for it would say.
 ///
-/// `None` means the event should not become a notification: no session
-/// knows the room, the push rules filtered it out, it was redacted or is
-/// gone, it is a call invite (the calls module rings for those), or it is
-/// of a kind a notification cannot word.
+/// `Ok(None)` means the event should not become a notification: no
+/// session knows the room, the push rules filtered it out, it was redacted
+/// or is gone, it is a call invite (the calls module rings for those), or
+/// it is of a kind a notification cannot word. An error means nobody
+/// could tell, and the embedder should say what the push itself allows.
 pub async fn fetch_pushed_event(
     session_list: &SessionList,
     room_id: OwnedRoomId,
     event_id: OwnedEventId,
-) -> Option<PushedNotification> {
+) -> Result<Option<PushedNotification>, PushedFetchError> {
     // Find the session that knows the room. In a process the push itself
     // started — the ordinary case — the sessions are still restoring, so
     // this waits for them, bounded.
@@ -77,8 +102,20 @@ pub async fn fetch_pushed_event(
     }
 
     let Some(session) = found else {
+        // Sessions that exist and are not ready yet are a restore that
+        // outlasted the wait, which says nothing about the event. Ready
+        // sessions that do not know the room, or no sessions at all — a
+        // pusher that outlived its logout — are an answer.
+        if session_list.ready_sessions().is_empty() && !session_list.is_empty() {
+            warn!("No session was ready in time for a pushed event");
+            return Err(PushedFetchError::NotReady);
+        }
+        if session_list.is_empty() && session_list.state() != LoadingState::Ready {
+            warn!("The sessions were not loaded in time for a pushed event");
+            return Err(PushedFetchError::NotReady);
+        }
         warn!("No session knows the room of a pushed event");
-        return None;
+        return Ok(None);
     };
     debug!(
         session = session.session_id(),
@@ -90,14 +127,14 @@ pub async fn fetch_pushed_event(
 
     let item = match fetched {
         Ok(Ok(Some(item))) => item,
-        Ok(Ok(None)) => return None,
+        Ok(Ok(None)) => return Ok(None),
         Ok(Err(error)) => {
             warn!("Could not fetch a pushed event: {error}");
-            return None;
+            return Err(PushedFetchError::Fetch(error.to_string()));
         }
         Err(_) => {
             warn!("Fetching a pushed event timed out");
-            return None;
+            return Err(PushedFetchError::TimedOut);
         }
     };
 
@@ -110,7 +147,7 @@ pub async fn fetch_pushed_event(
 
     if NotificationBody::is_call_invite(&event) {
         // The calls module is the one that rings, notifies and withdraws.
-        return None;
+        return Ok(None);
     }
 
     let sender_id = event.sender();
@@ -122,7 +159,7 @@ pub async fn fetch_pushed_event(
 
     let Some(body) = NotificationBody::of(&event, session.user_id()) else {
         debug!("Received push for event of unexpected type {event:?}");
-        return None;
+        return Ok(None);
     };
 
     let timestamp = match &event {
@@ -130,7 +167,7 @@ pub async fn fetch_pushed_event(
         AnySyncOrStrippedTimelineEvent::Stripped(_) => 0,
     };
 
-    Some(PushedNotification {
+    Ok(Some(PushedNotification {
         room_name: item.room_computed_display_name,
         sender_name,
         sender_id: sender_id.to_string(),
@@ -138,7 +175,7 @@ pub async fn fetch_pushed_event(
         is_direct: item.is_direct_message_room,
         body,
         timestamp,
-    })
+    }))
 }
 
 /// The SDK's item for the event, or `None` if it should not become a

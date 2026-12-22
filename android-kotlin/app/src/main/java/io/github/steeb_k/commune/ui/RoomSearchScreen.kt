@@ -35,6 +35,7 @@ import java.util.Date
 import java.util.Locale
 
 private val WHEN = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+private val WHEN_WITH_YEAR = SimpleDateFormat("MMM d, yyyy, HH:mm", Locale.getDefault())
 
 @Composable
 fun RoomSearchScreen(state: CommuneState, room: FfiRoom) {
@@ -104,7 +105,10 @@ fun RoomSearchScreen(state: CommuneState, room: FfiRoom) {
                             )
                             Spacer(Modifier.size(8.dp))
                             Text(
-                                WHEN.format(Date(result.timestamp.toLong())),
+                                // A result can be years old, and the day
+                                // alone does not say which year.
+                                (if (isThisYear(result.timestamp.toLong())) WHEN else WHEN_WITH_YEAR)
+                                    .format(Date(result.timestamp.toLong())),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -23,7 +23,7 @@ mod settings;
 pub(crate) use self::settings::spawn_load;
 pub use self::{
     body::NotificationBody,
-    pushed::{PushedNotification, fetch_pushed_event},
+    pushed::{PushedFetchError, PushedNotification, fetch_pushed_event},
     settings::{
         NotificationsError, NotificationsGlobalSetting, NotificationsRoomSetting,
         NotificationsSettings, NotificationsSpecialRule,

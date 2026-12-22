@@ -218,6 +218,64 @@ impl MediaMessage {
         };
         get_media_file(client, request).await
     }
+
+    /// Fetch a picture of this media that is cheap to show inline into a
+    /// file, scaled to fit `size` when the media repo can do that,
+    /// returning the path.
+    ///
+    /// In order: the picture the sender attached, as
+    /// [`into_thumbnail_file()`](Self::into_thumbnail_file) fetches it; a
+    /// copy of the media itself scaled by the media repo, which it can
+    /// only make of a plain image; and last the media itself, which is all
+    /// there is for an encrypted image that came without a thumbnail. Only
+    /// an image or a sticker falls through to the last two: a video, an
+    /// audio or a file without an attached picture yields `None` rather
+    /// than being fetched whole.
+    pub async fn into_preview_file(self, client: &Client, size: u32) -> Option<PathBuf> {
+        if let Some(path) = self.clone().into_thumbnail_file(client, size).await {
+            return Some(path);
+        }
+        if !matches!(self, Self::Image(_) | Self::Sticker(_)) {
+            return None;
+        }
+
+        let source = self.source()?;
+        if !matches!(source, MediaSource::Encrypted(_)) {
+            let request = MediaRequestParameters {
+                source: source.clone(),
+                format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(
+                    UInt::from(size),
+                    UInt::from(size),
+                )),
+            };
+            if let Some(path) = get_media_file(client, request).await {
+                return Some(path);
+            }
+        }
+
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+        get_media_file(client, request).await
+    }
+
+    /// Fetch the content of this media into a file, saying why when it
+    /// cannot be; see [`fetch_media_file()`], whose rules about where this
+    /// may be awaited apply.
+    pub async fn into_checked_file(self, client: &Client) -> Result<PathBuf, MediaExportError> {
+        let Some(source) = self.source() else {
+            return Err(MediaExportError::Gone(
+                "The message carries no file".to_owned(),
+            ));
+        };
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+
+        fetch_media_file(client, request).await
+    }
 }
 
 impl From<AudioMessageEventContent> for MediaMessage {
@@ -279,6 +337,75 @@ pub async fn get_media_file(client: &Client, request: MediaRequestParameters) ->
         Err(write_error) => {
             error!("Could not write media file: {write_error}");
             None
+        }
+    }
+}
+
+/// Fetch the media for the given request into the same file
+/// [`get_media_file()`] would, saying why when it cannot be.
+///
+/// Two things set it apart from that function, and both are why the
+/// full-screen viewers of the Kotlin application call this one:
+///
+/// * It runs where it is awaited instead of on tasks of its own, so dropping
+///   the future — or aborting the task it is awaited on — stops the fetch. It
+///   therefore **must be awaited on the Tokio runtime**.
+/// * The file is written under another name and renamed into place, so a fetch
+///   cut short never leaves half a file where the next caller's `exists()`
+///   would take it for the whole one.
+///
+/// The media still arrives in memory before it is written: the SDK's
+/// `get_media_content()` hands back a `Vec<u8>` and offers no stream, so
+/// there is no progress to report from here.
+pub async fn fetch_media_file(
+    client: &Client,
+    request: MediaRequestParameters,
+) -> Result<PathBuf, MediaExportError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use matrix_sdk::media::UniqueKey;
+
+    static PARTIAL: AtomicU64 = AtomicU64::new(0);
+
+    let dir = DataType::Cache.dir_path().join("media");
+    let file_name: String = request
+        .unique_key()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let path = dir.join(&file_name);
+
+    if path.exists() {
+        return Ok(path);
+    }
+
+    let bytes = client
+        .media()
+        .get_media_content(&request, true)
+        .await
+        .map_err(|fetch_error| {
+            error!("Could not fetch media: {fetch_error}");
+            MediaExportError::from_sdk(&fetch_error)
+        })?;
+
+    let partial = dir.join(format!(
+        "{file_name}.partial-{}-{}",
+        std::process::id(),
+        PARTIAL.fetch_add(1, Ordering::Relaxed),
+    ));
+    let written = async {
+        tokio::fs::create_dir_all(&dir).await?;
+        tokio::fs::write(&partial, bytes).await?;
+        tokio::fs::rename(&partial, &path).await
+    }
+    .await;
+
+    match written {
+        Ok(()) => Ok(path),
+        Err(write_error) => {
+            error!("Could not write media file: {write_error}");
+            let _ = tokio::fs::remove_file(&partial).await;
+            Err(MediaExportError::Unreachable(write_error.to_string()))
         }
     }
 }

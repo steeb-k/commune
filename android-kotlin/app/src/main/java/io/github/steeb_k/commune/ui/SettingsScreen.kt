@@ -1,64 +1,44 @@
-// Account settings, the first slice: the three toggles the core already
-// persists — notifications, public read receipts, typing — grouped as the
-// GTK Account Settings groups them.
+// Account Settings: what belongs to the selected account — its profile, its
+// notification rules, what it tells other people, its sessions, its
+// encryption, and the account itself. What belongs to the application or
+// the device is on Settings (AppSettingsScreen.kt); doc/android-settings.md
+// has the split.
 package io.github.steeb_k.commune.ui
 
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import io.github.steeb_k.commune.CommuneState
-import io.github.steeb_k.commune.UpdateState
-import io.github.steeb_k.commune.Updates
+import io.github.steeb_k.commune.core.FfiCryptoIdentityState
 import io.github.steeb_k.commune.core.FfiRecoveryState
+import io.github.steeb_k.commune.core.FfiVerificationState
 
 @Composable
 fun SettingsScreen(state: CommuneState) {
     val settings = state.settings
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { state.closeSettings() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Text("Account Settings", style = MaterialTheme.typography.titleMedium)
-        }
-
+    SettingsPage("Account Settings", onBack = { state.closeSettings() }) {
         val userId = state.ownUserId
         if (userId != null) {
             Text(
@@ -71,44 +51,25 @@ fun SettingsScreen(state: CommuneState) {
 
         SettingsGroup("Profile")
         ProfileRows(state)
+        // The account's own packs: part of what it presents to a room,
+        // and one row was not a section.
+        SettingsActionRow(
+            title = "Stickers and Emoji",
+            caption = "Your own image packs",
+            action = "Open",
+            onClick = { state.openImagePacks() },
+        )
 
         SettingsGroup("Notifications")
         SettingSwitch(
             title = "Enable Notifications for This Account",
+            subtitle = "How they are delivered is in the app's Settings",
             checked = settings?.notificationsEnabled == true,
             onChange = { state.setNotificationsEnabled(it) },
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Delivery", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    when (state.pushMode) {
-                        io.github.steeb_k.commune.PushManager.MODE_UNIFIEDPUSH ->
-                            "Instant push (UnifiedPush)"
-                        io.github.steeb_k.commune.PushManager.MODE_SYNC ->
-                            "Background sync"
-                        else -> "Not chosen yet"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(onClick = {
-                state.reopenPushOnboarding()
-                state.closeSettings()
-            }) { Text("Change") }
-        }
         KeywordRows(state)
 
-        SettingsGroup("Media")
-        MediaRows(state)
-
-        SettingsGroup("Safety")
+        SettingsGroup("Privacy")
         SettingSwitch(
             title = "Send Read Receipts",
             subtitle = "Turned off, receipts are still sent privately",
@@ -132,304 +93,75 @@ fun SettingsScreen(state: CommuneState) {
             checked = settings?.urlPreviewsEnabled == true,
             onChange = { state.setUrlPreviewsEnabled(it) },
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Ignored Users", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Users whose messages are hidden everywhere",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(onClick = { state.openIgnoredUsers() }) { Text("Open") }
-        }
+        SettingsActionRow(
+            title = "Ignored Users",
+            caption = "Users whose messages are hidden everywhere",
+            action = "Open",
+            onClick = { state.openIgnoredUsers() },
+        )
 
         SettingsGroup("Sessions")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Manage Sessions", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Rename or sign out your other sessions",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(onClick = { state.openDevices() }) { Text("Open") }
-        }
-
-        SettingsGroup("Stickers")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Image Packs", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Your own sticker and emoticon packs",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(onClick = { state.openImagePacks() }) { Text("Open") }
-        }
+        SettingsActionRow(
+            title = "Manage Sessions",
+            caption = "Rename or sign out your other sessions",
+            action = "Open",
+            onClick = { state.openDevices() },
+        )
+        LogoutRow(state)
 
         SettingsGroup("Encryption")
-        KeyBackupRows(state)
+        VerifyRow(state)
         RecoveryRow(state)
+        KeyBackupRows(state)
         ResetIdentityRow(state)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Verify This Session", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Compare emoji with one of your other sessions",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(onClick = {
-                state.requestVerification()
-                state.closeSettings()
-            }) { Text("Verify") }
-        }
-
-        FullScreenCallRow()
 
         SettingsGroup("Account")
         ChangePasswordRow(state)
         ThirdPartyIdsRow(state)
+
+        // Set apart, and the only red on the page: it cannot be undone.
+        SettingsDivider()
+        SettingsGroup("Delete Account", danger = true)
         DeactivateAccountRow(state)
-        LogoutRow(state)
-
-        SettingsGroup("About")
-        UpdateRows()
     }
 }
 
-/// What version this is, and whether there is a newer one.
-///
-/// The Kotlin application never showed its own version before, which made
-/// "which build is on the phone?" a question only `adb` could answer. It is
-/// the first row here for that reason, and it is shown whatever the rest of
-/// the group can do.
+/// Whether this session is verified, and the way to verify it when there
+/// is one. "Verify This Session" used to be offered always — to a session
+/// that was already verified, and to an account with no other session to
+/// compare emoji with, where pressing it did nothing at all.
 @Composable
-private fun UpdateRows() {
-    val context = LocalContext.current
-    val activity = context as? android.app.Activity
+private fun VerifyRow(state: CommuneState) {
+    val security = state.securityState
+    val verified = security?.verification == FfiVerificationState.VERIFIED
+    val unverified = security?.verification == FfiVerificationState.UNVERIFIED
 
-    LaunchedEffect(Unit) { Updates.start() }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Version", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "${Updates.version} (build ${Updates.buildNumber})",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-
-    val settings = Updates.settings ?: return
-
-    // No channels means a build with nowhere to update from — nothing to
-    // offer, and saying so beats a switch that does nothing.
-    if (settings.availableChannels.isEmpty()) {
-        return
-    }
-
-    SettingSwitch(
-        title = "Check for Updates Automatically",
-        checked = settings.checkAutomatically,
-        onChange = { Updates.setCheckAutomatically(it) },
-        subtitle = "Ask once a day whether a newer version has been released. " +
-            "Nothing is downloaded or installed without you choosing to.",
-    )
-
-    if (settings.availableChannels.size > 1) {
-        UpdateChannelRow(settings.channel, settings.availableChannels)
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Updates", style = MaterialTheme.typography.bodyLarge)
-            if (Updates.status.isNotEmpty()) {
-                Text(
-                    Updates.status,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        val notesUrl = Updates.releaseNotesUrl
-        if (Updates.state == UpdateState.Available && notesUrl != null) {
-            TextButton(onClick = {
-                context.startActivity(
-                    android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse(notesUrl),
-                    ),
-                )
-            }) { Text("What's New") }
-        }
-
-        when (Updates.state) {
-            UpdateState.Available -> {
-                // The GTK app's equivalent (src/updates.rs:249) leaves this
-                // release out of what an automatic check announces once
-                // skipped, but a manual "Check Now" still reports it — see
-                // `Updates.check()`. Skipping here is what makes that
-                // possible to ask for again later.
-                TextButton(onClick = { Updates.skip() }) { Text("Skip This Version") }
-                TextButton(
-                    onClick = { activity?.let { Updates.install(it) } },
-                ) { Text("Update") }
-            }
-            UpdateState.Checking, UpdateState.Downloading, UpdateState.Installing ->
-                TextButton(onClick = {}, enabled = false) { Text("Working…") }
-            else -> TextButton(
-                onClick = { Updates.check(userInitiated = true) },
-            ) { Text("Check Now") }
-        }
-    }
-}
-
-/// Which series of releases to follow.
-///
-/// Only shown when there is more than one to choose between, which on a
-/// release build means stable or release candidates; a Devel build follows
-/// nightly and has no choice to offer.
-@Composable
-private fun UpdateChannelRow(current: String, channels: List<String>) {
-    var open by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Update Channel", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                channelLabel(current),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TextButton(onClick = { open = true }) { Text("Change") }
-    }
-
-    if (open) {
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text("Update Channel") },
-            text = {
-                Column {
-                    channels.forEach { channel ->
-                        TextButton(onClick = {
-                            open = false
-                            Updates.setChannel(channel)
-                        }) { Text(channelLabel(channel)) }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { open = false }) { Text("Cancel") }
-            },
+    when {
+        verified -> SettingsRow(
+            title = "This Session",
+            caption = "Verified",
         )
-    }
-}
-
-/// The name a channel goes by on screen.
-private fun channelLabel(channel: String): String = when (channel) {
-    "stable" -> "Stable"
-    "rc" -> "Release Candidates"
-    "nightly" -> "Nightly"
-    else -> channel
-}
-
-/// Ringing on a locked screen needs a permission the system does not hand
-/// out on its own.
-///
-/// From Android 14 an application only gets `USE_FULL_SCREEN_INTENT`
-/// granted at install if the system already believes it is a calling or
-/// alarm application. Declaring the permission is not enough: without the
-/// grant the incoming call is refused the screen and becomes one more line
-/// in the shade, which is no use to a phone lying face down on a table.
-/// Nothing can grant it from here, so this row says so and opens the page
-/// that can. It stays out of the way once there is nothing to ask for.
-///
-/// (Android's own affair — the GTK application has no counterpart.)
-@Composable
-private fun FullScreenCallRow() {
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        return
-    }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val manager = context.getSystemService(android.app.NotificationManager::class.java)
-    // Re-read whenever this screen comes back, so granting it makes the
-    // row disappear.
-    var permitted by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf(manager.canUseFullScreenIntent())
-    }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        permitted = manager.canUseFullScreenIntent()
-    }
-    if (permitted) return
-
-    SettingsGroup("Calls")
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Full-Screen Call Alerts", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "Android is not letting calls take over a locked screen. " +
-                    "Without this a call arrives as a quiet notification.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        unverified && security?.identity == FfiCryptoIdentityState.OTHER_SESSIONS ->
+            SettingsActionRow(
+                title = "Verify This Session",
+                caption = "Compare emoji with one of your other sessions",
+                action = "Verify",
+                onClick = {
+                    state.requestVerification()
+                    state.closeSettings()
+                },
             )
-        }
-        TextButton(onClick = {
-            context.startActivity(
-                android.content.Intent(
-                    android.provider.Settings
-                        .ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                    android.net.Uri.parse("package:" + context.packageName),
-                )
+        unverified && security?.identity == FfiCryptoIdentityState.LAST_MAN_STANDING ->
+            SettingsRow(
+                title = "This Session",
+                caption = "Not verified, and there is no other verified session to " +
+                    "compare with. Enter your recovery key under Account Recovery.",
             )
-        }) { Text("Allow") }
+        unverified && security?.identity == FfiCryptoIdentityState.MISSING -> SettingsRow(
+            title = "This Session",
+            caption = "Encryption has not been set up for this account",
+        )
+        else -> SettingsRow(title = "This Session", caption = "Checking…")
     }
 }
 
@@ -652,33 +384,19 @@ private fun ResetIdentityRow(state: CommuneState) {
     }
 }
 
-/// Log out, behind a confirmation.
+/// Log out, behind a confirmation. It sits with the sessions, which is
+/// what it ends one of — and well away from Deactivate Account, which it
+/// used to be the next row down from.
 @Composable
 private fun LogoutRow(state: CommuneState) {
     var confirmOpen by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                "Log Out",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.error,
-            )
-            Text(
-                "End this session on this device",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TextButton(onClick = { confirmOpen = true }) {
-            Text("Log Out", color = MaterialTheme.colorScheme.error)
-        }
-    }
+    SettingsActionRow(
+        title = "Log Out",
+        caption = "End this session on this device",
+        action = "Log Out",
+        onClick = { confirmOpen = true },
+    )
 
     if (confirmOpen) {
         androidx.compose.material3.AlertDialog(
@@ -705,64 +423,86 @@ private fun LogoutRow(state: CommuneState) {
 }
 
 /// The recovery row: where recovery stands, and the action that moves it
-/// forward — set it up, or complete it with the key.
+/// forward — set it up, complete it with the key, or replace the key.
 @Composable
 private fun RecoveryRow(state: CommuneState) {
     var keyDialog by remember { mutableStateOf(false) }
+    var newKeyDialog by remember { mutableStateOf(false) }
 
     val (label, action) = when (state.recoveryState) {
-        FfiRecoveryState.ENABLED -> "Recovery is set up" to null
+        FfiRecoveryState.ENABLED -> "Recovery is set up" to "New Key"
         FfiRecoveryState.DISABLED -> "Recovery is not set up" to "Set Up"
         FfiRecoveryState.INCOMPLETE -> "Recovery key needed" to "Enter Key"
         FfiRecoveryState.UNKNOWN -> "Checking recovery…" to null
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    SettingsRow(
+        title = "Account Recovery",
+        caption = state.recoveryError ?: label,
+        captionIsError = state.recoveryError != null,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Account Recovery", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            state.recoveryError?.let { error ->
-                Text(
-                    error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
         if (action != null) {
-            TextButton(
+            SettingsAction(
+                label = if (state.recoveryBusy) "…" else action,
                 enabled = !state.recoveryBusy,
                 onClick = {
-                    if (state.recoveryState == FfiRecoveryState.DISABLED) {
-                        state.enableRecovery()
-                    } else {
-                        keyDialog = true
+                    when (state.recoveryState) {
+                        FfiRecoveryState.DISABLED -> state.enableRecovery()
+                        FfiRecoveryState.ENABLED -> newKeyDialog = true
+                        else -> keyDialog = true
                     }
                 },
-            ) {
-                Text(if (state.recoveryBusy) "…" else action)
-            }
+            )
         }
     }
 
-    state.recoveryKey?.let { key ->
+    // Replacing the key. The core's `enable_recovery` on a session whose
+    // recovery is already enabled makes a new secret store under a new key
+    // and moves the secrets into it — the same thing its
+    // `reset_recovery_key` does, which the facade does not carry — so the
+    // old key opens nothing from then on. That has to be said before, not
+    // discovered after.
+    if (newKeyDialog) {
         AlertDialog(
-            onDismissRequest = { state.dismissRecoveryKey() },
+            onDismissRequest = { newKeyDialog = false },
+            title = { Text("Generate a New Recovery Key?") },
+            text = {
+                Text(
+                    "Your current recovery key will stop working as soon as the " +
+                        "new one is made. Anywhere you saved the old key — a " +
+                        "password manager, a piece of paper — will need the new " +
+                        "one instead.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    newKeyDialog = false
+                    state.enableRecovery()
+                }) { Text("Generate New Key", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { newKeyDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    state.recoveryKey?.let { key ->
+        var copied by remember(key) { mutableStateOf(false) }
+        AlertDialog(
+            // Only "I Saved It" closes this: the key is shown once, and a
+            // stray tap outside the dialog used to be enough to lose it.
+            onDismissRequest = {},
+            properties = androidx.compose.ui.window.DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
             title = { Text("Your Recovery Key") },
             text = {
                 Column {
                     Text(
                         "Write this key down somewhere safe. It is the only way " +
-                            "to regain your message history on a new device.",
+                            "to regain your message history on a new device, and " +
+                            "it is not shown again.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.size(12.dp))
@@ -774,7 +514,13 @@ private fun RecoveryRow(state: CommuneState) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { state.dismissRecoveryKey() }) { Text("Done") }
+                TextButton(onClick = { state.dismissRecoveryKey() }) { Text("I Saved It") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    state.copyRecoveryKey(key)
+                    copied = true
+                }) { Text(if (copied) "Copied" else "Copy Key") }
             },
         )
     }
@@ -807,99 +553,6 @@ private fun RecoveryRow(state: CommuneState) {
         )
     }
 }
-
-/// Where saved media goes, and whether new media saves itself.
-@Composable
-private fun MediaRows(state: CommuneState) {
-    val saver = state.mediaSaver
-    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
-    ) { uri -> if (uri != null) saver.setFolder(uri) }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Save Folder", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                if (saver.folderFailed) {
-                    "${saver.folderLabel} could not be written to; saving to Downloads"
-                } else {
-                    saver.folderLabel
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (saver.folderFailed) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
-        if (saver.folder != null) {
-            TextButton(onClick = { saver.setFolder(null) }) { Text("Reset") }
-        }
-        TextButton(onClick = { pickFolder.launch(null) }) { Text("Change") }
-    }
-    SettingSwitch(
-        title = "Save New Media in Every Room",
-        subtitle = "Pictures and videos other people send, as they arrive; " +
-            "each room can say otherwise in its details",
-        checked = saver.autoAll,
-        onChange = { saver.changeAutoAll(it) },
-    )
-    SettingSwitch(
-        title = "Only on Wi-Fi",
-        subtitle = "Saving new media, and saving a whole room, wait for a " +
-            "connection that is not metered",
-        checked = saver.wifiOnly,
-        onChange = { saver.changeWifiOnly(it) },
-    )
-    for (job in state.saveJobs.jobs) {
-        SaveJobRow(state.saveJobs, job, showRoom = true)
-    }
-}
-
-@Composable
-private fun SettingsGroup(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
-private fun SettingSwitch(
-    title: String,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit,
-    subtitle: String? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Spacer(Modifier.size(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
 
 /// Export the room keys to Downloads, or import an export — each behind
 /// a passphrase dialog.

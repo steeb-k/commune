@@ -1579,8 +1579,9 @@ Needs two accounts in one room, bob sending pictures from the desktop.
 Entries marked `[x]` were seen on the emulator on 17 December 2026, driven by
 `adb` against the local homeserver; none of this has been on a phone.
 
-* [x] **The save folder can be chosen.** Account Settings ▸ Media ▸ Save
-      Folder reads Downloads. Change opens the system folder picker; after
+* [x] **The save folder can be chosen.** Settings ▸ Media ▸ Save Folder
+      (it was under Account Settings when this was seen; it moved on 22
+      December 2026) reads Downloads. Change opens the system folder picker; after
       choosing a folder the row names it and a Reset button appears. Force-stop
       and reopen the app: the row still names the folder.
 * [ ] **A single save lands in the folder.** Long-press a picture in a room:
@@ -1702,3 +1703,406 @@ listed 806 files and not the one picture of one's own, and ticked it listed
 
 * [x] **The Save Everything dialog has an unticked "Also save what I sent".**
       Left alone, nothing one sent is saved; ticked, it is.
+
+## Settings, first run and the shell — 22 December 2026 — `doc/android-settings.md`
+
+Built and compiled on 22 December 2026; none of it has been seen on a screen.
+The first group wants a freshly installed app (or cleared data) and the local
+homeserver; the rest want alice logged in.
+
+### First run and login
+
+* [ ] **No permission prompt over the welcome page.** Install fresh and open:
+      Welcome to Commune appears with nothing over it.
+* [ ] **Every login page has a back arrow**, top left, on Choose a Homeserver,
+      Log In (the method page), the password page, Create Account and Reset
+      Password; each goes back one page, as the system Back button does. The
+      welcome page has none.
+* [ ] **The homeserver rows are whole-row targets.** Tapping the words
+      "Another Homeserver" selects it and puts the cursor in the URL field
+      with the keyboard up; tapping the words "matrix.org" selects that and
+      the field goes away.
+* [ ] **The keyboard does not cover Next.** With the keyboard up on the URL
+      field, Next is visible or can be scrolled to.
+* [ ] **Enter on the URL field goes on.** Type `localhost:8008`, press the
+      keyboard's action key (it reads Go) or a hardware Enter: the page
+      moves on as Next would.
+* [ ] **Enter never lands in a password.** On the password page type alice's
+      username and press Enter or Next: the cursor moves to Password. Type
+      the password and press Enter or Done: the login starts, the dots match
+      the number of characters typed, and the login succeeds.
+* [ ] **The password can be shown.** The eye at the end of Password shows the
+      characters and hides them again. The same on Create Account's two
+      password fields.
+* [ ] **The last button says Log In**, not Next.
+* [ ] **A wrong password is a sentence.** Log in as alice with a wrong
+      password: "The username or password is incorrect." in red, and a
+      Details button under it that reveals the homeserver's own text. No
+      `msg=` anywhere.
+* [ ] **An unreachable homeserver is a sentence.** Enter `localhost:9` as the
+      homeserver and press Next: a sentence beginning "Could not reach the
+      homeserver", with Details. Go back a page and forward
+      again: the error is gone.
+* [ ] **Mismatched passwords say so.** On Create Account, type two different
+      passwords: the second field turns red with "The passwords do not match"
+      and Create Account stays disabled.
+
+### The recovery key
+
+Needs an account with no recovery: a fresh user on the local homeserver.
+
+* [ ] **I Saved It ends it.** Log in, set up encryption if asked, press Set Up
+      Recovery: the key page appears. Copy Key changes to Copied (and on
+      Android 13 or later the system's own "copied" chip shows without
+      printing the key). Press I Saved It: the room list appears, and the
+      setup page does not come back.
+* [ ] **The key that was shown is the key that works.** Log in as the same
+      user on a second client and enter that key: it is accepted.
+* [ ] **A new key from settings warns first.** Account Settings ▸ Encryption ▸
+      Account Recovery reads "Recovery is set up" with New Key. Pressing it
+      asks, saying the current key will stop working; Cancel changes nothing.
+      Generate New Key shows a dialog with the new key that closes only on I
+      Saved It — not on a tap outside, not on Back. Afterwards the old key is
+      refused by a second client and the new one accepted.
+
+### Notification delivery
+
+* [ ] **The prompt comes with the choice.** After a first login the
+      Notifications page appears with no system prompt over it. Press Use
+      background sync (or Connect): now the system asks for the notification
+      permission.
+* [ ] **Decide Later.** On a fresh login press Decide Later: the room list
+      appears and no permission was asked for. The system Back button on that
+      page does the same and does not leave the app. Settings ▸ Notifications
+      ▸ Delivery reads "Not chosen yet; background sync is used until it is"
+      with Choose. Force-stop and reopen: the page does not come back.
+* [ ] **Delivery ▸ Change is an ordinary page.** With background sync chosen,
+      Settings ▸ Notifications ▸ Delivery ▸ Change: a page titled Notification
+      Delivery with a back arrow, the background sync card's button reading In
+      Use and disabled. The arrow and the system Back button both return to
+      Settings, and Delivery still reads Background sync.
+* [ ] **Changing from that page works.** With ntfy installed, Connect on that
+      page: when it connects the page closes by itself and Delivery reads
+      Instant push (UnifiedPush). Change ▸ Use background sync: the page
+      closes and Delivery reads Background sync.
+* [ ] **Blocked notifications are said.** Refuse the permission, then open
+      Settings: a row Notifications Are Blocked with Allow, which opens the
+      system's notification page for Commune. With the permission granted the
+      row is absent.
+
+### The two settings pages
+
+* [ ] **Settings is in the primary menu.** The menu button on the room list
+      ends with a rule and Settings. The account sheet (tap your name) has
+      both Account Settings and Settings.
+* [ ] **Settings holds the app's rows.** Appearance ▸ Theme; Notifications ▸
+      Delivery; Media ▸ Save Folder, Save New Media in Every Room, Only on
+      Wi-Fi; About ▸ Version and the update rows; and at the foot a row that
+      opens Account Settings.
+* [ ] **Account Settings holds the account's.** In order: Profile (Display
+      Name, Avatar, Stickers and Emoji), Notifications (the switch, keywords),
+      Privacy (four switches, Ignored Users), Sessions (Manage Sessions, Log
+      Out), Encryption (This Session, Account Recovery, Message Keys, Reset
+      Crypto Identity), Account (Change Password, Email Addresses and Phone Numbers),
+      then a rule and Delete Account in red with Deactivate Account. No Media,
+      no Delivery, no About, no Safety, no Stickers section.
+* [ ] **The bar stays put.** Scroll either page to its end: the back arrow and
+      the title are still at the top, with a faint shadow under them.
+* [ ] **Every action is the accent color.** Change on Change Password and
+      Open on Email Addresses and Phone Numbers are the same color as Edit and Open
+      elsewhere; only Deactivate is red.
+* [ ] **Log Out still asks**, and logs out.
+* [ ] **This Session tells the truth.** For alice with one session, verified:
+      "This Session — Verified" and no Verify button. With a second,
+      unverified login of the same account: "Verify This Session" with Verify,
+      which starts the emoji comparison.
+* [ ] **Stickers and Emoji opens the image packs**, and Back returns to
+      Account Settings.
+* [ ] **The update announcement's View opens Settings**, at whose end About
+      is.
+
+### Theme and system bars
+
+* [ ] **Theme changes at once.** Settings ▸ Appearance ▸ Theme ▸ Dark: the
+      whole app turns dark immediately; Light turns it light; System follows
+      the device. Force-stop and reopen: the choice held, and on Android 12 or
+      later the splash screen is in the chosen theme too.
+* [ ] **The status bar icons can be read.** In Dark the clock and icons are
+      light on the dark bar; in Light they are dark on the light bar. With
+      Theme on System, switch the device's dark theme from the quick settings
+      while Commune is open: the icons follow.
+* [ ] **The navigation bar likewise**, with three-button navigation on.
+
+### The header and the offline bar
+
+* [ ] **No question marks at cold start.** Force-stop and open: until the name
+      arrives the header shows a plain gray circle and a gray bar, never a "?"
+      avatar or a "?" name.
+* [ ] **Offline is said.** On the room list, turn on airplane mode: a slim bar
+      "Offline — waiting for a network connection" appears under the header.
+      Turn it off: the bar goes. (Stopping the homeserver with the network up
+      shows nothing — see the ledger's "Offline".)
+
+## The timeline and thread fixes — 22 December 2026
+
+`doc/android-room-screen.md`, "The timeline fixes of 22 December 2026", and
+`doc/threads.md`, "The Android thread view". Built and compiled; none of it
+has been looked at. The seeded room with a 140-reply thread is the one the
+defects were found in.
+
+* [ ] **History does not stall at a run of thread replies.** In the room
+      with the long thread, scroll up past the thread's root: older messages
+      keep arriving until "The conversation starts here".
+* [ ] **A spinner shows at the top while a page loads.** A small disc at the
+      top center of the timeline while older history is on its way, gone
+      when it lands; the messages on screen do not jump when it does.
+* [ ] **Opening a thread shows it.** Tap the "N replies" chip: a loading
+      face for a moment, then the newest replies, at the bottom.
+* [ ] **A long thread loads back to its root.** Scroll up in the 140-reply
+      thread: the spinner shows, older replies arrive, and the root message
+      is the first item at the very top.
+* [ ] **A short thread shows its root at once.** The three-reply seeded
+      thread opens with the root above the replies.
+* [ ] **A reply sent in a thread falls back to the latest event.** Send from
+      the thread view, then read the event's source from another client or
+      the server: `m.relates_to` is `m.thread` with the root,
+      `is_falling_back` is true, and `m.in_reply_to` names the reply that
+      was newest before it, not the root.
+* [ ] **Reply in Thread starts a thread.** Long-press a message with no
+      replies, choose "Reply in Thread": the thread view opens on that
+      message alone. Send; back in the room the message carries a
+      "1 reply" chip.
+* [ ] **View Thread on a root.** The same sheet says "View Thread" on a
+      message that has replies and opens the thread.
+* [ ] **No Reply in Thread in the pinned list.**
+* [ ] **Editing keeps a mention.** Send a message that mentions somebody,
+      edit it: the editor shows the name as `@Name`. Change another word and
+      send: the message still shows the pill, and its source still lists the
+      user in `m.mentions` and links them in the formatted body.
+* [ ] **Removing the mention in an edit removes it.** Delete `@Name` in the
+      editor and send: no pill, and `m.mentions` is empty.
+* [ ] **A reply quote names the sender by display name**, as the header of
+      that sender's own messages does.
+* [ ] **A reply to a message on screen shows the quote**, not
+      "In reply to …".
+* [ ] **State lines use display names throughout.** "Bob Fischer joined this
+      room.", not "bob joined this room.".
+* [ ] **A long display name ellipsizes in the bubble header** and the time
+      stays on one line beside it, for one's own messages and for others'.
+* [ ] **Jump to latest.** Scroll up: a round button with a down arrow
+      appears at the bottom end of the timeline. Tap it: the newest message
+      is on screen and the button is gone. It is not there at the bottom.
+* [ ] **Sending while scrolled up goes to the bottom.** Scroll up, send a
+      message: the view lands on it. The same in a thread.
+* [ ] **Back from a picture while scrolled up still keeps its place**, with
+      the changes above in.
+* [ ] **A date divider in another year shows the year**, and one in this
+      year does not. The same for the dividers of the pinned list.
+* [ ] **A search result from another year shows the year** in its time.
+
+## Notifications while the phone sleeps — 22 December 2026
+
+`doc/android-notifications.md`, "Delivery while the phone sleeps". **None of
+this has been on a device, and the emulator cannot run the push half** — it
+has no UnifiedPush distributor. Every check below wants the Pixel, ntfy as
+the distributor, a second account ("bob") writing from the desktop, and a
+cable for `adb`. `adb logcat -s CommunePush CommuneReply` shows what the
+push path decided. To put the phone to sleep on command: unplug nothing,
+turn the screen off, then
+
+```sh
+adb shell dumpsys battery unplug
+adb shell dumpsys deviceidle force-idle      # deep Doze, now
+adb shell dumpsys deviceidle get deep        # says IDLE
+```
+
+and to undo it, `adb shell dumpsys deviceidle unforce` and `adb shell
+dumpsys battery reset`. `adb shell dumpsys deviceidle whitelist` lists the
+battery-exempt applications; `+io.github.steeb_k.commune` and
+`-io.github.steeb_k.commune` after it add and remove Commune without the
+dialog (a debug build's package ends in `.skeleton`).
+
+* [ ] **The battery page appears once.** Update an installation that is
+      already on UnifiedPush and open it: a page titled "Keep notifications
+      on time", a card for Commune with an Allow button, a card named for
+      ntfy with an "Open ntfy settings" button. Not now closes it, and it
+      does not come back on the next launch.
+* [ ] **Allow works.** On that page tap Allow: the system asks whether
+      Commune may always run in the background; after Allow the card says
+      "Allowed to run in the background." and has no button. The ntfy
+      button opens ntfy's App info; after setting its battery use to
+      Unrestricted and going back, its card says so too and the button at
+      the bottom reads Done.
+* [ ] **The page follows the choice on a fresh setup.** Log in on a phone
+      where nothing is exempt, tap Connect: the battery page is next, before
+      the room list. Choosing "Use background sync" shows it too, with the
+      Commune card alone.
+* [ ] **Asleep and exempt: the real message.** Both applications exempt,
+      Commune swiped out of Recents, screen off, `force-idle`. Bob sends
+      "doze one" in an encrypted room: within a few seconds the phone
+      sounds, and the notification reads "doze one" under bob's name —
+      without touching the phone.
+* [ ] **Asleep and not exempt: a stand-in, at once.** Remove Commune's
+      exemption (ntfy keeps its own), `force-idle`, bob sends "doze two" in
+      an encrypted room: the phone sounds and shows "New message" for that
+      room straight away. Wake the phone and open nothing: within a moment
+      the same notification reads "doze two", with no second sound.
+* [ ] **The same in an unencrypted room** shows bob's words in the stand-in
+      itself, since the payload carries them.
+* [ ] **A filtered message leaves nothing behind.** Set an encrypted room to
+      mentions only, `force-idle` without the exemption, bob sends a message
+      that does not mention you: "New message" appears; after the phone
+      wakes it is gone again by itself. With the exemption, nothing appears
+      at all.
+* [ ] **Slow network, not asleep.** Screen off but not dozing, on a poor
+      connection (or with the homeserver stopped for ten seconds): bob's
+      message is announced as "New message" about six seconds after it was
+      sent, and becomes its words when the connection returns.
+* [ ] **Nothing is announced twice.** After each of the above, open
+      Commune: no second notification for the same message, at launch or at
+      the next sync, and a notification that was swiped away while it still
+      said "New message" does not return as words.
+* [ ] **A new endpoint reaches the homeserver with the app closed.** Note
+      the pushers (`curl -H "Authorization: Bearer $TOKEN"
+      $HS/_matrix/client/v3/pushers`). In ntfy, remove Commune's
+      subscription topic or clear ntfy's storage so that it issues a new
+      endpoint, without opening Commune. Within a minute, or at the latest
+      after Commune is opened once, the pushers list holds the new endpoint
+      as the pushkey and no longer holds the old one, and bob's next message
+      is pushed.
+* [ ] **An ordinary start changes nothing.** Open Commune ten times: the
+      pushers list is the same one pusher each time, and logcat shows no
+      "Could not" line from `CommunePush`.
+* [ ] **ntfy uninstalled.** Uninstall ntfy, open Commune: the "Commune is
+      syncing" notification is back, messages still notify, and the old
+      pusher is gone from the pushers list after the first sync.
+* [ ] **The room on screen is silent.** With a room open, bob writes in it:
+      no notification, no sound, nothing in the shade — by push and by sync.
+* [ ] **Another room, app open: quiet.** With Commune open on the room list
+      or in another room, bob writes: no banner slides down and nothing
+      sounds; the notification is in the shade and the launcher badge
+      counts it. System settings ▸ Notifications ▸ Commune lists "Messages
+      while Commune is open".
+* [ ] **App in the background: loud as before.** Press Home, bob writes:
+      banner and sound.
+* [ ] **No second sound for the same message.** In the background, bob
+      sends one message in an encrypted room. It sounds once. Over the next
+      five minutes, with the phone untouched, it does not sound again and
+      its text does not turn into "1 new message".
+* [ ] **Reply.** On a message notification, Reply is the first button and
+      Mark as read the second. Type "from the shade" and send: the
+      notification goes, bob sees the message, the room is read on the
+      desktop, and no "1 new message" appears on the phone afterwards.
+* [ ] **Reply with the app swiped away** does the same.
+* [ ] **Reply that cannot be sent.** In airplane mode, reply: either it is
+      queued and sent when the network returns, or the notification becomes
+      "Reply to _room_ not sent" with the typed words, and tapping it opens
+      the room. Which of the two happens is not known.
+* [ ] **An invitation has no Reply button**, only Mark as read.
+
+## Media in the room and the viewer — 22 December 2026
+
+`doc/android-room-screen.md`, "Media in the room", and `doc/media-saving.md`,
+"A save that fails says so". Built on 22 December 2026 and compiled; none of
+it has been on a screen. Most of these want a slow link — throttle the
+emulator's network, or use a large file — because what changed is what shows
+while a file is on its way.
+
+### Pictures in the timeline
+
+* [ ] **A picture's frame is there from the first frame and does not move.**
+      Open a room with pictures that have not been fetched (clear the app's
+      cache first): each has a box of the picture's shape at once, with the
+      blurhash in it when the sender sent one and a small spinner when not,
+      and the messages around it do not jump when the picture lands.
+* [ ] **The picture in a bubble is a small copy.** With the cache cleared,
+      scrolling through a room of large photos is quick and `cache/media/`
+      fills with files far smaller than the originals.
+* [ ] **A picture can be tapped before it has arrived.** Tap a frame that is
+      still a blurhash: the viewer opens.
+* [ ] **A tall picture is no taller than before** and is cropped to a frame
+      rather than drawn as a sliver; a small one still fills the bubble's
+      width.
+* [ ] **A picture with no declared size** gets a 200 dp stand-in and settles
+      to its own shape once.
+* [ ] **A GIF moves in the bubble and opens on a tap.** It shows a still
+      first and starts moving when the original lands. Long press on it still
+      opens the action sheet.
+* [ ] **A sticker still draws, and an animated one still moves.**
+* [ ] **A picture with a broken URL** shows a broken-picture glyph, "Could
+      not load the picture" and "Tap to try again"; the tap tries again, and a
+      long press still opens the action sheet.
+* [ ] **A picture just sent** shows in its bubble while it is still sending.
+* [ ] **While selecting messages**, a tap on a picture, a video or a file
+      selects the message and opens nothing.
+
+### Videos and files in the timeline
+
+* [ ] **A video with a thumbnail** shows it in a frame of the video's shape,
+      with the play button over it and its length and size in the bottom
+      corner ("1:23 · 58.0 MB").
+* [ ] **A video without a thumbnail** shows a dark frame — its blurhash when
+      it has one — with the play button and the same corner label, not a
+      "Play video" row.
+* [ ] **A video with no duration or size declared** has no corner label.
+* [ ] **A file shows its size under its name.**
+* [ ] **Tapping a file opens it** in the system's viewer for its type; the
+      glyph is a spinner and the line says "Downloading…" meanwhile; tapping
+      again while it downloads does nothing more.
+* [ ] **A file no app opens** gives a toast saying so, and one that will not
+      download gives a toast saying that.
+* [ ] **The file's save button still saves**, and a long press on the file
+      row opens the action sheet.
+
+### The viewer
+
+* [ ] **Play on a large video opens the viewer at once**: the still (when
+      there is one), a spinner, "Downloading · 58.0 MB" and Cancel.
+* [ ] **Cancel, back and the arrow all leave**, and nothing pops up later —
+      wait past the time the download would have taken, in the room and
+      after leaving it.
+* [ ] **Cancelling stops the download.** After Cancel the traffic stops
+      (watch the throttled link or the homeserver's log), and playing the
+      video again starts from nothing.
+* [ ] **The video plays when it lands**, with the bar following the player's
+      controls: both go away after a few seconds and a tap brings both back.
+* [ ] **A connection dropped mid-download** ends in "Could not download the
+      file" with Try Again, and Try Again works once the link is back.
+* [ ] **A video whose file is gone** says "This file is no longer available".
+* [ ] **A picture opens on its small copy** with a small spinner near the
+      bottom, and sharpens in place when the original lands — no black frame
+      between the two, and a zoom made on the small copy is kept.
+* [ ] **Swiping to a neighbor that is not fetched** shows its small copy and
+      the spinner, or "Loading" with its size, never a bare black page.
+* [ ] **A picture that will not come** says so in the viewer with Try Again.
+* [ ] **The bar is up when the viewer opens**: back arrow, file name, "3 of
+      12 · sender · date", save and share. The counter follows the swipes.
+* [ ] **A single tap puts the bar away and a second brings it back**; it does
+      not close the viewer.
+* [ ] **A slow double tap zooms** rather than closing; pinch, drag and the
+      swipe down to dismiss are as they were.
+* [ ] **Save is dim until the file is there**, then saves to the save folder
+      with a toast naming it.
+* [ ] **Share opens the system sheet** with a preview, and the file arrives
+      in the app picked under its own name and type.
+* [ ] **The system bars are dark around the viewer** in the light theme —
+      light glyphs on black, top and bottom — and go back to the theme's on
+      leaving it.
+* [ ] **Rotating during a download** does not start it again.
+* [ ] **Audio from the Audio page** opens the viewer and plays, with the
+      same downloading state first.
+
+### The media grid and saving a selection
+
+* [ ] **The Media grid fills with small copies** and a tap on a cell opens
+      the viewer at once, on the small copy.
+* [ ] **A video cell** opens the viewer in its downloading state, then plays.
+* [ ] **A selection saves after the cache was trimmed.** Open the Media page,
+      let it fill, clear the app's cache from system settings without killing
+      the app, select several and save: every file arrives whole in the save
+      folder and no `.pending-…` file is left in Downloads.
+* [ ] **A selection that partly fails says so.** With the homeserver stopped
+      and the cache cleared, save a selection: the toast reads "Saved 0 files
+      to Downloads. N files could not be saved." and Downloads holds no
+      empty or pending file.
+* [ ] **The room-key export still lands in Downloads.**

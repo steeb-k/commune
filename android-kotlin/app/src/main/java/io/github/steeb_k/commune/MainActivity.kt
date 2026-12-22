@@ -48,8 +48,15 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var state: CommuneState
 
+    /// Whether the notification prompt is up right now: two callers can
+    /// ask in the same moment, and the system refuses a second request
+    /// outright while the first is on screen.
+    private var notificationPromptUp = false
+
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            notificationPromptUp = false
+        }
 
     private val qrScanner =
         registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
@@ -280,6 +287,7 @@ class MainActivity : ComponentActivity() {
             state.ensureMicPermission = null
             state.ensureLocationPermission = null
             state.ensureCameraPermission = null
+            state.ensureNotificationPermission = null
             state.scanQrCode = null
         }
     }
@@ -342,8 +350,20 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        // The notification permission is asked for when notifications are
+        // being set up — a delivery method chosen on the notifications
+        // page — and not here. It used to be the very first thing a new
+        // installation showed, over the welcome page, before the person
+        // had been told what the application is or logged in to anything
+        // that could notify them.
+        state.ensureNotificationPermission = {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationPromptUp &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPromptUp = true
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
         if (PushManager.mode(this) != PushManager.MODE_UNIFIEDPUSH) {
             SyncService.start(this)
@@ -390,10 +410,27 @@ class MainActivity : ComponentActivity() {
                 setTurnScreenOn(ringing)
             }
 
+            // An installation that chose its delivery before the prompt
+            // moved has no page left to ask from, so a session with a
+            // delivery method and no permission is asked once per window.
+            // The system stops showing the prompt after two refusals, so
+            // this cannot nag.
+            val deliveryChosen = state.phase == Phase.Session &&
+                state.pushMode != PushManager.MODE_UNSET
+            androidx.compose.runtime.LaunchedEffect(deliveryChosen) {
+                if (deliveryChosen) state.ensureNotificationPermission?.invoke()
+            }
+
             CommuneTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
+                    // The media viewer is black, and so is what shows
+                    // behind the system bars around it.
+                    color = if (state.viewerOpen) {
+                        androidx.compose.ui.graphics.Color.Black
+                    } else {
+                        MaterialTheme.colorScheme.background
+                    },
                 ) {
                     // An automatic check nobody asked for is announced once,
                     // outside Settings, rather than left for somebody to
@@ -411,7 +448,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Updates.dismissAnnouncement()
                         if (result == SnackbarResult.ActionPerformed) {
-                            state.openSettings()
+                            state.openAppSettings()
                         }
                     }
 
@@ -455,7 +492,6 @@ private fun CommuneApp(state: CommuneState) {
             io.github.steeb_k.commune.ui.MatrixLinkDialog(state)
             io.github.steeb_k.commune.ui.SharePickerDialog(state)
             val room = state.openRoom
-            val viewerPath = state.viewerImagePath
             // A key produced from the setup screen takes over the
             // screen; one produced from settings shows in settings.
             val recoveryKey = state.recoveryKey?.takeIf { state.setupNeeded }
@@ -466,17 +502,30 @@ private fun CommuneApp(state: CommuneState) {
                 io.github.steeb_k.commune.ui.RecoveryKeyScreen(state, recoveryKey)
             } else if (state.setupNeeded) {
                 io.github.steeb_k.commune.ui.SessionSetupScreen(state)
-            } else if (viewerPath != null) {
+            } else if (state.viewerOpen) {
                 BackHandler { state.closeViewer() }
-                MediaViewerScreen(
-                    viewerPath,
-                    isVideo = state.viewerIsVideo,
-                    pages = state.viewerPages,
-                    initialPage = state.viewerIndex,
-                    onClose = { state.closeViewer() },
-                )
-            } else if (state.pushMode == PushManager.MODE_UNSET) {
+                MediaViewerScreen(state, onClose = { state.closeViewer() })
+            } else if (state.pushBatteryPrompt && state.pushMode != PushManager.MODE_UNSET) {
+                // Once a method is chosen: the battery question, shown once
+                // and again from Settings.
+                BackHandler { state.dismissPushBatteryPrompt() }
+                io.github.steeb_k.commune.ui.PushBatteryPage(state)
+            } else if (state.pushMode == PushManager.MODE_UNSET &&
+                !AppPrefs.pushOnboardingDeferred
+            ) {
+                // First run. Back is "Decide Later", not the way out of
+                // the application.
+                BackHandler { state.deferPushOnboarding() }
                 PushOnboardingScreen(state)
+            } else if (state.pushSettingsOpen) {
+                // The same page from Settings ▸ Notifications ▸ Delivery:
+                // an ordinary page, which goes back to where it came from
+                // without anything having to be chosen.
+                BackHandler { state.closePushSettings() }
+                PushOnboardingScreen(state, onBack = { state.closePushSettings() })
+            } else if (state.appSettingsOpen) {
+                BackHandler { state.closeAppSettings() }
+                io.github.steeb_k.commune.ui.AppSettingsScreen(state)
             } else if (state.exploreOpen) {
                 BackHandler { state.closeExplore() }
                 ExploreScreen(state)

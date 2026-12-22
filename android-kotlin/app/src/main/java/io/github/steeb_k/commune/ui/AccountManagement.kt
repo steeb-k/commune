@@ -53,7 +53,10 @@ private fun ActionRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        TextButton(onClick = onClick) { Text(action, color = color) }
+        // The action is the accent like every other settings action, and
+        // red only on the row that destroys; it used to take the title's
+        // color, which made "Change" and "Open" here black.
+        SettingsAction(action, danger = danger, onClick = onClick)
     }
 }
 

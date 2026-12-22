@@ -55,7 +55,11 @@ fun SessionSetupScreen(state: CommuneState) {
         Spacer(Modifier.height(20.dp))
 
         Text(
-            if (unverified) "Verify This Session" else "Set Up Recovery",
+            when {
+                unverified -> "Verify This Session"
+                security.recovery == FfiRecoveryState.INCOMPLETE -> "Finish Recovery"
+                else -> "Set Up Recovery"
+            },
             style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center,
         )
@@ -72,6 +76,9 @@ fun SessionSetupScreen(state: CommuneState) {
                     "Until this session is verified, your encrypted messages stay " +
                         "unreadable here. Verify against another session, or enter your " +
                         "recovery key."
+                security.recovery == FfiRecoveryState.INCOMPLETE ->
+                    "Recovery is set up for this account, but this session is missing " +
+                        "part of it. Enter your recovery key to finish."
                 else ->
                     "Recovery keeps your encrypted messages reachable if you lose this " +
                         "device. Without it, a lost session means lost history."
@@ -140,6 +147,16 @@ fun SessionSetupScreen(state: CommuneState) {
                         modifier = Modifier.widthIn(min = 260.dp),
                     ) { Text("Enter Recovery Key") }
                 }
+                // Recovery that exists and is only incomplete here is
+                // finished with its key. Offering "Set Up Recovery" for
+                // it would make a new key and retire the one the person
+                // already has.
+                security.recovery == FfiRecoveryState.INCOMPLETE -> {
+                    Button(
+                        onClick = { showKeyEntry = true },
+                        modifier = Modifier.widthIn(min = 260.dp),
+                    ) { Text("Enter Recovery Key") }
+                }
                 else -> {
                     Button(
                         onClick = { state.enableRecovery() },
@@ -198,13 +215,17 @@ fun RecoveryKeyScreen(state: CommuneState, key: String) {
             )
         }
         Spacer(Modifier.height(16.dp))
-        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        // The button says what it did: a copy is otherwise silent before
+        // Android 13, and "did that work?" is the wrong thing to be
+        // wondering about the one key that cannot be shown again.
+        var copied by remember { mutableStateOf(false) }
         OutlinedButton(
             onClick = {
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(key))
+                state.copyRecoveryKey(key)
+                copied = true
             },
             modifier = Modifier.widthIn(min = 260.dp),
-        ) { Text("Copy Key") }
+        ) { Text(if (copied) "Copied" else "Copy Key") }
         Spacer(Modifier.height(12.dp))
         Button(
             onClick = { state.dismissRecoveryKey() },

@@ -37,7 +37,7 @@ every save in the app goes through `MediaSaver.save()`: one file from a
 message's action sheet, a selection, a whole room, and the automatic saves.
 
 Without a choice it is Downloads, through `MediaStore.Downloads` as before.
-Account Settings ▸ Media ▸ Save Folder ▸ Change opens the system folder picker
+Settings ▸ Media ▸ Save Folder ▸ Change opens the system folder picker
 (`ACTION_OPEN_DOCUMENT_TREE`); the grant is persisted with
 `takePersistableUriPermission`, the tree URI is kept in the `media_save`
 preferences, and files are written with `DocumentsContract.createDocument`.
@@ -126,7 +126,7 @@ long as the process lasts and the next window raises it. The worker holds a
 partial wake lock, renewed per step.
 
 Progress is in three places: the history page the save was asked from,
-Account Settings ▸ Media (every job, with pause, resume and cancel), and the
+Settings ▸ Media (every job, with pause, resume and cancel), and the
 notification.
 
 `MediaSaver` keeps a record of every event it has saved, one ID per line in
@@ -157,7 +157,7 @@ Known limits:
 ## Saving new media on its own
 
 Room Details ▸ Save New Media is Default, Always or Never for that room;
-Account Settings ▸ Media ▸ Save New Media in Every Room is what Default means.
+Settings ▸ Media ▸ Save New Media in Every Room is what Default means.
 Only on Wi-Fi, on by default, holds everything while the active network is
 metered.
 
@@ -326,6 +326,37 @@ the same waiting and carrying on, whose manifest is written when it is asked
 for and which never lists the room (`selection` on the job; it does not
 replace or block the room's own job). Leaving the mode lets go of everything
 picked. Files and Audio got the labeled button and no selection mode.
+
+## A save that fails says so and leaves nothing behind — fix of 22 December 2026
+
+Android only. A selection saved from the Media page left a row of empty
+`.pending-…` files in Downloads and a toast that mentioned none of it. Three
+things were wrong, and the first was only the trigger.
+
+* **The selection trusted remembered paths.** `downloadHistoryEvents` took
+  each file's path from `CommuneState.historyMedia`, a map filled as the grid
+  drew. Android trims an application's cache directory when it wants the
+  room, and the paths then named files that were gone. The map is deleted.
+  A selection now asks `fetch_history_media_for_save` for every file, as a
+  save of a room does: the core hands back the cached copy when it is really
+  there and fetches it again when it is not, and what it fetched for this
+  alone is deleted once copied.
+* **`MediaSaver.saveToDownloads` never took its row back.** It inserts a
+  MediaStore row with `IS_PENDING`, writes, and publishes; an exception after
+  the insert was swallowed with the row still there. It now deletes the row on
+  any failure and logs why. `saveToTree` does the same with the document it
+  created. Both refuse a source that is not a file before creating anything,
+  and so does `save()`.
+* **The count of failures was thrown away.** `downloadHistoryEvents` calls
+  back with how many were saved and how many could not be, and the toast says
+  both: "Saved 3 files to Downloads. 2 files could not be saved." A batch that
+  was cancelled does not count what it never reached as failed.
+
+Not done: the empty pending files an earlier build left are not swept up.
+MediaStore expires pending rows by itself after about a week.
+
+The viewer's save button (`CommuneState.saveViewerPage`,
+`doc/android-room-screen.md`) is one more caller of `MediaSaver.save()`.
 
 ## Rebase guide
 

@@ -492,6 +492,26 @@ impl Timeline {
         Some((values, stream))
     }
 
+    /// Ask the SDK for the event the given one replies to, when the
+    /// timeline does not hold its details.
+    ///
+    /// The application's `Event::fetch_missing_details()`: the reply row
+    /// asks for the replied-to event when it is not loaded, and the SDK
+    /// republishes the item once it has it, so the answer arrives through
+    /// the items stream. A failure leaves the item as it was.
+    pub async fn fetch_reply_details(&self, event_id: OwnedEventId) {
+        let Some(matrix_timeline) = self.matrix_timeline().await else {
+            return;
+        };
+
+        let handle =
+            spawn_tokio!(async move { matrix_timeline.fetch_details_for_event(&event_id).await });
+
+        if let Err(fetch_error) = handle.await.expect("task was not aborted") {
+            tracing::debug!("Could not fetch the details of a reply: {fetch_error}");
+        }
+    }
+
     /// Whether events are being loaded at the start of the timeline.
     #[must_use]
     pub fn is_loading_start(&self) -> bool {

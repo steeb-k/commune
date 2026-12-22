@@ -191,6 +191,13 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
     /// Copy one fetched file into the destination. When an event ID is
     /// given, the event is recorded as saved.
     fun save(path: String, name: String, mime: String?, eventId: String? = null): Boolean {
+        // A path is a claim, not a file: the system trims the cache
+        // directory when it wants the room. Nothing is created in the
+        // destination for a source that is not there.
+        if (!File(path).isFile) {
+            Log.w(TAG, "Nothing to save at $path")
+            return false
+        }
         val tree = folder
         var saved = false
         if (tree != null) {
@@ -202,57 +209,90 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
         return saved
     }
 
-    private fun saveToTree(tree: Uri, path: String, name: String, mime: String?): Boolean = try {
+    private fun saveToTree(tree: Uri, path: String, name: String, mime: String?): Boolean {
         val resolver = context.contentResolver
-        val directory = DocumentsContract.buildDocumentUriUsingTree(
-            tree,
-            DocumentsContract.getTreeDocumentId(tree),
-        )
-        // The provider picks another name when this one is taken.
-        val document = DocumentsContract.createDocument(
-            resolver,
-            directory,
-            mime ?: "application/octet-stream",
-            name.ifBlank { "commune-media" },
-        )
-        if (document == null) {
-            false
-        } else {
-            resolver.openOutputStream(document)!!.use { out ->
-                File(path).inputStream().use { it.copyTo(out) }
+        var document: Uri? = null
+        return try {
+            val directory = DocumentsContract.buildDocumentUriUsingTree(
+                tree,
+                DocumentsContract.getTreeDocumentId(tree),
+            )
+            // The provider picks another name when this one is taken.
+            document = DocumentsContract.createDocument(
+                resolver,
+                directory,
+                mime ?: "application/octet-stream",
+                name.ifBlank { "commune-media" },
+            )
+            if (document == null) {
+                false
+            } else {
+                resolver.openOutputStream(document)!!.use { out ->
+                    File(path).inputStream().use { it.copyTo(out) }
+                }
+                true
             }
-            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not write to the chosen folder", e)
+            // Not an empty or half-written file left where the whole one
+            // was meant to be.
+            document?.let {
+                try {
+                    DocumentsContract.deleteDocument(resolver, it)
+                } catch (_: Exception) {
+                }
+            }
+            false
         }
-    } catch (e: Exception) {
-        Log.w(TAG, "Could not write to the chosen folder", e)
-        false
     }
 
     /// Copy one file into MediaStore's Downloads collection — the
     /// scoped-storage way, no permission needed on our minSdk. Public
     /// because the room-key export always goes there, whatever folder
     /// media is saved to.
-    fun saveToDownloads(path: String, name: String, mime: String?): Boolean = try {
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name.ifBlank { "commune-media" })
-            mime?.let { put(MediaStore.MediaColumns.MIME_TYPE, it) }
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
+    ///
+    /// A row is inserted pending, written, and only then published. A
+    /// failure anywhere after the insert deletes the row again: left
+    /// alone it stays in Downloads as an empty `.pending-…` file, which is
+    /// what a selection saved from a trimmed cache left behind, one per
+    /// picture, with nothing said.
+    fun saveToDownloads(path: String, name: String, mime: String?): Boolean {
+        val source = File(path)
+        if (!source.isFile) {
+            Log.w(TAG, "Nothing to save at $path")
+            return false
         }
         val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        if (uri == null) {
-            false
-        } else {
-            resolver.openOutputStream(uri)!!.use { out ->
-                File(path).inputStream().use { it.copyTo(out) }
+        var uri: Uri? = null
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name.ifBlank { "commune-media" })
+                mime?.let { put(MediaStore.MediaColumns.MIME_TYPE, it) }
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            true
+            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri == null) {
+                Log.w(TAG, "MediaStore would not take $name")
+                false
+            } else {
+                resolver.openOutputStream(uri)!!.use { out ->
+                    source.inputStream().use { it.copyTo(out) }
+                }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not save $name to Downloads", e)
+            uri?.let {
+                try {
+                    resolver.delete(it, null, null)
+                } catch (_: Exception) {
+                }
+            }
+            false
         }
-    } catch (_: Exception) {
-        false
     }
 
     // The record of what was saved, by event: what keeps a sweep's

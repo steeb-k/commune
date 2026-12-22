@@ -1,6 +1,11 @@
 // The first-run notifications choice: instant push through ntfy
 // (UnifiedPush) when a distributor is installed, the built-in
-// background sync otherwise. Reachable again from Settings.
+// background sync otherwise. Reachable again from Settings ▸ Notifications ▸
+// Delivery, where it is an ordinary page: `onBack` gives it a top bar, and
+// leaving it changes nothing.
+//
+// Once a method is chosen the battery question (PushBattery.kt) follows,
+// shown once; MainActivity draws it.
 package io.github.steeb_k.commune.ui
 
 import androidx.compose.foundation.layout.Column
@@ -16,6 +21,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,13 +37,32 @@ import io.github.steeb_k.commune.PushManager
 import io.github.steeb_k.commune.R
 
 @Composable
-fun PushOnboardingScreen(state: CommuneState) {
+fun PushOnboardingScreen(state: CommuneState, onBack: (() -> Unit)? = null) {
+    // From Settings, a choice that took effect is the end of the visit.
+    // UnifiedPush answers a moment after "Connect", so this watches the
+    // mode rather than the button.
+    val modeOnEntry = remember { state.pushMode }
+    LaunchedEffect(state.pushMode) {
+        if (onBack != null && state.pushMode != modeOnEntry) onBack()
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (onBack != null) SettingsTopBar("Notification Delivery", onBack)
+        PushOnboardingContent(state, firstRun = onBack == null, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun PushOnboardingContent(state: CommuneState, firstRun: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     val hasDistributor = PushManager.distributors(context).isNotEmpty()
+    // What is in use now, when the page was opened from Settings.
+    val current = if (firstRun) null else state.pushMode
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -73,10 +102,20 @@ fun PushOnboardingScreen(state: CommuneState) {
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
-                    enabled = hasDistributor && !state.pushBusy,
-                    onClick = { state.connectUnifiedPush() },
+                    enabled = hasDistributor && !state.pushBusy &&
+                        current != PushManager.MODE_UNIFIEDPUSH,
+                    onClick = {
+                        state.ensureNotificationPermission?.invoke()
+                        state.connectUnifiedPush()
+                    },
                 ) {
-                    Text(if (state.pushBusy) "Connecting…" else "Connect")
+                    Text(
+                        when {
+                            state.pushBusy -> "Connecting…"
+                            current == PushManager.MODE_UNIFIEDPUSH -> "In Use"
+                            else -> "Connect"
+                        }
+                    )
                 }
             }
         }
@@ -95,10 +134,13 @@ fun PushOnboardingScreen(state: CommuneState) {
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(
-                    enabled = !state.pushBusy,
-                    onClick = { state.chooseBackgroundSync() },
+                    enabled = !state.pushBusy && current != PushManager.MODE_SYNC,
+                    onClick = {
+                        state.ensureNotificationPermission?.invoke()
+                        state.useBackgroundSync()
+                    },
                 ) {
-                    Text("Use background sync")
+                    Text(if (current == PushManager.MODE_SYNC) "In Use" else "Use background sync")
                 }
             }
         }
@@ -109,6 +151,23 @@ fun PushOnboardingScreen(state: CommuneState) {
                 error,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        if (firstRun) {
+            Spacer(Modifier.height(16.dp))
+            // Nothing is lost by waiting: with no choice made the
+            // background sync is what runs.
+            TextButton(
+                enabled = !state.pushBusy,
+                onClick = { state.deferPushOnboarding() },
+            ) {
+                Text("Decide Later")
+            }
+            Text(
+                "Background sync is used until you choose, in Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

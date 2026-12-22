@@ -943,9 +943,13 @@ external fun uniffi_commune_core_checksum_method_coreapp_export_room_keys(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_finish_oauth_login(
 ): Short
@@ -957,6 +961,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_get_avatar(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_history_media(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_get_history_media_preview(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_history_media_thumbnail(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_mxc_media(
@@ -964,6 +970,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_get_mxc_media(
 external fun uniffi_commune_core_checksum_method_coreapp_get_room_avatar(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media_preview(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media_thumbnail(
 ): Short
@@ -1002,6 +1010,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_notification_keywords(
 external fun uniffi_commune_core_checksum_method_coreapp_oauth_login_url(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_paginate_backwards(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_parent_spaces(
 ): Short
@@ -1326,7 +1336,7 @@ external fun uniffi_commune_core_fn_method_coreapp_discard_local_echo(`ptr`: Lon
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_discover_login(`ptr`: Long,`homeserver`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_commune_core_fn_method_coreapp_edit_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`newBody`: RustBuffer.ByValue,
+external fun uniffi_commune_core_fn_method_coreapp_edit_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`newBody`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_emoticon_packs(`ptr`: Long,
 ): Long
@@ -1344,9 +1354,13 @@ external fun uniffi_commune_core_fn_method_coreapp_export_room_keys(`ptr`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_fetch_gif_preview(`ptr`: Long,`url`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_for_save(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_fetch_timeline_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_finish_oauth_login(`ptr`: Long,`redirectQuery`: RustBuffer.ByValue,
 ): Long
@@ -1358,6 +1372,8 @@ external fun uniffi_commune_core_fn_method_coreapp_get_avatar(`ptr`: Long,`mxcUr
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_get_history_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_get_history_media_preview(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`size`: Int,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_get_history_media_thumbnail(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`size`: Int,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_get_mxc_media(`ptr`: Long,`mxc`: RustBuffer.ByValue,
@@ -1365,6 +1381,8 @@ external fun uniffi_commune_core_fn_method_coreapp_get_mxc_media(`ptr`: Long,`mx
 external fun uniffi_commune_core_fn_method_coreapp_get_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,`size`: Int,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media_preview(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`size`: Int,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media_thumbnail(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`size`: Int,
 ): Long
@@ -1403,6 +1421,8 @@ external fun uniffi_commune_core_fn_method_coreapp_notification_keywords(`ptr`: 
 external fun uniffi_commune_core_fn_method_coreapp_oauth_login_url(`ptr`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_paginate_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_paginate_thread_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_parent_spaces(`ptr`: Long,`roomId`: RustBuffer.ByValue,
 ): Long
@@ -1942,7 +1962,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_discover_login() != 389.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_edit_message() != 19406.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_coreapp_edit_message() != 16329.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_emoticon_packs() != 4258.toShort()) {
@@ -1969,10 +1989,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview() != 17739.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media() != 21638.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save() != 19612.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification() != 32103.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification() != 22928.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media() != 45701.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_finish_oauth_login() != 59415.toShort()) {
@@ -1990,6 +2016,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_get_history_media() != 7757.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_get_history_media_preview() != 3189.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_get_history_media_thumbnail() != 22101.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2000,6 +2029,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media() != 55281.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media_preview() != 13511.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media_thumbnail() != 57405.toShort()) {
@@ -2056,7 +2088,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_oauth_login_url() != 24481.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_backwards() != 11648.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_backwards() != 3567.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards() != 25335.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_parent_spaces() != 54640.toShort()) {
@@ -2311,7 +2346,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_set_share_presence() != 18609.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_thread_listener() != 15320.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_coreapp_set_thread_listener() != 55577.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_set_timeline_listener() != 32706.toShort()) {
@@ -3530,8 +3565,12 @@ public interface CoreAppInterface {
     
     /**
      * Replace the given event's content with the given plain text.
+     *
+     * The mentions and emoticons are the ones the new text holds, found
+     * in it as `send_message()` finds them: an edit that keeps a mention
+     * keeps its link and its place in `m.mentions`.
      */
-    suspend fun `editMessage`(`roomId`: kotlin.String, `eventId`: kotlin.String, `newBody`: kotlin.String)
+    suspend fun `editMessage`(`roomId`: kotlin.String, `eventId`: kotlin.String, `newBody`: kotlin.String, `mentions`: List<FfiMention>, `emoticons`: List<FfiSticker>)
     
     /**
      * The emoticon images of the same packs, for the composer's
@@ -3582,6 +3621,13 @@ public interface CoreAppInterface {
     suspend fun `fetchGifPreview`(`url`: kotlin.String): kotlin.ByteArray
     
     /**
+     * Fetch the media of a history event into a file, saying why when it
+     * cannot be; what `fetch_timeline_media` is to the timeline, with the
+     * same cancellation.
+     */
+    suspend fun `fetchHistoryMedia`(`roomId`: kotlin.String, `eventId`: kotlin.String): FfiMediaFetch
+    
+    /**
      * Fetch the media of a history event into a file for saving
      * elsewhere, saying why when it cannot be.
      *
@@ -3601,8 +3647,25 @@ public interface CoreAppInterface {
      * `None` means nothing should be shown: no session knows the room,
      * the push rules filtered the event out, it was redacted or is gone,
      * or it is a call invite, which the calls module rings for.
+     *
+     * An error means the event could not be looked at — the sessions
+     * were not restored in time, the request failed or it timed out — and
+     * the caller falls back on the push payload. It used to be `None`
+     * too, which made a phone without network swallow the push.
      */
     suspend fun `fetchPushedNotification`(`roomId`: kotlin.String, `eventId`: kotlin.String): FfiPushedNotification?
+    
+    /**
+     * Fetch the media of the given timeline item into a file, saying why
+     * when it cannot be.
+     *
+     * What a full-screen viewer calls instead of `get_timeline_media`:
+     * the answer tells a file that is gone from a homeserver that could
+     * not be reached, and cancelling the call stops the fetch rather than
+     * leaving it running with nobody waiting. `temporary` is never set:
+     * the file is the cached one.
+     */
+    suspend fun `fetchTimelineMedia`(`roomId`: kotlin.String, `uniqueId`: kotlin.String): FfiMediaFetch
     
     /**
      * Finish an OAuth 2.0 login with the query string the redirect
@@ -3637,6 +3700,14 @@ public interface CoreAppInterface {
     suspend fun `getHistoryMedia`(`roomId`: kotlin.String, `eventId`: kotlin.String): kotlin.String?
     
     /**
+     * Fetch a picture of the given media-history event that is cheap to
+     * show in a grid into a file, scaled to fit `size` when the media
+     * repo can do that, returning its path; see
+     * `get_timeline_media_preview`.
+     */
+    suspend fun `getHistoryMediaPreview`(`roomId`: kotlin.String, `eventId`: kotlin.String, `size`: kotlin.UInt): kotlin.String?
+    
+    /**
      * Fetch the picture attached to the given media-history event into
      * a file, scaled to fit `size`, returning its path.
      *
@@ -3666,6 +3737,19 @@ public interface CoreAppInterface {
      * now.
      */
     suspend fun `getTimelineMedia`(`roomId`: kotlin.String, `uniqueId`: kotlin.String): kotlin.String?
+    
+    /**
+     * Fetch a picture of the given timeline item that is cheap to show
+     * inline into a file, scaled to fit `size` when the media repo can do
+     * that, returning its path.
+     *
+     * What a bubble draws for an image, in place of the image itself: the
+     * picture the sender attached, else a copy scaled by the media repo,
+     * else — for an encrypted image that came without a thumbnail, where
+     * there is nothing smaller — the image. A video without an attached
+     * picture yields `None`.
+     */
+    suspend fun `getTimelineMediaPreview`(`roomId`: kotlin.String, `uniqueId`: kotlin.String, `size`: kotlin.UInt): kotlin.String?
     
     /**
      * Fetch the picture attached to the given timeline item into a file,
@@ -3779,7 +3863,17 @@ public interface CoreAppInterface {
     /**
      * Paginate the given room's timeline backwards.
      */
-    suspend fun `paginateBackwards`(`roomId`: kotlin.String)
+    suspend fun `paginateBackwards`(`roomId`: kotlin.String): FfiPagination
+    
+    /**
+     * Paginate the thread given to `set_thread_listener()` backwards: one
+     * batch of its replies, oldest last, and its root once the start is
+     * reached.
+     *
+     * The first call is what puts anything in a thread that was never
+     * opened before. `Failed` when that thread is not the open one.
+     */
+    suspend fun `paginateThreadBackwards`(`roomId`: kotlin.String, `rootEventId`: kotlin.String): FfiPagination
     
     /**
      * The joined spaces that hold the given room.
@@ -4323,6 +4417,13 @@ public interface CoreAppInterface {
     /**
      * Give the thread rooted at the given event to the given listener,
      * now and on every change. Replaces any previous thread listener.
+     *
+     * The thread's timeline is kept for as long as the listener is, as the
+     * application keeps the one its history displays: a thread timeline
+     * starts with whatever the event cache holds of the thread, which is
+     * often nothing, and is filled by `paginate_thread_backwards()`; what
+     * is sent into the thread goes through the same timeline, which is
+     * how the SDK knows the thread's latest event.
      */
     fun `setThreadListener`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `listener`: TimelineListener)
     
@@ -5141,15 +5242,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     
     /**
      * Replace the given event's content with the given plain text.
+     *
+     * The mentions and emoticons are the ones the new text holds, found
+     * in it as `send_message()` finds them: an edit that keeps a mention
+     * keeps its link and its place in `m.mentions`.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `editMessage`(`roomId`: kotlin.String, `eventId`: kotlin.String, `newBody`: kotlin.String) {
+    override suspend fun `editMessage`(`roomId`: kotlin.String, `eventId`: kotlin.String, `newBody`: kotlin.String, `mentions`: List<FfiMention>, `emoticons`: List<FfiSticker>) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_edit_message(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterString.lower(`newBody`),
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterString.lower(`newBody`),FfiConverterSequenceTypeFfiMention.lower(`mentions`),FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
@@ -5366,6 +5471,31 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Fetch the media of a history event into a file, saying why when it
+     * cannot be; what `fetch_timeline_media` is to the timeline, with the
+     * same cancellation.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fetchHistoryMedia`(`roomId`: kotlin.String, `eventId`: kotlin.String) : FfiMediaFetch {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_history_media(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiMediaFetch.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
      * Fetch the media of a history event into a file for saving
      * elsewhere, saying why when it cannot be.
      *
@@ -5403,7 +5533,13 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
      * `None` means nothing should be shown: no session knows the room,
      * the push rules filtered the event out, it was redacted or is gone,
      * or it is a call invite, which the calls module rings for.
+     *
+     * An error means the event could not be looked at — the sessions
+     * were not restored in time, the request failed or it timed out — and
+     * the caller falls back on the push payload. It used to be `None`
+     * too, which made a phone without network swallow the push.
      */
+    @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `fetchPushedNotification`(`roomId`: kotlin.String, `eventId`: kotlin.String) : FfiPushedNotification? {
         return uniffiRustCallAsync(
@@ -5418,6 +5554,36 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterOptionalTypeFfiPushedNotification.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Fetch the media of the given timeline item into a file, saying why
+     * when it cannot be.
+     *
+     * What a full-screen viewer calls instead of `get_timeline_media`:
+     * the answer tells a file that is gone from a homeserver that could
+     * not be reached, and cancelling the call stops the fetch rather than
+     * leaving it running with nobody waiting. `temporary` is never set:
+     * the file is the cached one.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `fetchTimelineMedia`(`roomId`: kotlin.String, `uniqueId`: kotlin.String) : FfiMediaFetch {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_timeline_media(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiMediaFetch.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -5553,6 +5719,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Fetch a picture of the given media-history event that is cheap to
+     * show in a grid into a file, scaled to fit `size` when the media
+     * repo can do that, returning its path; see
+     * `get_timeline_media_preview`.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `getHistoryMediaPreview`(`roomId`: kotlin.String, `eventId`: kotlin.String, `size`: kotlin.UInt) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_get_history_media_preview(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterUInt.lower(`size`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
      * Fetch the picture attached to the given media-history event into
      * a file, scaled to fit `size`, returning its path.
      *
@@ -5642,6 +5834,37 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_timeline_media(
                 uniffiHandle,
                 FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Fetch a picture of the given timeline item that is cheap to show
+     * inline into a file, scaled to fit `size` when the media repo can do
+     * that, returning its path.
+     *
+     * What a bubble draws for an image, in place of the image itself: the
+     * picture the sender attached, else a copy scaled by the media repo,
+     * else — for an encrypted image that came without a thumbnail, where
+     * there is nothing smaller — the image. A video without an attached
+     * picture yields `None`.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `getTimelineMediaPreview`(`roomId`: kotlin.String, `uniqueId`: kotlin.String, `size`: kotlin.UInt) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_get_timeline_media_preview(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -6095,7 +6318,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
      * Paginate the given room's timeline backwards.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `paginateBackwards`(`roomId`: kotlin.String) {
+    override suspend fun `paginateBackwards`(`roomId`: kotlin.String) : FfiPagination {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_backwards(
@@ -6103,12 +6326,39 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
                 FfiConverterString.lower(`roomId`),
             )
         },
-        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
-        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
-        { Unit },
-        
+        { FfiConverterTypeFfiPagination.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Paginate the thread given to `set_thread_listener()` backwards: one
+     * batch of its replies, oldest last, and its root once the start is
+     * reached.
+     *
+     * The first call is what puts anything in a thread that was never
+     * opened before. `Failed` when that thread is not the open one.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `paginateThreadBackwards`(`roomId`: kotlin.String, `rootEventId`: kotlin.String) : FfiPagination {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_thread_backwards(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiPagination.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -8169,6 +8419,13 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     /**
      * Give the thread rooted at the given event to the given listener,
      * now and on every change. Replaces any previous thread listener.
+     *
+     * The thread's timeline is kept for as long as the listener is, as the
+     * application keeps the one its history displays: a thread timeline
+     * starts with whatever the event cache holds of the thread, which is
+     * often nothing, and is filled by `paginate_thread_backwards()`; what
+     * is sent into the thread goes through the same timeline, which is
+     * how the SDK knows the thread's latest event.
      */override fun `setThreadListener`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `listener`: TimelineListener)
         = 
     callWithHandle {
@@ -11236,6 +11493,11 @@ data class FfiInReplyTo (
     var `sender`: kotlin.String?
     , 
     /**
+     * The display name of that sender, when it is known.
+     */
+    var `senderDisplayName`: kotlin.String?
+    , 
+    /**
      * The body of the replied-to event, when its details are loaded.
      */
     var `body`: kotlin.String?
@@ -11258,18 +11520,21 @@ public object FfiConverterTypeFfiInReplyTo: FfiConverterRustBuffer<FfiInReplyTo>
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: FfiInReplyTo) = (
             FfiConverterString.allocationSize(value.`eventId`) +
             FfiConverterOptionalString.allocationSize(value.`sender`) +
+            FfiConverterOptionalString.allocationSize(value.`senderDisplayName`) +
             FfiConverterOptionalString.allocationSize(value.`body`)
     )
 
     override fun write(value: FfiInReplyTo, buf: ByteBuffer) {
             FfiConverterString.write(value.`eventId`, buf)
             FfiConverterOptionalString.write(value.`sender`, buf)
+            FfiConverterOptionalString.write(value.`senderDisplayName`, buf)
             FfiConverterOptionalString.write(value.`body`, buf)
     }
 }
@@ -14532,7 +14797,29 @@ sealed class FfiEventKind {
          * The blurhash of the media, to present until it arrives
          * (decode it with `decode_blurhash`).
          */
-        val `blurhash`: kotlin.String?) : FfiEventKind()
+        val `blurhash`: kotlin.String?, 
+        /**
+         * The width in pixels the sender declared, for a frame of the
+         * right shape before anything has been fetched.
+         */
+        val `width`: kotlin.UInt?, 
+        /**
+         * The height in pixels the sender declared.
+         */
+        val `height`: kotlin.UInt?, 
+        /**
+         * The size of the file in bytes, when the sender declared one.
+         */
+        val `size`: kotlin.ULong?, 
+        /**
+         * How long a video or an audio runs, in milliseconds, when the
+         * sender declared it.
+         */
+        val `durationMs`: kotlin.ULong?, 
+        /**
+         * The MIME type, when the sender declared one.
+         */
+        val `mimeType`: kotlin.String?) : FfiEventKind()
         
     {
         
@@ -14576,6 +14863,10 @@ sealed class FfiEventKind {
          */
         val `user`: kotlin.String, 
         /**
+         * The display name of that user, when it is known.
+         */
+        val `userDisplayName`: kotlin.String?, 
+        /**
          * What happened.
          */
         val `change`: io.github.steeb_k.commune.core.FfiMembershipChange) : FfiEventKind()
@@ -14593,7 +14884,11 @@ sealed class FfiEventKind {
         /**
          * The user whose profile changed.
          */
-        val `user`: kotlin.String) : FfiEventKind()
+        val `user`: kotlin.String, 
+        /**
+         * The display name of that user, when it is known.
+         */
+        val `userDisplayName`: kotlin.String?) : FfiEventKind()
         
     {
         
@@ -14646,6 +14941,11 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             3 -> FfiEventKind.Media(
                 FfiConverterTypeFfiMediaKind.read(buf),
                 FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalUInt.read(buf),
+                FfiConverterOptionalUInt.read(buf),
+                FfiConverterOptionalULong.read(buf),
+                FfiConverterOptionalULong.read(buf),
+                FfiConverterOptionalString.read(buf),
                 )
             4 -> FfiEventKind.Location(
                 FfiConverterString.read(buf),
@@ -14654,10 +14954,12 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             6 -> FfiEventKind.Redacted
             7 -> FfiEventKind.Membership(
                 FfiConverterString.read(buf),
+                FfiConverterOptionalString.read(buf),
                 FfiConverterTypeFfiMembershipChange.read(buf),
                 )
             8 -> FfiEventKind.ProfileChange(
                 FfiConverterString.read(buf),
+                FfiConverterOptionalString.read(buf),
                 )
             9 -> FfiEventKind.OtherState(
                 FfiConverterTypeFfiStateChange.read(buf),
@@ -14688,6 +14990,11 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
                 4UL
                 + FfiConverterTypeFfiMediaKind.allocationSize(value.`kind`)
                 + FfiConverterOptionalString.allocationSize(value.`blurhash`)
+                + FfiConverterOptionalUInt.allocationSize(value.`width`)
+                + FfiConverterOptionalUInt.allocationSize(value.`height`)
+                + FfiConverterOptionalULong.allocationSize(value.`size`)
+                + FfiConverterOptionalULong.allocationSize(value.`durationMs`)
+                + FfiConverterOptionalString.allocationSize(value.`mimeType`)
             )
         }
         is FfiEventKind.Location -> {
@@ -14714,6 +15021,7 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`user`)
+                + FfiConverterOptionalString.allocationSize(value.`userDisplayName`)
                 + FfiConverterTypeFfiMembershipChange.allocationSize(value.`change`)
             )
         }
@@ -14722,6 +15030,7 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`user`)
+                + FfiConverterOptionalString.allocationSize(value.`userDisplayName`)
             )
         }
         is FfiEventKind.OtherState -> {
@@ -14755,6 +15064,11 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
                 buf.putInt(3)
                 FfiConverterTypeFfiMediaKind.write(value.`kind`, buf)
                 FfiConverterOptionalString.write(value.`blurhash`, buf)
+                FfiConverterOptionalUInt.write(value.`width`, buf)
+                FfiConverterOptionalUInt.write(value.`height`, buf)
+                FfiConverterOptionalULong.write(value.`size`, buf)
+                FfiConverterOptionalULong.write(value.`durationMs`, buf)
+                FfiConverterOptionalString.write(value.`mimeType`, buf)
                 Unit
             }
             is FfiEventKind.Location -> {
@@ -14773,12 +15087,14 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             is FfiEventKind.Membership -> {
                 buf.putInt(7)
                 FfiConverterString.write(value.`user`, buf)
+                FfiConverterOptionalString.write(value.`userDisplayName`, buf)
                 FfiConverterTypeFfiMembershipChange.write(value.`change`, buf)
                 Unit
             }
             is FfiEventKind.ProfileChange -> {
                 buf.putInt(8)
                 FfiConverterString.write(value.`user`, buf)
+                FfiConverterOptionalString.write(value.`userDisplayName`, buf)
                 Unit
             }
             is FfiEventKind.OtherState -> {
@@ -15658,6 +15974,56 @@ public object FfiConverterTypeFfiNotificationBody : FfiConverterRustBuffer<FfiNo
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What a request for older history came to.
+ */
+
+enum class FfiPagination {
+    
+    /**
+     * A batch was loaded, or one is being loaded already, and there is
+     * more before it. A batch can hold nothing the timeline shows — the
+     * replies of a thread are hidden from the room's timeline — so this
+     * says nothing about whether any item was added.
+     */
+    MORE,
+    /**
+     * The start of the history is loaded; there is nothing before it.
+     */
+    REACHED_START,
+    /**
+     * The request failed, or there is no such timeline.
+     */
+    FAILED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPagination: FfiConverterRustBuffer<FfiPagination> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiPagination.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiPagination) = 4UL
+
+    override fun write(value: FfiPagination, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 

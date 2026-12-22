@@ -884,6 +884,8 @@ pub struct FfiInReplyTo {
     pub event_id: String,
     /// The sender of the replied-to event, when its details are loaded.
     pub sender: Option<String>,
+    /// The display name of that sender, when it is known.
+    pub sender_display_name: Option<String>,
     /// The body of the replied-to event, when its details are loaded.
     pub body: Option<String>,
 }
@@ -1350,6 +1352,18 @@ pub enum FfiEventKind {
         /// The blurhash of the media, to present until it arrives
         /// (decode it with `decode_blurhash`).
         blurhash: Option<String>,
+        /// The width in pixels the sender declared, for a frame of the
+        /// right shape before anything has been fetched.
+        width: Option<u32>,
+        /// The height in pixels the sender declared.
+        height: Option<u32>,
+        /// The size of the file in bytes, when the sender declared one.
+        size: Option<u64>,
+        /// How long a video or an audio runs, in milliseconds, when the
+        /// sender declared it.
+        duration_ms: Option<u64>,
+        /// The MIME type, when the sender declared one.
+        mime_type: Option<String>,
     },
     /// A shared location; the body describes it.
     Location {
@@ -1364,6 +1378,8 @@ pub enum FfiEventKind {
     Membership {
         /// The user whose membership changed.
         user: String,
+        /// The display name of that user, when it is known.
+        user_display_name: Option<String>,
         /// What happened.
         change: FfiMembershipChange,
     },
@@ -1371,6 +1387,8 @@ pub enum FfiEventKind {
     ProfileChange {
         /// The user whose profile changed.
         user: String,
+        /// The display name of that user, when it is known.
+        user_display_name: Option<String>,
     },
     /// Another state event.
     OtherState {
@@ -1428,6 +1446,61 @@ impl From<Option<matrix_sdk_ui::timeline::MembershipChange>> for FfiMembershipCh
     }
 }
 
+/// What a request for older history came to.
+#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiPagination {
+    /// A batch was loaded, or one is being loaded already, and there is
+    /// more before it. A batch can hold nothing the timeline shows — the
+    /// replies of a thread are hidden from the room's timeline — so this
+    /// says nothing about whether any item was added.
+    More,
+    /// The start of the history is loaded; there is nothing before it.
+    ReachedStart,
+    /// The request failed, or there is no such timeline.
+    Failed,
+}
+
+/// The thread the foreign side has open.
+struct OpenThread {
+    /// The room of the thread.
+    room_id: String,
+    /// The root event of the thread.
+    root_event_id: String,
+    /// The timeline the thread is displayed in.
+    timeline: crate::session::Timeline,
+}
+
+/// Load one batch of older events into the given timeline, and say where
+/// that leaves it.
+async fn paginate_one_batch(timeline: crate::session::Timeline) -> FfiPagination {
+    use crate::utils::LoadingState;
+
+    // The timeline may still have to be built, which spawns onto the
+    // runtime and so has to run on it.
+    RUNTIME
+        .spawn(async move {
+            // A timeline that was never built refuses to paginate, and the
+            // request that follows opening a room or a thread can get here
+            // before the listener's task has built it.
+            if timeline.matrix_timeline().await.is_none() {
+                return FfiPagination::Failed;
+            }
+
+            let was_loading = timeline.is_loading_start();
+            timeline.paginate_backwards().await;
+
+            if timeline.has_reached_start() {
+                FfiPagination::ReachedStart
+            } else if !was_loading && timeline.state() == LoadingState::Error {
+                FfiPagination::Failed
+            } else {
+                FfiPagination::More
+            }
+        })
+        .await
+        .expect("task was not aborted")
+}
+
 /// Something on the foreign side that wants to know when a room's timeline
 /// changes.
 #[uniffi::export(with_foreign)]
@@ -1477,6 +1550,8 @@ pub struct CoreApp {
     typing_listener_handle: Mutex<Option<tokio::task::AbortHandle>>,
     /// The task pushing thread-timeline updates to the foreign listener.
     thread_listener_handle: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The thread the thread listener follows, with its timeline.
+    open_thread: Mutex<Option<OpenThread>>,
     /// The task feeding the pinned-events listener.
     pinned_listener_handle: Mutex<Option<tokio::task::AbortHandle>>,
     /// The verification listener and the flows in progress.
@@ -1502,6 +1577,7 @@ impl CoreApp {
             timeline_listener_handle: Mutex::new(None),
             typing_listener_handle: Mutex::new(None),
             thread_listener_handle: Mutex::new(None),
+            open_thread: Mutex::new(None),
             pinned_listener_handle: Mutex::new(None),
             verification: Arc::new(VerificationBridge::default()),
             member_list_listener_handle: Mutex::new(None),
@@ -2011,42 +2087,7 @@ impl CoreApp {
                     return;
                 };
 
-                let timeline = room.pinned_timeline();
-                let Some((items, mut stream)) = timeline.subscribe_items().await else {
-                    return;
-                };
-                let own_user_id = session.user_id().clone();
-                let outcomes = ffi_call_outcomes(&session);
-                listener.on_update(
-                    items
-                        .iter()
-                        .map(|item| {
-                            ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes)
-                        })
-                        .collect(),
-                );
-
-                let mut items = items;
-                while let Some(diffs) = stream.next().await {
-                    for diff in diffs {
-                        diff.apply(&mut items);
-                    }
-                    let outcomes = ffi_call_outcomes(&session);
-                    listener.on_update(
-                        items
-                            .iter()
-                            .map(|item| {
-                                ffi_timeline_item(
-                                    item,
-                                    &session,
-                                    &room,
-                                    Some(&own_user_id),
-                                    &outcomes,
-                                )
-                            })
-                            .collect(),
-                    );
-                }
+                push_timeline_items(room.pinned_timeline(), session, room, listener).await;
             })
             .abort_handle();
 
@@ -2163,43 +2204,7 @@ impl CoreApp {
                     return;
                 };
 
-                let timeline = room.live_timeline();
-                let Some((items, mut stream)) = timeline.subscribe_items().await else {
-                    return;
-                };
-                let own_user_id = session.user_id().clone();
-
-                let outcomes = ffi_call_outcomes(&session);
-                listener.on_update(
-                    items
-                        .iter()
-                        .map(|item| {
-                            ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes)
-                        })
-                        .collect(),
-                );
-
-                let mut items = items;
-                while let Some(diffs) = stream.next().await {
-                    for diff in diffs {
-                        diff.apply(&mut items);
-                    }
-                    let outcomes = ffi_call_outcomes(&session);
-                    listener.on_update(
-                        items
-                            .iter()
-                            .map(|item| {
-                                ffi_timeline_item(
-                                    item,
-                                    &session,
-                                    &room,
-                                    Some(&own_user_id),
-                                    &outcomes,
-                                )
-                            })
-                            .collect(),
-                    );
-                }
+                push_timeline_items(room.live_timeline(), session, room, listener).await;
             })
             .abort_handle();
 
@@ -2497,6 +2502,69 @@ impl CoreApp {
             .expect("task was not aborted")
     }
 
+    /// Fetch a picture of the given timeline item that is cheap to show
+    /// inline into a file, scaled to fit `size` when the media repo can do
+    /// that, returning its path.
+    ///
+    /// What a bubble draws for an image, in place of the image itself: the
+    /// picture the sender attached, else a copy scaled by the media repo,
+    /// else — for an encrypted image that came without a thumbnail, where
+    /// there is nothing smaller — the image. A video without an attached
+    /// picture yields `None`.
+    pub async fn get_timeline_media_preview(
+        &self,
+        room_id: String,
+        unique_id: String,
+        size: u32,
+    ) -> Option<String> {
+        let session = self.first_ready_session()?;
+        let room = self.room(&room_id).ok()?;
+
+        RUNTIME
+            .spawn(async move {
+                room.live_timeline()
+                    .media_message(&unique_id)
+                    .await?
+                    .into_preview_file(&session.client(), size)
+                    .await
+                    .map(|path| path.to_string_lossy().into_owned())
+            })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// Fetch the media of the given timeline item into a file, saying why
+    /// when it cannot be.
+    ///
+    /// What a full-screen viewer calls instead of `get_timeline_media`:
+    /// the answer tells a file that is gone from a homeserver that could
+    /// not be reached, and cancelling the call stops the fetch rather than
+    /// leaving it running with nobody waiting. `temporary` is never set:
+    /// the file is the cached one.
+    pub async fn fetch_timeline_media(&self, room_id: String, unique_id: String) -> FfiMediaFetch {
+        let gone = |reason: &str| FfiMediaFetch::Gone {
+            reason: reason.to_owned(),
+        };
+
+        let Some(session) = self.first_ready_session() else {
+            return gone("No session");
+        };
+        let Ok(room) = self.room(&room_id) else {
+            return gone("The room is not known");
+        };
+
+        let task = AbortOnDrop(RUNTIME.spawn(async move {
+            let Some(media) = room.live_timeline().media_message(&unique_id).await else {
+                return Err(crate::matrix::media::MediaExportError::Gone(
+                    "The message carries no file".to_owned(),
+                ));
+            };
+            media.into_checked_file(&session.client()).await
+        }));
+
+        ffi_media_fetch(task.join().await)
+    }
+
     /// Fetch the avatar of the given room into a file, returning its path.
     pub async fn get_room_avatar(&self, room_id: String, size: u32) -> Option<String> {
         let session = self.first_ready_session()?;
@@ -2543,79 +2611,55 @@ impl CoreApp {
 
     /// Give the thread rooted at the given event to the given listener,
     /// now and on every change. Replaces any previous thread listener.
+    ///
+    /// The thread's timeline is kept for as long as the listener is, as the
+    /// application keeps the one its history displays: a thread timeline
+    /// starts with whatever the event cache holds of the thread, which is
+    /// often nothing, and is filled by `paginate_thread_backwards()`; what
+    /// is sent into the thread goes through the same timeline, which is
+    /// how the SDK knows the thread's latest event.
     pub fn set_thread_listener(
         &self,
         room_id: String,
         root_event_id: String,
         listener: Arc<dyn TimelineListener>,
     ) {
-        let session = self.first_ready_session();
+        self.clear_thread_listener();
+
+        let Some(session) = self.first_ready_session() else {
+            return;
+        };
+        let Ok(room) = self.room(&room_id) else {
+            return;
+        };
+        let Ok(thread_root) = ruma::EventId::parse(&root_event_id) else {
+            return;
+        };
+
+        let timeline = room.thread_timeline(thread_root);
+        *self.open_thread.lock().expect("mutex is not poisoned") = Some(OpenThread {
+            room_id,
+            root_event_id,
+            timeline: timeline.clone(),
+        });
 
         let handle = RUNTIME
-            .spawn(async move {
-                let Some(session) = session else { return };
-                let Ok(room_id) = ruma::RoomId::parse(&room_id) else {
-                    return;
-                };
-                let Ok(thread_root) = ruma::EventId::parse(&root_event_id) else {
-                    return;
-                };
-                let Some(room) = session.room_list().get(&room_id) else {
-                    return;
-                };
-
-                let timeline = room.thread_timeline(thread_root);
-                let Some((items, mut stream)) = timeline.subscribe_items().await else {
-                    return;
-                };
-
-                let own_user_id = session.user_id().clone();
-                let outcomes = ffi_call_outcomes(&session);
-                listener.on_update(
-                    items
-                        .iter()
-                        .map(|item| {
-                            ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes)
-                        })
-                        .collect(),
-                );
-
-                let mut items = items;
-                while let Some(diffs) = stream.next().await {
-                    for diff in diffs {
-                        diff.apply(&mut items);
-                    }
-                    let outcomes = ffi_call_outcomes(&session);
-                    listener.on_update(
-                        items
-                            .iter()
-                            .map(|item| {
-                                ffi_timeline_item(
-                                    item,
-                                    &session,
-                                    &room,
-                                    Some(&own_user_id),
-                                    &outcomes,
-                                )
-                            })
-                            .collect(),
-                    );
-                }
-            })
+            .spawn(push_timeline_items(timeline, session, room, listener))
             .abort_handle();
 
-        if let Some(previous) = self
+        *self
             .thread_listener_handle
             .lock()
-            .expect("mutex is not poisoned")
-            .replace(handle)
-        {
-            previous.abort();
-        }
+            .expect("mutex is not poisoned") = Some(handle);
     }
 
     /// Stop pushing thread updates.
     pub fn clear_thread_listener(&self) {
+        self.open_thread
+            .lock()
+            .expect("mutex is not poisoned")
+            .take();
+
         if let Some(handle) = self
             .thread_listener_handle
             .lock()
@@ -2647,9 +2691,19 @@ impl CoreApp {
             return Ok(());
         };
 
+        // Through the timeline the thread is displayed in, as the
+        // application's composer sends through the displayed timeline: the
+        // SDK points the reply fallback for clients without threads at the
+        // latest event of the timeline it sends through, and a timeline
+        // made for the send alone holds none, so the fallback would name
+        // the root every time.
+        let timeline = self
+            .open_thread_timeline(&room_id, &root_event_id)
+            .unwrap_or_else(|| room.thread_timeline(thread_root));
+
         RUNTIME
             .spawn(async move {
-                room.thread_timeline(thread_root)
+                timeline
                     .send_message(content)
                     .await
                     .map_err(|error| timeline_failure(error, "Could not send the message"))
@@ -2659,20 +2713,33 @@ impl CoreApp {
     }
 
     /// Paginate the given room's timeline backwards.
-    pub async fn paginate_backwards(&self, room_id: String) {
+    pub async fn paginate_backwards(&self, room_id: String) -> FfiPagination {
         let Ok(room) = self.room(&room_id) else {
-            return;
+            return FfiPagination::Failed;
         };
 
         // One batch, as one request for older history is; the timeline
-        // refuses when it is loading already, not ready yet, or at the
-        // start of the room's history.
-        RUNTIME
-            .spawn(async move {
-                room.live_timeline().paginate_backwards().await;
-            })
-            .await
-            .expect("task was not aborted");
+        // refuses when it is loading already or at the start of the
+        // room's history.
+        paginate_one_batch(room.live_timeline()).await
+    }
+
+    /// Paginate the thread given to `set_thread_listener()` backwards: one
+    /// batch of its replies, oldest last, and its root once the start is
+    /// reached.
+    ///
+    /// The first call is what puts anything in a thread that was never
+    /// opened before. `Failed` when that thread is not the open one.
+    pub async fn paginate_thread_backwards(
+        &self,
+        room_id: String,
+        root_event_id: String,
+    ) -> FfiPagination {
+        let Some(timeline) = self.open_thread_timeline(&room_id, &root_event_id) else {
+            return FfiPagination::Failed;
+        };
+
+        paginate_one_batch(timeline).await
     }
 
     /// One member of the given room, read from the store without loading
@@ -2797,19 +2864,30 @@ impl CoreApp {
     }
 
     /// Replace the given event's content with the given plain text.
+    ///
+    /// The mentions and emoticons are the ones the new text holds, found
+    /// in it as `send_message()` finds them: an edit that keeps a mention
+    /// keeps its link and its place in `m.mentions`.
     pub async fn edit_message(
         &self,
         room_id: String,
         event_id: String,
         new_body: String,
+        mentions: Vec<FfiMention>,
+        emoticons: Vec<FfiSticker>,
     ) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
         let event_id = parse_event_id(&event_id)?;
 
+        // As `send_message()` gates `@room`.
+        let permissions = room.permissions();
+        permissions.ensure_loaded().await;
+        let allow_at_room = !room.is_direct() && permissions.state().can_notify_room;
+
         // Through the composer, as the toolbar's edit is; see `send_reply`
         // about the doc comment.
         let Some(content) = crate::session::compose_message(
-            &composer_chunks(&new_body, &[], &[], false),
+            &composer_chunks(&new_body, &mentions, &emoticons, allow_at_room),
             MARKDOWN_ENABLED,
         ) else {
             return Ok(());
@@ -3581,13 +3659,23 @@ impl CoreApp {
     /// `None` means nothing should be shown: no session knows the room,
     /// the push rules filtered the event out, it was redacted or is gone,
     /// or it is a call invite, which the calls module rings for.
+    ///
+    /// An error means the event could not be looked at — the sessions
+    /// were not restored in time, the request failed or it timed out — and
+    /// the caller falls back on the push payload. It used to be `None`
+    /// too, which made a phone without network swallow the push.
     pub async fn fetch_pushed_notification(
         &self,
         room_id: String,
         event_id: String,
-    ) -> Option<FfiPushedNotification> {
-        let room_id = ruma::RoomId::parse(&room_id).ok()?;
-        let event_id = ruma::EventId::parse(&event_id).ok()?;
+    ) -> Result<Option<FfiPushedNotification>, CoreError> {
+        // A push that names nothing parseable is nothing to show.
+        let Ok(room_id) = ruma::RoomId::parse(&room_id) else {
+            return Ok(None);
+        };
+        let Ok(event_id) = ruma::EventId::parse(&event_id) else {
+            return Ok(None);
+        };
         let session_list = self.session_list.clone();
 
         let pushed = RUNTIME
@@ -3595,9 +3683,12 @@ impl CoreApp {
                 crate::session::fetch_pushed_event(&session_list, room_id, event_id).await
             })
             .await
-            .expect("task was not aborted")?;
+            .expect("task was not aborted")
+            .map_err(|error| CoreError::Failed {
+                msg: error.to_string(),
+            })?;
 
-        Some(FfiPushedNotification {
+        Ok(pushed.map(|pushed| FfiPushedNotification {
             room_name: pushed.room_name,
             sender_name: pushed.sender_name,
             sender_id: pushed.sender_id,
@@ -3605,7 +3696,7 @@ impl CoreApp {
             is_direct: pushed.is_direct,
             body: pushed.body.into(),
             timestamp: pushed.timestamp,
-        })
+        }))
     }
 
     /// Change the account's password. `current_password` answers the
@@ -5605,6 +5696,75 @@ impl CoreApp {
             .await
             .map(|path| path.to_string_lossy().into_owned())
     }
+    /// Fetch a picture of the given media-history event that is cheap to
+    /// show in a grid into a file, scaled to fit `size` when the media
+    /// repo can do that, returning its path; see
+    /// `get_timeline_media_preview`.
+    pub async fn get_history_media_preview(
+        &self,
+        room_id: String,
+        event_id: String,
+        size: u32,
+    ) -> Option<String> {
+        let session = self.first_ready_session()?;
+        let room = self.room(&room_id).ok()?;
+        let event_id = ruma::EventId::parse(&event_id).ok()?;
+
+        let matrix_room = room.matrix_room().clone();
+        let event = RUNTIME
+            .spawn(async move { matrix_room.event(&event_id, None).await })
+            .await
+            .expect("task was not aborted")
+            .ok()?;
+        let message = crate::matrix::original_message_event_from_raw(event.raw())?;
+
+        crate::matrix::media::MediaMessage::from_message(&message.content.msgtype)?
+            .into_preview_file(&session.client(), size)
+            .await
+            .map(|path| path.to_string_lossy().into_owned())
+    }
+
+    /// Fetch the media of a history event into a file, saying why when it
+    /// cannot be; what `fetch_timeline_media` is to the timeline, with the
+    /// same cancellation.
+    pub async fn fetch_history_media(&self, room_id: String, event_id: String) -> FfiMediaFetch {
+        use crate::matrix::media::{MediaExportError, MediaMessage};
+
+        let gone = |reason: &str| FfiMediaFetch::Gone {
+            reason: reason.to_owned(),
+        };
+
+        let Some(session) = self.first_ready_session() else {
+            return gone("No session");
+        };
+        let Ok(room) = self.room(&room_id) else {
+            return gone("The room is not known");
+        };
+        let Ok(event_id) = ruma::EventId::parse(&event_id) else {
+            return gone("The event ID is not valid");
+        };
+
+        let matrix_room = room.matrix_room().clone();
+        let task = AbortOnDrop(RUNTIME.spawn(async move {
+            let event = matrix_room
+                .event(&event_id, None)
+                .await
+                .map_err(|fetch_error| MediaExportError::from_sdk(&fetch_error))?;
+            let Some(message) = crate::matrix::original_message_event_from_raw(event.raw()) else {
+                return Err(MediaExportError::Gone(
+                    "The message could not be read".to_owned(),
+                ));
+            };
+            let Some(media) = MediaMessage::from_message(&message.content.msgtype) else {
+                return Err(MediaExportError::Gone(
+                    "The message carries no file".to_owned(),
+                ));
+            };
+            media.into_checked_file(&session.client()).await
+        }));
+
+        ffi_media_fetch(task.join().await)
+    }
 }
 
 impl From<crate::session::MediaHistoryKind> for FfiHistoryKind {
@@ -5672,6 +5832,133 @@ impl From<&crate::session::SearchResult> for FfiSearchResult {
             body: result.body(),
             timestamp: result.timestamp().get().into(),
         }
+    }
+}
+
+/// A task that is aborted when this is dropped, so a call cancelled
+/// across the FFI stops the work it started instead of leaving it running
+/// with nobody waiting.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> AbortOnDrop<T> {
+    /// Wait for the task. `None` if it was aborted or panicked.
+    async fn join(mut self) -> Option<T> {
+        (&mut self.0).await.ok()
+    }
+}
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        // Aborting a task that has finished does nothing.
+        self.0.abort();
+    }
+}
+
+/// The FFI view of a checked fetch into the viewers' cache.
+fn ffi_media_fetch(
+    result: Option<Result<std::path::PathBuf, crate::matrix::media::MediaExportError>>,
+) -> FfiMediaFetch {
+    match result {
+        Some(Ok(path)) => FfiMediaFetch::Fetched {
+            path: path.to_string_lossy().into_owned(),
+            temporary: false,
+        },
+        Some(Err(export_error)) => export_error.into(),
+        None => FfiMediaFetch::Unreachable {
+            reason: "The fetch was stopped".to_owned(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod media_fetch_tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use super::*;
+
+    /// Sets its flag when it is dropped: how a test sees that a task's
+    /// future is gone.
+    struct Flag(Arc<AtomicBool>);
+
+    impl Drop for Flag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Dropping the guard — what happens when the foreign side cancels the
+    /// call — ends a task that would otherwise never end.
+    #[test]
+    fn dropping_the_guard_stops_the_task() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = Flag(dropped.clone());
+        let (started_sender, started) = tokio::sync::oneshot::channel();
+
+        let guard = AbortOnDrop(RUNTIME.spawn(async move {
+            let _flag = flag;
+            let _ = started_sender.send(());
+            std::future::pending::<()>().await;
+        }));
+        RUNTIME.block_on(started).expect("the task started");
+        assert!(!dropped.load(Ordering::SeqCst));
+
+        drop(guard);
+
+        RUNTIME.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while !dropped.load(Ordering::SeqCst) {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the task was dropped");
+        });
+    }
+
+    /// A task left to finish hands its value back.
+    #[test]
+    fn joining_the_guard_returns_the_value() {
+        let guard = AbortOnDrop(RUNTIME.spawn(async { 7 }));
+
+        assert_eq!(futures_executor::block_on(guard.join()), Some(7));
+    }
+
+    /// A fetch that was stopped reads as worth another try, and one that
+    /// ended reads as what it ended with.
+    #[test]
+    fn a_checked_fetch_maps_onto_the_ffi_type() {
+        use crate::matrix::media::MediaExportError;
+
+        assert!(matches!(
+            ffi_media_fetch(None),
+            FfiMediaFetch::Unreachable { .. }
+        ));
+        assert!(matches!(
+            ffi_media_fetch(Some(Err(MediaExportError::Gone("no".to_owned())))),
+            FfiMediaFetch::Gone { .. }
+        ));
+        match ffi_media_fetch(Some(Ok(std::path::PathBuf::from("/cache/media/a")))) {
+            FfiMediaFetch::Fetched { path, temporary } => {
+                assert_eq!(path, "/cache/media/a");
+                assert!(!temporary);
+            }
+            _ => panic!("expected the file"),
+        }
+    }
+
+    /// A declared size of nothing, or one no screen has, is no size.
+    #[test]
+    fn declared_dimensions_are_checked() {
+        assert_eq!(ffi_dimension(ruma::UInt::from(0u32)), None);
+        assert_eq!(ffi_dimension(ruma::UInt::from(1920u32)), Some(1920));
+        assert_eq!(
+            ffi_dimension(ruma::UInt::try_from(u64::from(u32::MAX) + 1).expect("fits a UInt")),
+            None
+        );
+        assert_eq!(ffi_millis(std::time::Duration::from_secs(83)), 83_000);
     }
 }
 
@@ -6775,6 +7062,21 @@ impl CoreApp {
         })
     }
 
+    /// The timeline of the given thread, when it is the one the thread
+    /// listener follows.
+    fn open_thread_timeline(
+        &self,
+        room_id: &str,
+        root_event_id: &str,
+    ) -> Option<crate::session::Timeline> {
+        self.open_thread
+            .lock()
+            .expect("mutex is not poisoned")
+            .as_ref()
+            .filter(|open| open.room_id == room_id && open.root_event_id == root_event_id)
+            .map(|open| open.timeline.clone())
+    }
+
     /// The room with the given ID in the active session, or the error the
     /// FFI reports when the ID does not parse or the room is not known.
     ///
@@ -7357,8 +7659,27 @@ fn ffi_reactions(
         .collect()
 }
 
+/// The name a state line or a reply quote gives the given user: the one
+/// the event itself carries when it has one, the room's member otherwise.
+/// `None` when neither is known, and the foreign side falls back to the
+/// localpart.
+fn ffi_member_name(
+    room: &Room,
+    user_id: &ruma::UserId,
+    from_event: Option<String>,
+) -> Option<String> {
+    from_event.filter(|name| !name.is_empty()).or_else(|| {
+        room.member_list()
+            .get(user_id)
+            .map(|member| member.display_name_or_localpart())
+    })
+}
+
 /// The reply context of the given content, if it is a reply.
-fn ffi_in_reply_to(content: &matrix_sdk_ui::timeline::TimelineItemContent) -> Option<FfiInReplyTo> {
+fn ffi_in_reply_to(
+    content: &matrix_sdk_ui::timeline::TimelineItemContent,
+    room: &Room,
+) -> Option<FfiInReplyTo> {
     use matrix_sdk_ui::timeline::{MsgLikeKind, TimelineDetails, TimelineItemContent};
 
     let TimelineItemContent::MsgLike(msg_like) = content else {
@@ -7373,15 +7694,88 @@ fn ffi_in_reply_to(content: &matrix_sdk_ui::timeline::TimelineItemContent) -> Op
         FfiInReplyTo {
             event_id: details.event_id.to_string(),
             sender: embedded.map(|event| event.sender.to_string()),
+            sender_display_name: embedded.and_then(|event| {
+                let from_profile = match &event.sender_profile {
+                    TimelineDetails::Ready(profile) => profile.display_name.clone(),
+                    _ => None,
+                };
+                ffi_member_name(room, &event.sender, from_profile)
+            }),
             body: embedded.and_then(|event| match &event.content {
                 TimelineItemContent::MsgLike(reply_like) => match &reply_like.kind {
                     MsgLikeKind::Message(message) => Some(message.msgtype().body().to_owned()),
+                    MsgLikeKind::Sticker(sticker) => Some(sticker.content().body.clone()),
                     _ => None,
                 },
                 _ => None,
             }),
         }
     })
+}
+
+/// The events among the given items that reply to something the timeline
+/// has not loaded the details of.
+fn replies_missing_details(
+    items: &eyeball_im::Vector<Arc<matrix_sdk_ui::timeline::TimelineItem>>,
+) -> Vec<ruma::OwnedEventId> {
+    use matrix_sdk_ui::timeline::{TimelineDetails, TimelineItemContent};
+
+    items
+        .iter()
+        .filter_map(|item| {
+            let event = item.as_event()?;
+            let TimelineItemContent::MsgLike(msg_like) = event.content() else {
+                return None;
+            };
+            let in_reply_to = msg_like.in_reply_to.as_ref()?;
+            matches!(in_reply_to.event, TimelineDetails::Unavailable)
+                .then(|| event.event_id().map(ToOwned::to_owned))
+                .flatten()
+        })
+        .collect()
+}
+
+/// Give the items of the given timeline to the given listener, now and on
+/// every change, until the task is aborted.
+///
+/// A reply whose replied-to event the timeline does not hold is asked
+/// for, once, as the application's reply row does; the SDK republishes
+/// the item when the answer arrives, so the quote fills in by itself.
+async fn push_timeline_items(
+    timeline: crate::session::Timeline,
+    session: Session,
+    room: Room,
+    listener: Arc<dyn TimelineListener>,
+) {
+    let Some((mut items, mut stream)) = timeline.subscribe_items().await else {
+        return;
+    };
+    let own_user_id = session.user_id().clone();
+    let mut asked = std::collections::HashSet::new();
+
+    loop {
+        let outcomes = ffi_call_outcomes(&session);
+        listener.on_update(
+            items
+                .iter()
+                .map(|item| ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes))
+                .collect(),
+        );
+
+        for event_id in replies_missing_details(&items) {
+            if asked.insert(event_id.clone()) {
+                let timeline = timeline.clone();
+                RUNTIME.spawn(async move { timeline.fetch_reply_details(event_id).await });
+            }
+        }
+
+        let Some(diffs) = stream.next().await else {
+            break;
+        };
+        for diff in diffs {
+            diff.apply(&mut items);
+        }
+    }
 }
 
 /// Map the SDK's send state to the FFI's.
@@ -7403,16 +7797,39 @@ fn ffi_send_state(
     })
 }
 
+/// A declared width or height, when it fits and is not nothing.
+fn ffi_dimension(value: ruma::UInt) -> Option<u32> {
+    u32::try_from(u64::from(value))
+        .ok()
+        .filter(|value| *value > 0)
+}
+
+/// A declared duration in milliseconds.
+fn ffi_millis(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The FFI view of an image or a sticker, from the info it declares.
+fn ffi_image_kind(
+    info: Option<&ruma::events::room::ImageInfo>,
+    blurhash: Option<String>,
+) -> FfiEventKind {
+    FfiEventKind::Media {
+        kind: FfiMediaKind::Image,
+        blurhash,
+        width: info.and_then(|info| info.width).and_then(ffi_dimension),
+        height: info.and_then(|info| info.height).and_then(ffi_dimension),
+        size: info.and_then(|info| info.size).map(u64::from),
+        duration_ms: None,
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+    }
+}
+
 /// Build the FFI view of a message's kind and body.
 fn ffi_message_kind(message: &matrix_sdk_ui::timeline::Message) -> (FfiEventKind, String) {
     use ruma::events::room::message::MessageType;
 
     let msgtype = message.msgtype();
-    let blurhash = match msgtype {
-        MessageType::Image(image) => image.info.as_deref().and_then(|info| info.blurhash.clone()),
-        MessageType::Video(video) => video.info.as_deref().and_then(|info| info.blurhash.clone()),
-        _ => None,
-    };
     let kind = match msgtype {
         MessageType::Text(_)
         | MessageType::Notice(_)
@@ -7421,21 +7838,54 @@ fn ffi_message_kind(message: &matrix_sdk_ui::timeline::Message) -> (FfiEventKind
         MessageType::Location(location) => FfiEventKind::Location {
             geo_uri: location.geo_uri.clone(),
         },
-        MessageType::Image(_) => FfiEventKind::Media {
-            kind: FfiMediaKind::Image,
-            blurhash,
-        },
-        MessageType::Video(_) => FfiEventKind::Media {
-            kind: FfiMediaKind::Video,
-            blurhash,
-        },
-        MessageType::Audio(_) => FfiEventKind::Media {
-            kind: FfiMediaKind::Audio,
-            blurhash: None,
-        },
+        MessageType::Image(image) => ffi_image_kind(
+            image.info.as_deref(),
+            image.info.as_deref().and_then(|info| info.blurhash.clone()),
+        ),
+        MessageType::Video(video) => {
+            let info = video.info.as_deref();
+            FfiEventKind::Media {
+                kind: FfiMediaKind::Video,
+                blurhash: info.and_then(|info| info.blurhash.clone()),
+                width: info.and_then(|info| info.width).and_then(ffi_dimension),
+                height: info.and_then(|info| info.height).and_then(ffi_dimension),
+                size: info.and_then(|info| info.size).map(u64::from),
+                duration_ms: info.and_then(|info| info.duration).map(ffi_millis),
+                mime_type: info.and_then(|info| info.mimetype.clone()),
+            }
+        }
+        MessageType::Audio(audio) => {
+            let info = audio.info.as_deref();
+            FfiEventKind::Media {
+                kind: FfiMediaKind::Audio,
+                blurhash: None,
+                width: None,
+                height: None,
+                size: info.and_then(|info| info.size).map(u64::from),
+                duration_ms: info.and_then(|info| info.duration).map(ffi_millis),
+                mime_type: info.and_then(|info| info.mimetype.clone()),
+            }
+        }
+        MessageType::File(file) => {
+            let info = file.info.as_deref();
+            FfiEventKind::Media {
+                kind: FfiMediaKind::File,
+                blurhash: None,
+                width: None,
+                height: None,
+                size: info.and_then(|info| info.size).map(u64::from),
+                duration_ms: None,
+                mime_type: info.and_then(|info| info.mimetype.clone()),
+            }
+        }
         _ => FfiEventKind::Media {
             kind: FfiMediaKind::File,
             blurhash: None,
+            width: None,
+            height: None,
+            size: None,
+            duration_ms: None,
+            mime_type: None,
         },
     };
 
@@ -7586,10 +8036,7 @@ fn ffi_timeline_item(
                     MsgLikeKind::Sticker(sticker) => {
                         let content = sticker.content();
                         (
-                            FfiEventKind::Media {
-                                kind: FfiMediaKind::Image,
-                                blurhash: content.info.blurhash.clone(),
-                            },
+                            ffi_image_kind(Some(&content.info), content.info.blurhash.clone()),
                             content.body.clone(),
                         )
                     }
@@ -7602,6 +8049,11 @@ fn ffi_timeline_item(
                 TimelineItemContent::MembershipChange(membership) => (
                     FfiEventKind::Membership {
                         user: membership.user_id().to_string(),
+                        user_display_name: ffi_member_name(
+                            room,
+                            membership.user_id(),
+                            membership.display_name(),
+                        ),
                         change: membership.change().into(),
                     },
                     String::new(),
@@ -7609,6 +8061,7 @@ fn ffi_timeline_item(
                 TimelineItemContent::ProfileChange(profile) => (
                     FfiEventKind::ProfileChange {
                         user: profile.user_id().to_string(),
+                        user_display_name: ffi_member_name(room, profile.user_id(), None),
                     },
                     String::new(),
                 ),
@@ -7677,7 +8130,7 @@ fn ffi_timeline_item(
                 event.content().is_edited()
             };
 
-            let in_reply_to = ffi_in_reply_to(event.content());
+            let in_reply_to = ffi_in_reply_to(event.content(), room);
 
             FfiTimelineItem::Event {
                 unique_id: item.unique_id().0.clone(),
@@ -8017,5 +8470,60 @@ mod update_tests {
                 assert_eq!(msg, "Could not reach the update server.");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    /// The content `edit_message()` composes from an editor that still
+    /// holds a mention: the mention keeps its place in `m.mentions` and its
+    /// link in the formatted body. Before the fix the edit was composed
+    /// with no mentions at all, so `@Bob Fischer` went out as plain text.
+    #[test]
+    fn an_edit_that_keeps_a_mention_keeps_its_link_and_its_mentions_entry() {
+        use ruma::events::room::message::MessageType;
+
+        let mentions = vec![FfiMention {
+            user_id: "@bob:example.org".to_owned(),
+            display_name: "Bob Fischer".to_owned(),
+        }];
+
+        let content = crate::session::compose_message(
+            &composer_chunks("ping @Bob Fischer again", &mentions, &[], false),
+            MARKDOWN_ENABLED,
+        )
+        .expect("the message is not empty");
+
+        let user_id = ruma::UserId::parse("@bob:example.org").expect("the ID is valid");
+        let sent = content.mentions.as_ref().expect("mentions are always sent");
+        assert!(sent.user_ids.contains(&user_id));
+
+        let MessageType::Text(text) = &content.msgtype else {
+            panic!("the edit is a text message");
+        };
+        assert_eq!(text.body, "ping Bob Fischer again");
+        let formatted = text.formatted.as_ref().expect("a mention is formatted");
+        assert!(
+            formatted
+                .body
+                .contains(r#"<a href="https://matrix.to/#/@bob:example.org">Bob Fischer</a>"#),
+            "{}",
+            formatted.body
+        );
+
+        // And one that drops it drops both.
+        let content = crate::session::compose_message(
+            &composer_chunks("ping again", &mentions, &[], false),
+            MARKDOWN_ENABLED,
+        )
+        .expect("the message is not empty");
+        assert!(
+            content
+                .mentions
+                .as_ref()
+                .is_some_and(|sent| sent.user_ids.is_empty())
+        );
     }
 }

@@ -3,6 +3,7 @@
 // way Android navigates rather than a side pane.
 package io.github.steeb_k.commune.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +29,29 @@ import io.github.steeb_k.commune.core.FfiRoom
 fun ThreadScreen(state: CommuneState, room: FfiRoom) {
     Column(modifier = Modifier.fillMaxSize().imePadding()) {
         ThreadHeader(room, onBack = { state.closeThread() })
-        Timeline(state, room, items = state.threadItems, modifier = Modifier.weight(1f))
+        if (state.threadLoading && state.threadItems.isEmpty()) {
+            // The thread is fetched when it is opened; until its first
+            // page lands there is nothing to draw but that it is coming.
+            LoadingFace(modifier = Modifier.weight(1f))
+        } else if (state.threadFailed && state.threadItems.isEmpty()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Could not load this thread",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Timeline(
+                state,
+                room,
+                items = state.threadItems,
+                modifier = Modifier.weight(1f),
+                loadingOlder = state.paginatingThread,
+                canLoadOlder = !state.threadExhausted,
+                onLoadOlder = { state.paginateThread() },
+            )
+        }
         Composer(
             onSend = { state.sendInThread(it) },
             onTyping = { state.setTyping(it) },

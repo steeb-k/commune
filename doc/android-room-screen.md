@@ -185,3 +185,244 @@ could chase each other. That is the likeliest cause of a report of the screen
 flickering after going back from a picture at the bottom of a room until it
 was scrolled up a little; the flicker itself was never reproduced on the
 emulator, only the drag to the bottom was.
+
+## The timeline fixes of 22 December 2026
+
+Nine defects found on an emulator against a seeded homeserver, all of them
+places where the GTK application was right and this screen was not. **Built
+on 22 December 2026 and not yet seen on a screen**; the checks are in
+`doc/eyeball-android.md` under the section of that date. The thread half is
+in `doc/threads.md`, "The Android thread view".
+
+### Older history is a condition, not an event
+
+The room asked for a page of older history when the list's first visible
+index changed to one near the top. A page that adds no rows changes no
+index, and the room's timeline hides thread replies, so a run of them — 140
+replies is seven pages of twenty — ended the scroll: one page was fetched,
+nothing moved, and nothing asked for the next. With no sign of loading at
+the top either, it read as the start of the room.
+
+`Timeline` now takes `loadingOlder`, `canLoadOlder` and `onLoadOlder`, and
+asks for a page whenever the top is in view, no page is being fetched and
+there is one to fetch. The end of each fetch puts that to the test again, so
+pages follow one another until rows arrive, the reader's place moves away
+from the top, or the start is reached. For that the request has to say how
+it ended: `paginate_backwards` on the facade returns an `FfiPagination` —
+`More`, `ReachedStart` or `Failed` — where it returned nothing.
+`CommuneState.paginatingOlder` is Compose state now, and `olderExhausted`
+stops the asking at the start of the room and, for five seconds, after a
+failure, so a room that cannot be paginated is not asked in a loop. A
+timeline the SDK starts over (a gap it could not fill) loses its start item,
+and an update without one clears `olderExhausted`. `roomVisit` tells a
+request that ended after the room was left from one that belongs to it.
+
+The facade's request also builds the timeline before paginating it. A
+timeline that was never built refuses to paginate, and the request that
+follows opening a room could arrive before the listener's task had built
+it, which made the first page of a room a matter of timing.
+
+The spinner is a small disc drawn over the top of the list while a page is
+being fetched and the top is in view. It is deliberately not a row of the
+list: a lazy list holds its place by the key of its first visible item, and
+a spinner row above the oldest message would be that item, so the page that
+arrived under it would push the reader's place down the screen.
+
+### Jump to latest, and a send goes to the bottom
+
+A small floating button at the bottom end of the timeline, shown when the
+view is not holding the bottom and there is something below. It only sets
+`stickToBottom`; the effect that holds the bottom does the scrolling, and
+keeps doing it as pictures measure in.
+
+Sending while scrolled up now goes to the bottom too, in the room and in a
+thread. The timeline watches for its last item becoming an own local echo
+that is still being sent — what a send looks like from the list — and sets
+`stickToBottom`. It is done there rather than in each of the state's send
+functions because there are a dozen of them. An echo already in flight when
+the screen comes back into composition does not count, so going back from
+the picture viewer keeps its place.
+
+### Names
+
+A reply quote named the sender by the localpart of their ID, and state
+lines named the member the event is about the same way while naming the
+event's sender by display name, so "bob joined this room." stood next to
+"Bob Fischer created this room.". `FfiInReplyTo` gains
+`sender_display_name`, and the `Membership` and `ProfileChange` kinds gain
+`user_display_name`: the name the event itself carries, else the room
+member's, else nothing and the localpart is the fallback on this side.
+
+A reply could also show "In reply to …" with no quote although the message
+replied to was on screen: the SDK embeds the replied-to event only when it
+holds it at the moment the reply is added. The facade's listeners
+(`push_timeline_items`, which the room, the thread and the pinned list now
+share) ask the SDK for the details of every reply that lacks them, once
+each, as the GTK reply row does with `fetch_missing_details`; the SDK
+republishes the item and the quote fills in. Until it does, the bubble
+quotes a message that is in its own list from the list.
+
+### The bubble header
+
+The sender's name is one line and ellipsizes; the timestamp is one line that
+does not wrap. A long display name used to take the row and leave the time a
+column one character wide.
+
+### Dates carry the year when it is not this one
+
+`dayLabel()` formats a date divider with the year for any date outside the
+current year, and the room search's result line does the same through
+`isThisYear()`. The pinned list draws its dividers through the same
+`Timeline`. The media history already wrote the year always.
+
+### Editing keeps mentions
+
+The editor was loaded from the message's plain body, where a mention is
+only its name, and the edit was sent with no mentions at all: the pill and
+the entry in `m.mentions` were both lost. `CommuneState.startEdit` now
+builds the text through `editSource()`, which looks for the name of each of
+the message's user pills in the body, in order, and rewrites it `@Name` —
+the form the composer's completion writes and the send path finds a mention
+by. `edit_message` on the facade takes the mentions and emoticons that
+`send_message` takes and gates `@room` the same way; `sendEdit` passes the
+mentions the message had that are still written in the text, with any the
+completion added. It is the GTK composer's `set_edit_source`, with its
+weakness: a pill's name that also stands earlier in the text as a plain
+word is found there first.
+
+### Rebase guide, for these
+
+`Timeline`'s list sits in a `Box` so that the spinner and the jump button
+can be drawn over it; the `LazyColumn` inside was left at its old
+indentation to keep the change to a shared file small. Anything that sends
+through a new timeline should send through the one that is displayed, for
+the reason `doc/threads.md` gives. A change to an exported function's
+signature in `facade.rs` needs the Kotlin bindings regenerated and the
+native library rebuilt together, or the checksums disagree at load.
+
+## Media in the room: frames, small copies, and a viewer that opens at once
+
+Changed on 22 December 2026, after 1.rc9. Never seen on a screen; the checks
+are in `doc/eyeball-android.md` under that date.
+
+The report was one sentence: tapping a large photo or video looks like nothing
+is happening until the file is fully downloaded, then it suddenly appears. It
+had three causes, and they are fixed in three places.
+
+**A bubble draws a small copy, in a frame it knows the size of.**
+`ui/MediaBubbles.kt` holds `ImageBubble`, `VideoBubble` and `FileBubbleRow`;
+`MessageBubble` only calls them. An image used to fetch its original with
+`get_timeline_media` and draw nothing until all of it had come — a blurhash if
+the sender had sent one, otherwise the file name as text — and could not be
+tapped meanwhile. It now asks `get_timeline_media_preview(…, 720)`, which is,
+in order: the thumbnail the sender attached; a copy the media repo scales, for
+a plain image; the image itself, for an encrypted one without a thumbnail,
+where nothing smaller exists. The frame is `Modifier.mediaFrame(ratio)`, sized
+from the event's `info.w` and `info.h` — `FfiEventKind::Media` now carries
+`width`, `height`, `size`, `duration_ms` and `mime_type` — so it is the same
+size holding a blurhash as holding the picture and the timeline does not move.
+An event that declares no size gets a 200 dp stand-in and moves once, as
+before.
+
+Decisions:
+
+* **`mediaFrame` is a `layout` modifier, not `BoxWithConstraints`.** A bubble
+  sits under ancestors that ask for intrinsic sizes, and a subcomposing layout
+  cannot answer them.
+* **The tap is taken by a layer over the picture**, not by the picture. A
+  moving picture is drawn by an `ImageView` inside an `AndroidView`, and a GIF
+  could not be opened. The layer takes the long press too, and still hands it
+  to `onBubbleLongPress`; the rule in the rebase guide above holds.
+* **GIF and WebP are followed by the original.** A small copy of one is a
+  still, so `mayAnimate` — by MIME type, by extension when none is declared —
+  fetches the original after the copy and swaps it in. Stickers are usually
+  one of the two, and keep moving. Everything else stays a small copy until it
+  is opened.
+* **A picture that will not come says so.** A frame with a broken-picture
+  glyph, "Could not load the picture" and "Tap to try again", where there used
+  to be a file name. The tap asks again.
+* **A video always has a frame**: the still it carries, else its blurhash,
+  else a dark 16:9 box, with the play button over it and "1:23 · 58.0 MB" in
+  the corner from `info.duration` and `info.size`. The bare "Play video" row is
+  gone. A video whose file will not come says so in the viewer, with Try
+  Again, rather than on a button that did nothing.
+* **A file shows its size and opens on a tap.** `CommuneState.openTimelineFile`
+  fetches it and `MediaFiles.view` hands it to `ACTION_VIEW`; the glyph is a
+  spinner meanwhile and a second tap does not start a second fetch
+  (`openingFiles`). No app for the type, or a file that will not come, is a
+  toast that says which.
+
+**The viewer opens before the file is there.** `CommuneState.viewerOpen` puts
+it up; `viewerPages` is what it pages through and `viewerLoads` says where
+each page's file stands — `MediaLoad.Loading`, `Ready(path)` or
+`Failed(gone)`. `openTimelineImage`, `openMediaPlayer`, `openHistoryImage` and
+`openHistoryPlayer` all only build pages and show the viewer; none waits for
+anything. A page (`ViewerPage`) carries a `preview` — the small copy the
+bubble or the grid was already showing — and a `load`. A picture page draws
+the preview at once with a small spinner and puts the original over it when it
+is decoded, never blinking to black between the two; a page with nothing to
+show says "Loading" and the declared size. A video or audio page shows the
+still, "Downloading · 58.0 MB" and Cancel, then becomes the player. A page
+that failed says whether the file is gone or could not be downloaded, with Try
+Again. Swiping to a neighbor that has not been fetched shows the same thing
+rather than a black page. Only the page on screen asks for its original; the
+ones next door draw their small copies and wait, so that on a slow link they
+do not take from the picture being looked at.
+
+* **The fetches belong to the viewer**, in `CommuneState.loadViewerPage`, not
+  to the page composable: a page that leaves the pager and comes back, or a
+  screen rebuilt underneath, finds its fetch where it stood and does not start
+  another. Closing the viewer — back, the arrow, Cancel, a swipe down —
+  cancels every one of them and bumps `viewerGeneration`, so nothing can
+  arrive for a viewer that is gone. The old `openMediaPlayer` waited in a
+  thread and then set the viewer's path, whatever was on screen by then; a
+  second tap started a second download.
+* **Cancelling really stops the download.** `fetch_timeline_media` and
+  `fetch_history_media` on the facade run the fetch on a task that is aborted
+  when the call is dropped (`AbortOnDrop`), and UniFFI drops the call when the
+  Kotlin coroutine is cancelled. `get_timeline_media` could not be used for
+  this: it spawns tasks that outlive their caller, and answers `None` for
+  every kind of failure. The new calls answer with `FfiMediaFetch`, the type
+  the save of a room already had.
+* **There is no progress bar, and that is the core's limit.** The SDK's
+  `get_media_content` returns the whole file as a `Vec<u8>` and offers no
+  stream, so neither `get_media_file` nor the new `fetch_media_file` has a
+  byte count to pass on, and both hold the file in memory before writing it.
+  The size the sender declared stands in. A real bar means the core fetching
+  media itself — an authenticated, streamed request written to disk as it
+  comes, with decryption for an encrypted source — which is a change to what
+  both applications run on and was not made here.
+* **`fetch_media_file` writes under another name and renames.**
+  `get_media_file` writes straight to the path its `exists()` check trusts, so
+  a write cut short leaves half a file that is taken for the whole one ever
+  after. The new function could not afford that, since it is the one that gets
+  cancelled. `get_media_file` itself is as it was.
+
+**The viewer has a bar.** Back, the file name, "3 of 12 · alice · 22 Dec 2026,
+14:03", save and share. It is up when the viewer opens; a single tap puts it
+away and brings it back, where a single tap used to close the viewer — which
+is what a double tap a little too slow did instead of zooming. On a video the
+bar follows the player's own controls. Save goes through `MediaSaver.save`
+like every other save; share goes to the system sheet. Both wait for the file.
+While the viewer is up the system bars carry light glyphs (`DarkSystemBars`)
+and the surface behind them is black (`MainActivity`), and both are put back
+on the way out.
+
+**Handing a file to another application** is `MediaFiles.kt`. The media cache
+names files after the request that fetched them — no name, no extension — so
+the file is hard-linked (copied where that fails) to
+`cache/shared/<key>/<its own name>` and served by the existing `updates`
+`FileProvider`, which gained a third `cache-path`, `shared/`. The media cache
+itself is not exposed. What is there for more than a day is removed the next
+time something is offered.
+
+The media grid under Room Details draws small copies too
+(`get_history_media_preview`, 360) where it used to fetch every original to
+draw a cell, and a tap on a cell opens the viewer at once.
+
+Rebase guide for this section: nothing upstream has. After a facade change
+regenerate the bindings; `getTimelineMediaPreview`, `fetchTimelineMedia`,
+`getHistoryMediaPreview` and `fetchHistoryMedia` are in the committed
+`core/commune_core.kt`, and so are the five new fields of
+`FfiEventKind.Media`. Anyone narrowing `updates_paths.xml` keeps `shared/` or
+opening a file and sharing from the viewer stop resolving.

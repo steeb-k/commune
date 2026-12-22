@@ -20,6 +20,7 @@ import io.github.steeb_k.commune.core.FfiGif
 import io.github.steeb_k.commune.core.FfiHistoryEvent
 import io.github.steeb_k.commune.core.FfiHistoryKind
 import io.github.steeb_k.commune.core.FfiMember
+import io.github.steeb_k.commune.core.FfiPagination
 import io.github.steeb_k.commune.core.FfiRoom
 import io.github.steeb_k.commune.core.FfiRecoveryState
 import io.github.steeb_k.commune.core.FfiSasEmoji
@@ -40,6 +41,7 @@ import io.github.steeb_k.commune.core.TypingListener
 import io.github.steeb_k.commune.core.VerificationListener
 import io.github.steeb_k.commune.core.initCore
 import kotlin.concurrent.thread
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /// Where the app is, at the top level.
@@ -52,9 +54,38 @@ enum class Phase {
     Session,
 }
 
-/// One picture of the gallery the media viewer pages through: what tells
-/// it apart, and how its file is got once its page comes on screen.
-class ViewerPage(val key: String, val load: suspend () -> String?)
+/// Where the file behind one page of the media viewer stands.
+sealed interface MediaLoad {
+    /// Being fetched.
+    data object Loading : MediaLoad
+
+    /// On the device, at `path`.
+    data class Ready(val path: String) : MediaLoad
+
+    /// Not fetched. `gone` when the homeserver answered and refused, so
+    /// asking again is unlikely to help; otherwise it could not be reached.
+    data class Failed(val gone: Boolean) : MediaLoad
+}
+
+/// One page of the media viewer: what tells it apart, what its bar says
+/// about it, the small picture to show while the file is on its way, and
+/// how the file is got once its page comes on screen.
+class ViewerPage(
+    val key: String,
+    /// The file name, for the bar and for a save or a share.
+    val title: String = "",
+    /// Who sent it and when, for the bar.
+    val subtitle: String = "",
+    val mime: String? = null,
+    /// The size the sender declared, in bytes.
+    val size: Long? = null,
+    /// A video or an audio, played rather than shown.
+    val isVideo: Boolean = false,
+    /// The event to record as saved, when the page is saved.
+    val eventId: String? = null,
+    val preview: (suspend () -> String?)? = null,
+    val load: suspend () -> MediaLoad,
+)
 
 class CommuneState(context: Context) {
     private val main = Handler(Looper.getMainLooper())
@@ -123,6 +154,22 @@ class CommuneState(context: Context) {
         private set
     var loginError by mutableStateOf<String?>(null)
         private set
+    /// What the core actually said when `loginError` was set: the raw
+    /// text, for the login pages' "Details".
+    var loginErrorDetail by mutableStateOf<String?>(null)
+        private set
+
+    private fun loginFailed(failure: Exception, stage: LoginStage) {
+        val described = describeLoginFailure(failure, stage)
+        loginError = described.message
+        loginErrorDetail = described.detail
+    }
+
+    /// Leaving a login page takes its error with it.
+    fun clearLoginError() {
+        loginError = null
+        loginErrorDetail = null
+    }
     /// Whether the room list has been delivered for the current
     /// session: an account with no rooms is loaded, not loading.
     var roomsLoaded by mutableStateOf(false)
@@ -144,17 +191,18 @@ class CommuneState(context: Context) {
         private set
     var settings by mutableStateOf<FfiSessionSettings?>(null)
         private set
-    var viewerImagePath by mutableStateOf<String?>(null)
+    /// Whether the media viewer is up. It opens at once, before the file
+    /// it shows has been fetched: `viewerLoads` says where each page is.
+    var viewerOpen by mutableStateOf(false)
         private set
-    var viewerIsVideo by mutableStateOf(false)
-        private set
-    /// The pictures on either side of the one the viewer opened on, in
-    /// the order they sit on the screen they came from; empty when it
-    /// opened on a picture alone.
+    /// The pages of the viewer: the one it opened on and, for a picture,
+    /// the others of the screen it came from, in the order they sit there.
     var viewerPages by mutableStateOf<List<ViewerPage>>(emptyList())
         private set
     var viewerIndex by mutableStateOf(0)
         private set
+    /// Where the file of each viewer page stands, by the page's key.
+    val viewerLoads = mutableStateMapOf<String, MediaLoad>()
     var roomDetailsOpen by mutableStateOf(false)
         private set
     var membersOpen by mutableStateOf(false)
@@ -205,6 +253,9 @@ class CommuneState(context: Context) {
                 if (securityState == null) checkSessionSetup()
                 notifier.enabled = settings?.notificationsEnabled != false
                 notifier.update(rooms)
+                // A session is up: an endpoint that changed while none
+                // was gets to the homeserver now. One read when it did not.
+                PushManager.reconcile(appContext)
                 shareShortcuts.update(rooms)
                 mediaSaver.onRooms(rooms)
                 // The session is ready, so a save that was cut off by the
@@ -265,6 +316,9 @@ class CommuneState(context: Context) {
                 main.post {
                     phase = if (app.hasSessions()) Phase.Session else Phase.Login
                     if (phase == Phase.Session) {
+                        // Known as soon as a session is ready, which is
+                        // usually now; the room list fills it in otherwise.
+                        if (ownUserId == null) ownUserId = app.sessionUserId()
                         watchVerifications()
                         watchCalls()
                         loadProfile()
@@ -286,7 +340,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = failure.message ?: "Could not log in"
+                        loginFailed(failure, LoginStage.Login)
                     }
                 }
             }
@@ -305,6 +359,14 @@ class CommuneState(context: Context) {
         private set
     private var setupDismissed = false
 
+    /// Set once a recovery key has been produced for this session in this
+    /// process. The SDK settles its recovery state a moment after the key
+    /// exists, so a check made straight away can still read "not set up" —
+    /// and the setup page that came back on the strength of that offered
+    /// "Set Up Recovery" again, which made a second key and killed the one
+    /// just written down.
+    private var recoveryJustEnabled = false
+
     /// Read the encryption state and decide whether to ask, mirroring
     /// the application's session_setup_view: verified plus recovery
     /// enabled needs nothing, and an unknown state waits rather than
@@ -321,7 +383,7 @@ class CommuneState(context: Context) {
                     securityState = security
                     val verified = security?.verification ==
                         io.github.steeb_k.commune.core.FfiVerificationState.VERIFIED
-                    val recovered = security?.recovery ==
+                    val recovered = recoveryJustEnabled || security?.recovery ==
                         io.github.steeb_k.commune.core.FfiRecoveryState.ENABLED
                     val unknown = security == null ||
                         security.verification ==
@@ -386,6 +448,10 @@ class CommuneState(context: Context) {
         loadProfile()
         refreshAccounts()
         setupDismissed = false
+        recoveryJustEnabled = false
+        // A new login is asked how it wants its notifications, whatever an
+        // earlier one answered.
+        AppPrefs.changePushOnboardingDeferred(appContext, false)
         checkSessionSetup()
     }
 
@@ -451,6 +517,7 @@ class CommuneState(context: Context) {
         loadProfile()
         refreshAccounts()
         setupDismissed = false
+        recoveryJustEnabled = false
         securityState = null
         setupNeeded = false
         checkSessionSetup()
@@ -484,7 +551,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = coreMessage(failure, "Could not reach the homeserver")
+                        loginFailed(failure, LoginStage.Discover)
                         onDone(false)
                     }
                 }
@@ -531,10 +598,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = coreMessage(
-                            failure,
-                            "Could not log in",
-                        )
+                        loginFailed(failure, LoginStage.Login)
                     }
                 }
             }
@@ -552,7 +616,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = coreMessage(failure, "Could not create account")
+                        loginFailed(failure, LoginStage.Register)
                     }
                 }
             }
@@ -675,16 +739,52 @@ class CommuneState(context: Context) {
         if (roomHistoryActive()) markRead(room.roomId)
     }
 
-    private var paginatingOlder = false
+    /// Whether a page of older history is being fetched for the open room.
+    /// The timeline reads it: it draws the spinner at the top, and asks for
+    /// the next page when this one ends and the top is still in view — a
+    /// page can hold nothing the timeline shows, a run of thread replies
+    /// for one, and stopping there looked like the start of the room.
+    var paginatingOlder by mutableStateOf(false)
+        private set
+
+    /// Whether there is nothing older to ask for: the start of the room is
+    /// loaded, or the last request failed and is not to be repeated at
+    /// once.
+    var olderExhausted by mutableStateOf(false)
+        private set
+
+    /// Which opening of a room the request in flight belongs to, so that
+    /// one that ends after the room was left changes nothing.
+    private var roomVisit = 0
 
     /// Pull one more page of history into the open room's timeline.
     fun paginateOlder() {
         val room = openRoom ?: return
-        if (paginatingOlder) return
+        if (paginatingOlder || olderExhausted) return
         paginatingOlder = true
+        val visit = roomVisit
         thread {
-            runBlocking { app.paginateBackwards(room.roomId) }
-            paginatingOlder = false
+            val outcome = try {
+                runBlocking { app.paginateBackwards(room.roomId) }
+            } catch (_: Exception) {
+                FfiPagination.FAILED
+            }
+            main.post {
+                if (visit != roomVisit) return@post
+                paginatingOlder = false
+                when (outcome) {
+                    FfiPagination.MORE -> {}
+                    FfiPagination.REACHED_START -> olderExhausted = true
+                    FfiPagination.FAILED -> {
+                        // Not again at once: the timeline would ask for
+                        // the same page for as long as the top is in view.
+                        olderExhausted = true
+                        main.postDelayed({
+                            if (visit == roomVisit) olderExhausted = false
+                        }, 5_000)
+                    }
+                }
+            }
         }
     }
 
@@ -698,6 +798,9 @@ class CommuneState(context: Context) {
         closeSpace()
         openRoom = room
         timelineScroll = TimelineScroll()
+        roomVisit++
+        paginatingOlder = false
+        olderExhausted = false
         roomNotifMode = FfiRoomNotificationMode.DEFAULT
         loadRoomNotificationMode()
         timeline = emptyList()
@@ -721,6 +824,14 @@ class CommuneState(context: Context) {
                         if (openRoom?.roomId == room.roomId) {
                             timeline = items
                             timelineLoading = false
+                            // The SDK starts a timeline over after a gap
+                            // it could not fill, and its start is unknown
+                            // again; the start item is how it says so.
+                            if (items.isNotEmpty() &&
+                                items.first() !is FfiTimelineItem.TimelineStart
+                            ) {
+                                olderExhausted = false
+                            }
                             // The room is on screen: reading it is what
                             // looking at it means — except during a
                             // notification-opened visit, which keeps
@@ -755,6 +866,8 @@ class CommuneState(context: Context) {
             app.sendTyping(room.roomId, false)
         }
         openRoom = null
+        roomVisit++
+        paginatingOlder = false
         notifier.visibleRoomId = null
         timeline = emptyList()
         typingUsers = emptyList()
@@ -1197,45 +1310,25 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// Media paths for history events, filled as thumbnails download.
-    val historyMedia = mutableStateMapOf<String, String>()
-
-    fun fetchHistoryMedia(eventId: String, onDone: ((String?) -> Unit)? = null) {
-        val room = openRoom ?: return
-        if (historyMedia.containsKey(eventId)) {
-            onDone?.invoke(historyMedia[eventId])
-            return
-        }
-        thread {
-            runBlocking {
-                val path = try {
-                    app.getHistoryMedia(room.roomId, eventId)
-                } catch (_: Exception) {
-                    null
-                }
-                main.post {
-                    if (path != null) historyMedia[eventId] = path
-                    onDone?.invoke(path)
-                }
-            }
-        }
-    }
-
-    /// The pictures video events carry, by event ID, once fetched; an
-    /// event without one is remembered as absent so it is not asked twice.
+    /// The small pictures the media grid draws, by event ID, once fetched:
+    /// a scaled copy of an image, the still a video carries. A video
+    /// without one is remembered as absent so it is not asked twice; an
+    /// image that failed is asked for again the next time its cell shows.
     val historyThumbnails = mutableStateMapOf<String, String?>()
 
-    fun fetchHistoryThumbnail(eventId: String) {
+    fun fetchHistoryThumbnail(eventId: String, isVideo: Boolean = true) {
         val room = openRoom ?: return
         if (historyThumbnails.containsKey(eventId)) return
         thread {
             runBlocking {
                 val path = try {
-                    app.getHistoryMediaThumbnail(room.roomId, eventId, 360u)
+                    app.getHistoryMediaPreview(room.roomId, eventId, 360u)
                 } catch (_: Exception) {
                     null
                 }
-                main.post { historyThumbnails[eventId] = path }
+                main.post {
+                    if (path != null || isVideo) historyThumbnails[eventId] = path
+                }
             }
         }
     }
@@ -1317,29 +1410,48 @@ class CommuneState(context: Context) {
         thread { runBlocking { try { app.retrySends() } catch (_: Exception) {} } }
     }
 
-    /// Save the given history events into the save folder, fetching any
-    /// that are not cached yet. Calls back with how many were saved.
-    fun downloadHistoryEvents(events: List<FfiHistoryEvent>, onDone: (Int) -> Unit) {
+    /// Save the given history events into the save folder. Calls back
+    /// with how many were saved and how many could not be.
+    ///
+    /// Every file is asked of the core, which hands back the cached copy
+    /// when it is really there and fetches it again when it is not. This
+    /// used to trust the paths in `historyMedia`; the system had trimmed
+    /// the cache, they named files that were gone, and a selection "saved"
+    /// as a row of empty pending files in Downloads and a toast that
+    /// counted none of it.
+    fun downloadHistoryEvents(
+        events: List<FfiHistoryEvent>,
+        onDone: (saved: Int, failed: Int) -> Unit,
+    ) {
         val room = openRoom ?: return
         thread {
             var saved = 0
+            var failed = 0
             saveCancelled = false
             runBlocking {
                 for ((index, event) in events.withIndex()) {
                     if (saveCancelled) break
                     beginSave(event.body, index, events.size)
-                    val path = historyMedia[event.eventId] ?: try {
-                        app.getHistoryMedia(room.roomId, event.eventId)
+                    val fetched = try {
+                        app.fetchHistoryMediaForSave(room.roomId, event.eventId)
                     } catch (_: Exception) {
                         null
-                    } ?: continue
-                    if (mediaSaver.save(path, event.body, event.mimeType, event.eventId)) {
-                        saved += 1
                     }
+                    if (fetched !is io.github.steeb_k.commune.core.FfiMediaFetch.Fetched) {
+                        failed += 1
+                        continue
+                    }
+                    if (mediaSaver.save(fetched.path, event.body, event.mimeType, event.eventId)) {
+                        saved += 1
+                    } else {
+                        failed += 1
+                    }
+                    // Fetched for this alone, so not left behind.
+                    if (fetched.temporary) java.io.File(fetched.path).delete()
                 }
             }
             endSave()
-            main.post { onDone(saved) }
+            main.post { onDone(saved, failed) }
         }
     }
 
@@ -1353,38 +1465,43 @@ class CommuneState(context: Context) {
     var pushBusy by mutableStateOf(false)
         private set
 
+    /// Whether the battery page is up: once, unasked, after a delivery
+    /// method is chosen while something is still battery-restricted, and
+    /// whenever [showPushBatteryPrompt] asks for it. See ui/PushBattery.kt.
+    var pushBatteryPrompt by mutableStateOf(PushManager.batteryPromptDue(context.applicationContext))
+        private set
+
+    fun showPushBatteryPrompt() {
+        pushBatteryPrompt = true
+    }
+
+    fun dismissPushBatteryPrompt() {
+        PushManager.setBatteryPromptSeen(appContext)
+        pushBatteryPrompt = false
+    }
+
     fun refreshPushMode() {
         pushMode = PushManager.mode(appContext)
     }
 
-    /// Register with the distributor, then point the homeserver at its
-    /// Matrix gateway.
+    /// Register with the distributor; [PushManager] points the homeserver
+    /// at its Matrix gateway when the endpoint arrives, as it does for
+    /// every later endpoint whether or not this page is there to hear.
     fun connectUnifiedPush() {
         pushBusy = true
         pushError = null
-        PushManager.onEndpoint = { endpoint ->
-            thread {
-                runBlocking {
-                    val result = try {
-                        val url = java.net.URL(endpoint)
-                        val gateway = "${url.protocol}://${url.authority}/_matrix/push/v1/notify"
-                        app.setPushGateway(gateway, endpoint)
-                        null
-                    } catch (failure: Exception) {
-                        failure.message ?: "Could not set up the pusher"
-                    }
-                    main.post {
-                        pushBusy = false
-                        if (result == null) {
-                            PushManager.setMode(appContext, PushManager.MODE_UNIFIEDPUSH)
-                            pushMode = PushManager.MODE_UNIFIEDPUSH
-                            appContext.stopService(
-                                android.content.Intent(appContext, SyncService::class.java)
-                            )
-                        } else {
-                            pushError = result
-                        }
-                    }
+        PushManager.onRegistered = { error ->
+            main.post {
+                pushBusy = false
+                if (error == null) {
+                    PushManager.setMode(appContext, PushManager.MODE_UNIFIEDPUSH)
+                    pushMode = PushManager.MODE_UNIFIEDPUSH
+                    appContext.stopService(
+                        android.content.Intent(appContext, SyncService::class.java)
+                    )
+                    pushBatteryPrompt = PushManager.batteryPromptDue(appContext)
+                } else {
+                    pushError = error
                 }
             }
         }
@@ -1399,8 +1516,12 @@ class CommuneState(context: Context) {
 
     /// Keep the foreground sync; it is already running.
     fun chooseBackgroundSync() {
+        // A Connect that got an endpoint and then failed leaves a
+        // registration with the distributor that nothing will use.
+        if (PushManager.endpoint(appContext) != null) PushManager.disconnect(appContext)
         PushManager.setMode(appContext, PushManager.MODE_SYNC)
         pushMode = PushManager.MODE_SYNC
+        pushBatteryPrompt = PushManager.batteryPromptDue(appContext)
     }
 
     /// Re-open the onboarding page, from settings. Leaving UnifiedPush
@@ -2350,10 +2471,36 @@ class CommuneState(context: Context) {
         app.clearPinnedListener()
     }
 
+    /// Whether the open thread has shown nothing yet and is still being
+    /// fetched: the thread screen draws its loading face on it.
+    var threadLoading by mutableStateOf(false)
+        private set
+
+    /// Whether the open thread could not be fetched at all.
+    var threadFailed by mutableStateOf(false)
+        private set
+
+    /// The thread's own `paginatingOlder` and `olderExhausted`.
+    var paginatingThread by mutableStateOf(false)
+        private set
+    var threadExhausted by mutableStateOf(false)
+        private set
+
+    /// Which opening of a thread the request in flight belongs to.
+    private var threadVisit = 0
+
+    /// Open the thread rooted at the given event — or, for a message that
+    /// has no replies yet, the view a first reply starts one from.
     fun openThread(rootEventId: String) {
         val room = openRoom ?: return
+        threadVisit++
+        val visit = threadVisit
         openThreadRoot = rootEventId
         threadItems = emptyList()
+        threadLoading = true
+        threadFailed = false
+        paginatingThread = false
+        threadExhausted = false
 
         app.setThreadListener(
             room.roomId,
@@ -2361,16 +2508,69 @@ class CommuneState(context: Context) {
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
                     main.post {
-                        if (openThreadRoot == rootEventId) threadItems = items
+                        if (visit == threadVisit) {
+                            threadItems = items
+                            if (items.isNotEmpty()) threadLoading = false
+                        }
                     }
                 }
             },
         )
+
+        // A thread's timeline starts with what the device already holds of
+        // it, which for a thread never opened is nothing: its replies, and
+        // after the oldest of them its root, come from asking.
+        paginateThread()
+    }
+
+    /// Pull one more page of the open thread in, older replies first and
+    /// the root after the oldest of them.
+    fun paginateThread() {
+        val room = openRoom ?: return
+        val root = openThreadRoot ?: return
+        if (paginatingThread || threadExhausted) return
+        paginatingThread = true
+        val visit = threadVisit
+        thread {
+            val outcome = try {
+                runBlocking { app.paginateThreadBackwards(room.roomId, root) }
+            } catch (_: Exception) {
+                FfiPagination.FAILED
+            }
+            main.post {
+                if (visit != threadVisit) return@post
+                paginatingThread = false
+                when (outcome) {
+                    // With nothing on screen there is no list to scroll
+                    // and so nothing to ask for the next page.
+                    FfiPagination.MORE -> if (threadItems.isEmpty()) paginateThread()
+                    FfiPagination.REACHED_START -> {
+                        threadExhausted = true
+                        threadLoading = false
+                    }
+                    FfiPagination.FAILED -> {
+                        threadExhausted = true
+                        threadLoading = false
+                        threadFailed = true
+                        main.postDelayed({
+                            if (visit == threadVisit) threadExhausted = false
+                        }, 5_000)
+                    }
+                }
+            }
+        }
     }
 
     fun closeThread() {
+        threadVisit++
         openThreadRoot = null
+        // The thread screen has no action sheet of its own, and one armed
+        // by a long press there would open over the room on the way back.
+        actionSheetEvent = null
         threadItems = emptyList()
+        threadLoading = false
+        threadFailed = false
+        paginatingThread = false
         app.clearThreadListener()
     }
 
@@ -2420,14 +2620,70 @@ class CommuneState(context: Context) {
         replyingTo = event
     }
 
+    /// What the composer is given to edit, while a message is being
+    /// edited: its body with each mention written the way the composer
+    /// writes one, `@Name`.
+    var editText by mutableStateOf<String?>(null)
+        private set
+
+    /// The mentions the message being edited already carried, by the name
+    /// `editText` gives them.
+    private var editMentions: List<io.github.steeb_k.commune.core.FfiMention> = emptyList()
+
     fun startEdit(event: FfiTimelineItem.Event) {
         replyingTo = null
+        val (text, mentions) = editSource(event)
+        editText = text
+        editMentions = mentions
         editing = event
+    }
+
+    /// The text to edit a message from, and the mentions found in it.
+    ///
+    /// A mention is a pill in the message and only its name in the plain
+    /// body, with nothing to tell it from the same word typed. So the
+    /// names of the message's pills are looked for in the body, in order,
+    /// and each is rewritten `@Name` — what the composer's completion
+    /// writes, and what `send` and `sendEdit` find a mention by. It is the
+    /// GTK composer's `set_edit_source`, and as unreliable in the same
+    /// place: a pill whose name also stands earlier in the text as a plain
+    /// word puts the mention on that word.
+    private fun editSource(
+        event: FfiTimelineItem.Event,
+    ): Pair<String, List<io.github.steeb_k.commune.core.FfiMention>> {
+        var text = event.body
+        val mentions = mutableListOf<io.github.steeb_k.commune.core.FfiMention>()
+        var from = 0
+        for (block in event.rich) {
+            for (inline in block.inlines) {
+                val pill = inline as? io.github.steeb_k.commune.core.FfiRichInline.Mention
+                    ?: continue
+                val user = pill.kind as? io.github.steeb_k.commune.core.FfiRichMention.User
+                    ?: continue
+                if (pill.name.isEmpty()) continue
+                // Other clients write the ID, or its localpart, where this
+                // one writes the name.
+                val found = listOf(pill.name, user.userId, user.userId.removePrefix("@").substringBefore(':'))
+                    .firstNotNullOfOrNull { written ->
+                        text.indexOf(written, from).takeIf { it >= 0 }?.let { it to written }
+                    } ?: continue
+                val (at, written) = found
+                val start =
+                    if (at > 0 && text[at - 1] == '@' && !written.startsWith("@")) at - 1 else at
+                val named = "@" + pill.name
+                text = text.substring(0, start) + named + text.substring(at + written.length)
+                from = start + named.length
+                mentions += io.github.steeb_k.commune.core.FfiMention(user.userId, pill.name)
+            }
+        }
+        return text to mentions
     }
 
     fun cancelComposerAction() {
         replyingTo = null
         editing = null
+        editText = null
+        editMentions = emptyList()
     }
 
     /// Send the composer's text: as a reply or edit when one is armed,
@@ -2435,10 +2691,11 @@ class CommuneState(context: Context) {
     fun sendFromComposer(body: String) {
         val reply = replyingTo
         val edit = editing
+        val kept = editMentions
         cancelComposerAction()
         when {
             reply?.eventId != null -> sendReply(reply.eventId!!, body)
-            edit?.eventId != null -> sendEdit(edit.eventId!!, body)
+            edit?.eventId != null -> sendEdit(edit.eventId!!, body, kept)
             else -> send(body)
         }
     }
@@ -2456,12 +2713,29 @@ class CommuneState(context: Context) {
         }
     }
 
-    private fun sendEdit(eventId: String, body: String) {
+    /// Send an edit. Its mentions are the ones still written in the text:
+    /// those the message carried before, which may name somebody who is
+    /// not among the room's members any more, and any the completion
+    /// added since — as `send` finds them.
+    private fun sendEdit(
+        eventId: String,
+        body: String,
+        kept: List<io.github.steeb_k.commune.core.FfiMention>,
+    ) {
         val room = openRoom ?: return
+        val mentions = (
+            kept + composerMembers.map {
+                io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName)
+            }
+            )
+            .filter { body.contains("@" + it.displayName) }
+            .distinctBy { it.userId }
+        val emoticons = composerEmoticons
+            .filter { body.contains(":" + it.shortcode + ":") }
         thread {
             runBlocking {
                 try {
-                    app.editMessage(room.roomId, eventId, body)
+                    app.editMessage(room.roomId, eventId, body, mentions, emoticons)
                 } catch (_: Exception) {
                     // The next update reflects reality either way.
                 }
@@ -3190,6 +3464,7 @@ class CommuneState(context: Context) {
                     val key = app.enableRecovery()
                     main.post {
                         recoveryBusy = false
+                        recoveryJustEnabled = true
                         recoveryKey = key
                     }
                 } catch (failure: Exception) {
@@ -3228,81 +3503,360 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// The key has been saved. Recovery is set up from here on, so the
+    /// setup page is asked again whether it still has anything to say —
+    /// it used to be left believing what it believed before the key
+    /// existed, and came straight back offering to make another one.
     fun dismissRecoveryKey() {
         recoveryKey = null
+        if (setupNeeded) {
+            val verified = securityState?.verification ==
+                io.github.steeb_k.commune.core.FfiVerificationState.VERIFIED
+            if (verified && recoveryJustEnabled) setupNeeded = false
+            checkSessionSetup()
+        }
     }
 
+    /// Put the recovery key on the clipboard, marked sensitive so the
+    /// system's clipboard preview does not print it across the screen.
+    fun copyRecoveryKey(key: String) {
+        val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
+        val clip = android.content.ClipData.newPlainText("Recovery key", key)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        clipboard.setPrimaryClip(clip)
+        // Android 13 and later show their own confirmation for a copy;
+        // earlier versions show nothing, and nothing is what the button
+        // used to appear to do.
+        if (android.os.Build.VERSION.SDK_INT < 33) toast("Recovery key copied")
+    }
+
+    /// Account Settings, for the selected account.
     fun openSettings() {
         settings = app.sessionSettings()
         settingsOpen = true
         refreshRecoveryState()
+        refreshSecurityState()
     }
 
     fun closeSettings() {
         settingsOpen = false
     }
 
-    fun openViewer(path: String, isVideo: Boolean = false) {
-        viewerIsVideo = isVideo
-        viewerPages = emptyList()
-        viewerIndex = 0
-        viewerImagePath = path
+    /// Read the encryption state again without deciding anything about
+    /// the setup page: Account Settings shows it and must not be replaced
+    /// by that page for having looked.
+    private fun refreshSecurityState() {
+        thread {
+            runBlocking {
+                val security = try {
+                    app.securityState()
+                } catch (_: Exception) {
+                    return@runBlocking
+                }
+                main.post { securityState = security }
+            }
+        }
     }
 
-    /// Open a picture of the timeline, with the timeline's other pictures
-    /// a swipe away on either side, in the order the list shows them.
-    fun openTimelineImage(items: List<FfiTimelineItem>, uniqueId: String, path: String) {
-        val roomId = openRoom?.roomId ?: return
-        val pages = items
-            .filterIsInstance<FfiTimelineItem.Event>()
-            .filter { (it.kind as? FfiEventKind.Media)?.kind == FfiMediaKind.IMAGE }
-            .map { event ->
-                ViewerPage(event.uniqueId) {
-                    if (event.uniqueId == uniqueId) {
-                        path
-                    } else {
+    // The application's own settings — the ones that belong to the device
+    // and not to an account (doc/android-settings.md) — and the
+    // notification delivery page that hangs off them.
+    var appSettingsOpen by mutableStateOf(false)
+        private set
+    var pushSettingsOpen by mutableStateOf(false)
+        private set
+
+    fun openAppSettings() {
+        appSettingsOpen = true
+    }
+
+    fun closeAppSettings() {
+        appSettingsOpen = false
+        pushSettingsOpen = false
+    }
+
+    /// Open the delivery page from Settings. Opening it changes nothing:
+    /// it used to tear the current delivery down first, which left the
+    /// page with no way out except choosing again.
+    fun openPushSettings() {
+        pushError = null
+        pushSettingsOpen = true
+    }
+
+    fun closePushSettings() {
+        pushSettingsOpen = false
+    }
+
+    /// "Decide Later" on the first-run notifications page. The mode stays
+    /// unset, which runs the background sync; Settings is where it is
+    /// chosen for good.
+    fun deferPushOnboarding() {
+        AppPrefs.changePushOnboardingDeferred(appContext, true)
+    }
+
+    /// Choose background sync from the delivery page, whatever was chosen
+    /// before: leaving UnifiedPush removes the pusher and starts the sync
+    /// again first, as `reopenPushOnboarding` did on the way in.
+    fun useBackgroundSync() {
+        val endpoint = PushManager.endpoint(appContext)
+        if (pushMode == PushManager.MODE_UNIFIEDPUSH) {
+            if (endpoint != null) {
+                thread {
+                    runBlocking {
                         try {
-                            app.getTimelineMedia(roomId, event.uniqueId)
+                            app.removePushGateway(endpoint)
                         } catch (_: Exception) {
-                            null
                         }
                     }
                 }
             }
-        openGallery(pages, uniqueId, path)
+            PushManager.disconnect(appContext)
+            SyncService.start(appContext)
+        }
+        chooseBackgroundSync()
+    }
+
+    /// Set by the activity: asks for the notification permission if it
+    /// has not been granted. Called when a delivery method is chosen,
+    /// which is the moment the question means something.
+    var ensureNotificationPermission: (() -> Unit)? = null
+
+    /// Open the viewer on a file that is already on the device.
+    fun openViewer(path: String, isVideo: Boolean = false, title: String = "") {
+        showViewer(
+            listOf(
+                ViewerPage(path, title = title, isVideo = isVideo) { MediaLoad.Ready(path) }
+            ),
+            0,
+        )
+    }
+
+    /// Open a picture of the timeline, with the timeline's other pictures
+    /// a swipe away on either side, in the order the list shows them.
+    ///
+    /// It opens at once, on the small picture the bubble was already
+    /// showing, and each page fetches its own file once it comes on
+    /// screen. It used to be handed the path of a file already fetched,
+    /// which is why a picture could not be opened until all of it was
+    /// there.
+    fun openTimelineImage(items: List<FfiTimelineItem>, event: FfiTimelineItem.Event) {
+        val roomId = openRoom?.roomId ?: return
+        val pages = items
+            .filterIsInstance<FfiTimelineItem.Event>()
+            .filter { (it.kind as? FfiEventKind.Media)?.kind == FfiMediaKind.IMAGE }
+            .map { timelinePage(roomId, it) }
+        val index = pages.indexOfFirst { it.key == event.uniqueId }
+        if (index >= 0) {
+            showViewer(pages, index)
+        } else {
+            // A bubble drawn outside a list of its own: the picture alone.
+            showViewer(listOf(timelinePage(roomId, event)), 0)
+        }
+    }
+
+    /// The viewer page of one media event of the timeline.
+    private fun timelinePage(roomId: String, event: FfiTimelineItem.Event): ViewerPage {
+        val media = event.kind as? FfiEventKind.Media
+        val uniqueId = event.uniqueId
+        return ViewerPage(
+            key = uniqueId,
+            title = event.body,
+            subtitle = viewerSubtitle(
+                event.senderDisplayName ?: event.sender,
+                event.timestamp.toLong(),
+            ),
+            mime = media?.mimeType,
+            size = media?.size?.toLong(),
+            isVideo = media?.kind == FfiMediaKind.VIDEO || media?.kind == FfiMediaKind.AUDIO,
+            eventId = event.eventId,
+            preview = {
+                try {
+                    app.getTimelineMediaPreview(roomId, uniqueId, 720u)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            },
+        ) {
+            mediaLoad { app.fetchTimelineMedia(roomId, uniqueId) }
+        }
     }
 
     /// Open a picture of the media history, with the grid's other pictures
     /// a swipe away on either side, in the order the grid shows them.
-    fun openHistoryImage(eventId: String, path: String) {
+    fun openHistoryImage(eventId: String) {
         val roomId = openRoom?.roomId ?: return
         val pages = historyEvents
             .filter { it.kind == FfiHistoryKind.MEDIA && !it.isVideo }
-            .map { event ->
-                ViewerPage(event.eventId) {
-                    historyMedia[event.eventId] ?: try {
-                        app.getHistoryMedia(roomId, event.eventId)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            }
-        openGallery(pages, eventId, path)
+            .map { historyPage(roomId, it) }
+        val index = pages.indexOfFirst { it.key == eventId }
+        if (index >= 0) showViewer(pages, index)
     }
 
-    /// Open the viewer on the page of `pages` keyed `key` — or on `path`
-    /// alone when no page is.
-    private fun openGallery(pages: List<ViewerPage>, key: String, path: String) {
-        val index = pages.indexOfFirst { it.key == key }
-        viewerIsVideo = false
-        if (index < 0) {
-            viewerPages = emptyList()
-            viewerIndex = 0
-        } else {
-            viewerPages = pages
-            viewerIndex = index
+    /// Open a video or an audio of the media history to play, fetching it
+    /// with the viewer already up.
+    fun openHistoryPlayer(event: FfiHistoryEvent) {
+        val roomId = openRoom?.roomId ?: return
+        showViewer(listOf(historyPage(roomId, event, isVideo = true)), 0)
+    }
+
+    /// The viewer page of one event of the media history.
+    private fun historyPage(
+        roomId: String,
+        event: FfiHistoryEvent,
+        isVideo: Boolean = event.isVideo,
+    ): ViewerPage {
+        val eventId = event.eventId
+        return ViewerPage(
+            key = eventId,
+            title = event.body,
+            subtitle = viewerSubtitle(event.sender, event.timestamp.toLong()),
+            mime = event.mimeType,
+            size = event.size?.toLong(),
+            isVideo = isVideo,
+            eventId = eventId,
+            preview = {
+                historyThumbnails[eventId] ?: try {
+                    app.getHistoryMediaPreview(roomId, eventId, 360u)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            },
+        ) {
+            mediaLoad { app.fetchHistoryMedia(roomId, eventId) }
         }
-        viewerImagePath = path
+    }
+
+    /// Who sent a viewer page and when, as its bar says it.
+    private fun viewerSubtitle(sender: String, timestamp: Long): String {
+        val name = if (sender.startsWith("@")) {
+            sender.removePrefix("@").substringBefore(':')
+        } else {
+            sender
+        }
+        val time = java.text.DateFormat
+            .getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+            .format(java.util.Date(timestamp))
+        return "$name · $time"
+    }
+
+    /// One checked fetch of the core, as the viewer reads it.
+    private suspend fun mediaLoad(
+        fetch: suspend () -> io.github.steeb_k.commune.core.FfiMediaFetch,
+    ): MediaLoad = try {
+        when (val fetched = fetch()) {
+            is io.github.steeb_k.commune.core.FfiMediaFetch.Fetched ->
+                MediaLoad.Ready(fetched.path)
+            is io.github.steeb_k.commune.core.FfiMediaFetch.Gone ->
+                MediaLoad.Failed(gone = true)
+            is io.github.steeb_k.commune.core.FfiMediaFetch.Unreachable ->
+                MediaLoad.Failed(gone = false)
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        MediaLoad.Failed(gone = false)
+    }
+
+    // The fetches behind the viewer's pages. They belong to the viewer and
+    // not to the page that asked: a page that scrolls out of the pager and
+    // back, or a screen rebuilt underneath, finds the fetch it started
+    // rather than starting another, and closing the viewer stops every one
+    // of them — the core's checked fetch ends when its call is cancelled —
+    // so nothing arrives for a viewer that is no longer there.
+    private val viewerScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+    private val viewerJobs = HashMap<String, kotlinx.coroutines.Job>()
+    /// Counts the viewers there have been, so that a fetch that ends
+    /// after its viewer closed is not taken for one of the next viewer's.
+    private var viewerGeneration = 0
+
+    private fun showViewer(pages: List<ViewerPage>, index: Int) {
+        stopViewerLoads()
+        viewerPages = pages
+        viewerIndex = index
+        viewerOpen = true
+    }
+
+    private fun stopViewerLoads() {
+        viewerGeneration += 1
+        viewerJobs.values.forEach { it.cancel() }
+        viewerJobs.clear()
+        viewerLoads.clear()
+    }
+
+    /// Fetch the file of a viewer page, unless it is being fetched or is
+    /// already there. A page that failed stays failed until `retry` asks.
+    /// Main thread only.
+    fun loadViewerPage(page: ViewerPage, retry: Boolean = false) {
+        if (!viewerOpen) return
+        if (viewerJobs[page.key]?.isActive == true) return
+        when (val current = viewerLoads[page.key]) {
+            is MediaLoad.Ready -> if (java.io.File(current.path).exists()) return
+            is MediaLoad.Failed -> if (!retry) return
+            else -> {}
+        }
+        viewerLoads[page.key] = MediaLoad.Loading
+        val generation = viewerGeneration
+        viewerJobs[page.key] = viewerScope.launch {
+            val result = page.load()
+            main.post {
+                if (generation == viewerGeneration) viewerLoads[page.key] = result
+            }
+        }
+    }
+
+    /// Save the file of a viewer page to the save folder.
+    fun saveViewerPage(page: ViewerPage, path: String) {
+        thread {
+            val saved = mediaSaver.save(
+                path,
+                page.title,
+                page.mime ?: MediaFiles.mimeOf(page.title),
+                page.eventId,
+            )
+            toast(
+                if (saved) "Saved to ${mediaSaver.folderLabel}" else "Could not save the file"
+            )
+        }
+    }
+
+    // A file of the timeline, opened in whatever the system has for it.
+
+    /// The files being fetched to be opened, by unique ID: what a file
+    /// bubble shows a spinner for, and what keeps a second tap from
+    /// starting a second fetch.
+    val openingFiles = mutableStateMapOf<String, Boolean>()
+
+    /// Fetch the file of the given timeline event into the cache and hand
+    /// it to the system to open. Main thread only.
+    fun openTimelineFile(event: FfiTimelineItem.Event) {
+        val roomId = openRoom?.roomId ?: return
+        val uniqueId = event.uniqueId
+        if (openingFiles.containsKey(uniqueId)) return
+        openingFiles[uniqueId] = true
+        val mime = (event.kind as? FfiEventKind.Media)?.mimeType
+        viewerScope.launch {
+            val load = mediaLoad { app.fetchTimelineMedia(roomId, uniqueId) }
+            val problem = when (load) {
+                is MediaLoad.Ready -> MediaFiles.view(appContext, load.path, event.body, mime)
+                is MediaLoad.Failed ->
+                    if (load.gone) {
+                        "This file is no longer available"
+                    } else {
+                        "Could not download the file"
+                    }
+                MediaLoad.Loading -> null
+            }
+            main.post { openingFiles.remove(uniqueId) }
+            problem?.let { toast(it) }
+        }
     }
 
     /// Fetch the media behind the given timeline item, then open it as
@@ -4051,28 +4605,20 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun openMediaPlayer(uniqueId: String) {
-        val room = openRoom ?: return
-        thread {
-            runBlocking {
-                try {
-                    val path = app.getTimelineMedia(room.roomId, uniqueId)
-                    if (path != null) {
-                        main.post {
-                            viewerIsVideo = true
-                            viewerImagePath = path
-                        }
-                    }
-                } catch (_: Exception) {
-                    // Nothing to show.
-                }
-            }
-        }
+    /// Open a video or an audio of the timeline to play.
+    ///
+    /// The viewer comes up at once and shows the fetch — the still, a
+    /// spinner, the size, a way out — where this used to wait for the
+    /// whole file in silence and then put a player up over whatever was
+    /// on screen by then.
+    fun openMediaPlayer(event: FfiTimelineItem.Event) {
+        val roomId = openRoom?.roomId ?: return
+        showViewer(listOf(timelinePage(roomId, event)), 0)
     }
 
     fun closeViewer() {
-        viewerImagePath = null
-        viewerIsVideo = false
+        stopViewerLoads()
+        viewerOpen = false
         viewerPages = emptyList()
         viewerIndex = 0
     }

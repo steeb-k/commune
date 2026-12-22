@@ -1,0 +1,222 @@
+# Settings, first run and the app shell on Android — downstream implementation notes
+
+This file is the ledger for how the Kotlin application's settings are divided
+between the application and the account, and for the first-run and shell fixes
+that were made in the same round: the login pages, the recovery-key page, the
+notification delivery page, the theme, the system bars, the header placeholder
+and the offline bar. The GTK application's settings are a different shape
+(`src/account_settings/`) and nothing here describes them. See `fork.md` for
+why none of this goes upstream.
+
+**Status: built on 22 December 2026 and compiled, never seen on a screen.** The
+checks are in `doc/eyeball-android.md` under the section dated 22 December
+2026.
+
+## Two pages, and what decides a row's side
+
+Until this round there was one page, _Account Settings_, reached by tapping
+one's own name and then a row of a sheet. It held everything, including rows
+that were never about an account: where media is saved, how notifications
+reach the device, the application's version. The primary menu had no settings
+entry at all.
+
+There are now two pages, and **where a setting is stored decides which page it
+is on**:
+
+| Stored in | Page | Rows |
+| --- | --- | --- |
+| `SharedPreferences` `"app"` (`AppPrefs.kt`) | Settings | Appearance ▸ Theme |
+| `SharedPreferences` `"push"` (`Push.kt`) | Settings | Notifications ▸ Delivery |
+| The system | Settings | Notifications ▸ Notifications Are Blocked, Full-Screen Call Alerts (each shown only when the system is refusing) |
+| `SharedPreferences` `"media_save"` (`MediaSaver.kt`) | Settings | Media ▸ Save Folder, Save New Media in Every Room, Only on Wi-Fi, and the running save jobs |
+| The core's update settings | Settings | About ▸ Version, Check for Updates Automatically, Update Channel, Updates |
+| The session's local settings (the core, per session) | Account Settings | Notifications ▸ Enable Notifications for This Account; Privacy ▸ Send Read Receipts, Send Typing Notifications, Show Link Previews |
+| The homeserver (account data, profile, devices) | Account Settings | everything else |
+
+_Settings_ is `ui/AppSettingsScreen.kt`, opened by `CommuneState.openAppSettings()`
+from the primary menu's last entry and from the account sheet. _Account
+Settings_ is `ui/SettingsScreen.kt`, opened by `openSettings()` from the
+account sheet as before, and from a row at the foot of _Settings_. Both are
+built from `ui/SettingsCommon.kt`: `SettingsPage` (a bar that stays put over a
+scrolling column — the bar used to be the first row of the scroll), and
+`SettingsRow`, `SettingsActionRow`, `SettingSwitch`, `SettingsGroup`.
+
+Account Settings, in order: **Profile** (Display Name, Avatar, Stickers and
+Emoji — the image packs, which were a section of one row called Stickers);
+**Notifications** (the per-account switch, keywords); **Privacy** (the four
+switches and Ignored Users; the section was called Safety); **Sessions**
+(Manage Sessions, Log Out); **Encryption** (This Session, Account Recovery,
+Message Keys, Reset Crypto Identity); **Account** (Change Password, Email
+Addresses and Phone Numbers); then a rule and **Delete Account**, in the error color, holding
+Deactivate Account alone.
+
+Decisions that are easy to undo by accident:
+
+* **Log Out is under Sessions**, not Account. It ends a session, and it was
+  the row directly under Deactivate Account.
+* **An action is the accent color everywhere, and red only where it
+  destroys.** `AccountManagement.kt`'s rows drew their action in the title's
+  color, which made "Change" and "Open" black. Every row goes through
+  `SettingsAction` now.
+* **"This Session" replaces "Verify This Session".** The action is offered
+  only to an unverified session whose account has another verified session
+  (`FfiCryptoIdentityState.OTHER_SESSIONS`). A verified session says so; one
+  with nothing to compare against says to use the recovery key. The state is
+  `CommuneState.securityState`, re-read by `openSettings()` through
+  `refreshSecurityState()`, which deliberately does not touch `setupNeeded` —
+  the settings page must not be replaced by the setup page for having looked.
+* **The update announcement's "View" opens Settings**, where About now is.
+* **Nothing was added that has no implementation.** Theme is the only new
+  setting.
+
+## Theme
+
+`AppPrefs.themeMode` — System, Light or Dark — is read by `CommuneTheme`
+(`ui/Theme.kt`) in place of `isSystemInDarkTheme()` alone. On Android 12 and
+later `AppPrefs.changeThemeMode` also calls
+`UiModeManager.setApplicationNightMode`, which is what makes everything that
+reads resources follow: the splash screen, the `values-night` window theme,
+and the View-library progress indicators in `Common.kt`. On Android 10 and 11
+there is no such call, and those three keep following the device while the
+Compose tree follows the choice.
+
+`LocalCommuneDark` carries the answer down the tree for a page that draws its
+own system bars and has to put them back.
+
+## System bar icons
+
+The activity handles `uiMode` changes itself (`configChanges` in the
+manifest), so the window theme's `windowLightStatusBar` was applied once, from
+the resources the activity was created with, and never again: switch the
+device to dark with the application open and the icons stayed dark on a
+near-black bar. `CommuneTheme` now sets
+`isAppearanceLightStatusBars`/`isAppearanceLightNavigationBars` in a
+`SideEffect` every time the palette is decided. The media viewer's bars are
+its own affair.
+
+## The login pages
+
+`ui/LoginFlow.kt`. Every field is a `LoginField`: one line, no
+auto-correction, a keyboard action — Next moves the focus, Done or Go presses
+the page's button — and a hardware Enter is taken as that action in
+`onPreviewKeyEvent` before the field sees it. That last part is the fix for a
+password that gained a trailing newline from Enter and was then refused; a
+line break that arrives another way is stripped in `onValueChange`. Password
+fields have a show/hide toggle.
+
+`LoginColumn` takes an optional `onBack` and draws the arrow; every page after
+the greeter passes one, and the greeter does when it is adding an account to a
+running session. It also applies `imePadding()`, so the page scrolls clear of
+the keyboard. The homeserver choices are whole-row `selectable`s. The last
+button of a password login says Log In.
+
+`LoginErrors.kt` turns a failure into a sentence. `describeLoginFailure` looks
+for the Matrix error code first, then for the shape of a transport failure,
+and the stage (`Discover`, `Login`, `Register`) decides what a code means — a
+403 is a wrong password at login and a closed homeserver at registration. The
+core's own text is kept as `CommuneState.loginErrorDetail` and shown under a
+Details button. A sentence the core wrote itself is passed through. Moving
+between pages clears the error (`clearLoginError()`).
+
+## The recovery key
+
+`dismissRecoveryKey()` only cleared the key. The setup page, still holding the
+security state from before the key existed, came back and offered "Set Up
+Recovery" again; pressing it made a second key and the first — the one just
+written down — stopped working. Three changes:
+
+* `recoveryJustEnabled` is set when `enableRecovery()` returns a key, and
+  `checkSessionSetup()` counts it as recovery being enabled. The SDK settles
+  its recovery state a moment after the key exists, so a check made at once
+  can still read "not set up".
+* `dismissRecoveryKey()` closes the setup page when the session is verified
+  and then re-runs `checkSessionSetup()`.
+* The setup page offers Enter Recovery Key, not Set Up Recovery, when
+  recovery is `INCOMPLETE`.
+
+Copy Key goes through `copyRecoveryKey()`, which marks the clip sensitive, and
+the button reads Copied afterwards.
+
+**Account Recovery ▸ New Key** in Account Settings calls the same
+`enable_recovery`. On a session whose recovery is already enabled the SDK's
+`Recovery::enable()` skips the backup step, creates a new secret store under a
+new key and moves the secrets into it, which is what the core's
+`reset_recovery_key` does; that function has no FFI caller
+(`track3-convergence.md`), and none was added. The dialog warns first that the
+old key stops working. The dialog that then shows the key closes only on I
+Saved It.
+
+## Notification delivery, and the permission
+
+The notification permission was requested in `MainActivity.onCreate`, so a new
+installation showed the system prompt over the welcome page. It is requested
+now by `CommuneState.ensureNotificationPermission`, a hook the activity sets,
+called when a delivery method is pressed on the delivery page. An installation
+that chose its delivery before this has no page to ask from, so
+`MainActivity` also asks once per window when a session exists, a delivery is
+chosen and the permission is missing.
+
+The first-run page has **Decide Later** (`deferPushOnboarding()`, stored as
+`AppPrefs.pushOnboardingDeferred`); the system Back button does the same. The
+mode stays `MODE_UNSET`, under which `MainActivity` starts `SyncService` as it
+always did. A new login clears the deferral.
+
+From Settings the same composable is an ordinary page
+(`pushSettingsOpen`, `PushOnboardingScreen(state, onBack = …)`): a top bar,
+Back returns to Settings, and opening it changes nothing. It used to be
+reached through `reopenPushOnboarding()`, which tore the delivery down and set
+the mode to unset before showing the page, so the only way out was to choose
+again and Back left the application. Choosing background sync from there goes
+through `useBackgroundSync()`, which removes the pusher and restarts the sync
+when it is leaving UnifiedPush. `reopenPushOnboarding()` is still in
+`CommuneState` and has no caller.
+
+## The header and the offline bar
+
+Between the window appearing and the session saying who it is, the room
+list's header drew a "?" avatar and a "?" name. It draws a plain circle and a
+bar now (`SidebarHeader`).
+
+**Offline.** `OfflineBanner` in `SidebarScreen.kt` shows "Offline — waiting
+for a network connection" while `ConnectivityManager` reports no default
+network. That is the device's answer and not the session's. The core knows
+more — `Session::is_offline()` and `subscribe_is_offline()` in
+`commune-core/src/session/mod.rs` turn true when the homeserver stops
+answering on a working network, and `SessionState` separates the initial sync
+from ready — but neither is exposed through the facade, so there is no
+"Connecting…" state and no bar for an unreachable homeserver. What would be
+needed is a getter (`session_is_offline() -> bool`) and a listener
+(`set_connection_listener`, fed from `subscribe_is_offline()` and
+`subscribe_state()`), re-armed on an account switch like the room-list
+listener.
+
+## More than one account
+
+`first_ready_session()` in `facade.rs` is, despite the name,
+`session_list.active_session()`: the session chosen with
+`set_active_session`, and the first ready one only when none was chosen. Every
+settings call on Account Settings therefore acts on the selected account. What
+does not hold up with two accounts signed in:
+
+* The choice is in memory only. After the process restarts, the first account
+  is the selected one again.
+* `set_push_gateway` registers the pusher for the selected account alone, so
+  Delivery — a device-wide row — gives instant push to whichever account was
+  selected when Connect was pressed. `remove_push_gateway` likewise asks the
+  selected account, which may not be the one that registered.
+* `CommuneState.logout()` and `deactivateAccount()` set the delivery mode to
+  unset, stop `SyncService` and show the login pages even when another account
+  is still signed in.
+* The room-list listener, and with it `Notifier`, is bound to the selected
+  account; the other one's messages raise nothing while the application syncs.
+
+None of these was changed here.
+
+## Rebase guide
+
+All of this is in `android-kotlin/`, which upstream does not have. Inside the
+fork the files most likely to be edited by something else at the same time are
+`CommuneState.kt` (the hunks are around `loginError`, `checkSessionSetup`,
+`finishLogin`, `switchAccount`, `enableRecovery` and `dismissRecoveryKey`) and
+`PushOnboardingScreen.kt`, whose body was left in place inside
+`PushOnboardingContent` so that a row added to it merges.

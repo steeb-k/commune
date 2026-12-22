@@ -223,6 +223,67 @@ registered in `resources.gresource.xml`.
   alice — each behind a marker of its own so an old seed picks them up on the
   next `up`.
 
+## The Android thread view
+
+The Kotlin application draws a thread as a screen of its own
+(`ui/ThreadScreen.kt`) over the room, on the same `Timeline` composable the
+room uses, and reaches it from the chip under a root and from the long-press
+sheet. Everything it shows comes through four calls on `commune-core`'s
+facade: `set_thread_listener`, `clear_thread_listener`,
+`paginate_thread_backwards` and `send_thread_message`.
+
+**Status: rewritten on 22 December 2026 and not yet seen on a screen.** Until
+then the screen opened empty and stayed empty, for every thread. The checks
+are in `doc/eyeball-android.md` under the section of that date.
+
+* **A thread is fetched; it is not simply there.** The SDK's thread timeline
+  starts with what the event cache already holds of the thread, which for a
+  thread never opened is nothing, and it is filled by paginating backwards:
+  each page is a batch of replies from `/relations`, and the root is added
+  when the start is reached. The GTK history paginates whatever timeline it
+  displays as its top comes into view, so the desktop never had to know
+  this. The facade subscribed and never paginated. `paginate_thread_backwards`
+  is the missing half; `CommuneState.openThread` calls it once, repeats it
+  while nothing has arrived, and from then on the timeline asks for a page
+  whenever its top is in view, as the room does (`doc/android-room-screen.md`,
+  "Older history is a condition"). A long thread therefore opens on its
+  newest replies and loads back towards the root as it is scrolled.
+* **The facade keeps the open thread's timeline.** `Room::thread_timeline()`
+  makes a fresh timeline each call, by design, and the facade used to call it
+  once for the listener and again for every send. `CoreApp::open_thread` now
+  holds the one the listener follows — set by `set_thread_listener`, dropped
+  by `clear_thread_listener` — and pagination and sending go through it.
+* **That is also what fixes the reply fallback.** A message sent into a
+  thread carries `m.in_reply_to` with `is_falling_back: true` for clients
+  without threads, and the specification points it at the latest event of
+  the thread. The SDK fills it from the timeline the message is sent
+  through, and resorts to the root when that timeline is empty — which the
+  timeline made for the send alone always was. Sent through the displayed
+  timeline, the fallback names the newest event on screen. A thread sent
+  into before its first page has landed still falls back to the root; the
+  SDK says as much in its own comment.
+* **The loading state is the screen's.** `threadLoading` draws the loading
+  face until the first items arrive or the start is reached, and
+  `threadFailed` a line saying the thread could not be loaded;
+  `paginatingThread` draws the same spinner at the top that the room draws.
+  A request that ends after the thread was closed is told apart by
+  `threadVisit` and changes nothing.
+* **Reply in Thread.** The long-press sheet in the room carries _Reply in
+  Thread_ on a text, media or location message that has an event ID, and
+  _View Thread_ when the message already has replies. Both only open the
+  thread view on that message, as the desktop entry does: for a message
+  with no replies the pagination reaches the start at once and adds the
+  root, and the first send through the thread's composer creates the thread
+  on the wire. The entry is offered from the room's own timeline only —
+  threaded replies are hidden there, so any message in it is a root or free
+  to become one — and not from the pinned list, where a pinned reply would
+  be taken for a root.
+
+Not done on Android: the thread screen has no action sheet of its own (a
+long press on a message inside a thread does nothing), its composer has no
+mention or emoticon completion and no draft, and read receipts sent while
+reading a thread are not the thread's own. The threads list is not drawn.
+
 ## Rebase guide
 
 * Upstream Fractal has no thread UI at all; every file above is either ours or

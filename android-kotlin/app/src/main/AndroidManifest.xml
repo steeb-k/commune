@@ -10,6 +10,13 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Asking, from the notifications page, to be left running while the
+         phone dozes. Without the exemption Doze takes the network and the
+         wake locks away from the push service, and a message that arrives
+         then can only be announced as "New message" from the push payload;
+         see ../../../../doc/android-notifications.md. The user answers a
+         system dialog; nothing is changed without them. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
@@ -132,10 +139,16 @@
         <receiver
             android:name=".MarkReadReceiver"
             android:exported="false" />
+        <!-- The Reply button next to it: what is typed into the
+             notification is sent to the room. -->
+        <receiver
+            android:name=".ReplyReceiver"
+            android:exported="false" />
         <!-- Hands the downloaded APK to the package installer, which runs
              in another process and so cannot read a path inside this
              application. Only `cache/updates/` is exposed for that, and
-             `cache/outgoing/camera/` for the composer's "Take Photo"; see
+             `cache/outgoing/camera/` for the composer's "Take Photo" and
+             `cache/shared/` for a media file opened or shared elsewhere; see
              res/xml/updates_paths.xml. -->
         <provider
             android:name="androidx.core.content.FileProvider"

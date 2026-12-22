@@ -35,7 +35,7 @@ changing what it does.
 | Installing, Windows | `src/utils/windows_update.rs` |
 | Installing, macOS | `src/utils/macos_update.rs` |
 | The Kotlin state and the package-installer hand-off | `android-kotlin/app/src/main/java/io/github/steeb_k/commune/Updates.kt` |
-| The Kotlin rows | the About group of `.../ui/SettingsScreen.kt` |
+| The Kotlin rows | the About group of `.../ui/AppSettingsScreen.kt` — the application's Settings page, not Account Settings; see `android-settings.md` |
 | Creating the GitHub release the feed points at | `build-aux/ci/publish-release.sh` |
 | Writing and signing a manifest | `build-aux/ci/publish-feed.sh` |
 | Publishing it | `build-aux/ci/commit-feed.sh` |

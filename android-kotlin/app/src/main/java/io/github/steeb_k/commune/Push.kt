@@ -7,20 +7,32 @@
 // serves one at /_matrix/push/v1/notify), and the payload it delivers is
 // the gateway notification itself. A message push is shown from the event
 // it names, fetched on the device — no sync required while the app sleeps
-// — and from the payload only when that fetch breaks.
+// — and from the payload when that fetch breaks, takes too long, or
+// cannot be expected to run at all because the phone is dozing.
+//
+// The owner's complaint this answers, December 2026: on a real phone with
+// ntfy, sometimes nothing arrived until the app was opened after waking
+// the phone. doc/android-notifications.md, "Delivery while the phone
+// sleeps", has the four causes found by reading and what each fix is.
 package io.github.steeb_k.commune
 
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
+import android.app.Person
 import android.content.Context
-import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import io.github.steeb_k.commune.core.CoreApp
 import io.github.steeb_k.commune.core.FfiNotificationBody
 import io.github.steeb_k.commune.core.FfiPushedNotification
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
@@ -28,15 +40,44 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 
+private const val TAG = "CommunePush"
+
 /// How notifications reach the device, and the glue to change it.
+///
+/// Three endpoints are kept, in the "push" preferences. `endpoint` is the
+/// one the distributor last handed over. `registered` is the one the
+/// homeserver was last successfully pointed at. `stale` is every endpoint
+/// that was once registered and has since been replaced or withdrawn, and
+/// whose pusher the homeserver may still be `POST`ing to. The pusher needs
+/// work whenever `endpoint` differs from `registered` or `stale` is not
+/// empty, and that is the whole of the "needs update" flag: it survives
+/// the process, so an endpoint that changed while nothing could reach the
+/// homeserver is put right by [reconcile] the next time a session is up.
 object PushManager {
     const val MODE_UNSET = "unset"
     const val MODE_UNIFIEDPUSH = "unifiedpush"
     const val MODE_SYNC = "sync"
 
-    /// Set while the UI is up, so a fresh endpoint reaches the session.
-    var onEndpoint: ((String) -> Unit)? = null
+    /// Set by the onboarding page while its Connect is in flight: told
+    /// how pointing the homeserver at the new endpoint went, null for
+    /// well. The pointing itself no longer depends on anybody listening.
+    @Volatile
+    var onRegistered: ((String?) -> Unit)? = null
+
+    @Volatile
     var onFailed: ((String) -> Unit)? = null
+
+    /// Whether the onboarding page asked for a registration that has not
+    /// been answered yet; the mode is only set once it has been.
+    @Volatile
+    private var connecting = false
+
+    private val lock = Any()
+    private val reconciling = AtomicBoolean(false)
+
+    /// When [reconcile] last tried, on the clock that does not jump.
+    @Volatile
+    private var lastAttempt = 0L
 
     private fun prefs(context: Context) =
         context.getSharedPreferences("push", Context.MODE_PRIVATE)
@@ -50,35 +91,264 @@ object PushManager {
 
     fun endpoint(context: Context): String? = prefs(context).getString("endpoint", null)
 
-    fun saveEndpoint(context: Context, endpoint: String?) {
-        prefs(context).edit().putString("endpoint", endpoint).apply()
-    }
+    private fun registered(context: Context): String? =
+        prefs(context).getString("registered", null)
+
+    private fun stale(context: Context): List<String> =
+        prefs(context).getString("stale", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
 
     fun distributors(context: Context): List<String> = UnifiedPush.getDistributors(context)
 
+    /// The package of the distributor in use, for the battery page.
+    fun distributor(context: Context): String? =
+        UnifiedPush.getAckDistributor(context) ?: UnifiedPush.getSavedDistributor(context)
+
     /// Register with the first available distributor; the endpoint lands
-    /// in [Push.onNewEndpoint].
+    /// in [Push.onNewEndpoint], and [onRegistered] hears how it went.
     fun connect(context: Context) {
         val distributor = distributors(context).firstOrNull() ?: return
+        // Whatever was registered before is asked for again, so that the
+        // page always gets its answer; registering the same endpoint
+        // twice changes nothing on the homeserver.
+        synchronized(lock) { prefs(context).edit().remove("registered").apply() }
+        connecting = true
         UnifiedPush.saveDistributor(context, distributor)
         UnifiedPush.register(context)
     }
 
+    /// Leave the distributor and forget every endpoint. The caller removes
+    /// the pusher first, while it still knows the endpoint.
     fun disconnect(context: Context) {
+        connecting = false
         UnifiedPush.unregister(context)
-        saveEndpoint(context, null)
+        synchronized(lock) {
+            prefs(context).edit().remove("endpoint").remove("registered").remove("stale").apply()
+        }
     }
+
+    /// Once per process, before anything reads the mode: the connector's
+    /// documentation asks for a registration to be renewed "from time to
+    /// time, like every time the application starts", which is how a
+    /// distributor that lost or rotated the endpoint gets to say so. A
+    /// distributor that has been uninstalled says nothing at all, so that
+    /// is looked for here too, and answered the way [Push.onUnregistered]
+    /// answers it.
+    fun onProcessStart(context: Context) {
+        if (mode(context) != MODE_UNIFIEDPUSH) return
+        try {
+            val saved = UnifiedPush.getSavedDistributor(context)
+            if (saved == null || saved !in distributors(context)) {
+                Log.w(TAG, "The UnifiedPush distributor is gone; falling back to the sync")
+                // The session is not built yet; the room-list listener
+                // picks the stale pusher up once it is.
+                distributorLost(context, reconcileNow = false)
+            } else {
+                UnifiedPush.register(context)
+            }
+        } catch (failure: Exception) {
+            Log.w(TAG, "Could not renew the UnifiedPush registration", failure)
+        }
+    }
+
+    /// The distributor handed over an endpoint. Written down first, so
+    /// that it outlives a process nobody could reach the homeserver from.
+    fun endpointChanged(context: Context, endpoint: String) {
+        synchronized(lock) {
+            val prefs = prefs(context)
+            val before = prefs.getString("registered", null)
+            val editor = prefs.edit().putString("endpoint", endpoint)
+            if (before != null && before != endpoint) {
+                editor.remove("registered")
+                    .putString("stale", (stale(context) + before).distinct().takeLast(MAX_STALE).joinToString("\n"))
+            }
+            // Committed, not applied: the process this runs in may be
+            // frozen or gone a moment later.
+            editor.commit()
+        }
+        reconcile(context, force = true)
+    }
+
+    /// The distributor withdrew the registration, or is gone: the pusher
+    /// that pointed at it is stale, and the foreground sync takes over.
+    fun distributorLost(context: Context, reconcileNow: Boolean = true) {
+        connecting = false
+        synchronized(lock) {
+            val prefs = prefs(context)
+            val before = prefs.getString("registered", null) ?: prefs.getString("endpoint", null)
+            val editor = prefs.edit().remove("endpoint").remove("registered")
+                .putString("mode", MODE_SYNC)
+            if (before != null) {
+                editor.putString("stale", (stale(context) + before).distinct().takeLast(MAX_STALE).joinToString("\n"))
+            }
+            editor.commit()
+        }
+        if (reconcileNow) reconcile(context, force = true)
+    }
+
+    private fun pending(context: Context): Boolean {
+        val endpoint = endpoint(context)
+        val wanted = connecting || mode(context) == MODE_UNIFIEDPUSH
+        return (wanted && endpoint != null && endpoint != registered(context)) ||
+            stale(context).isNotEmpty()
+    }
+
+    /// Bring the homeserver's pushers in line with what the distributor
+    /// last said: point it at the current endpoint, then remove the
+    /// pushers of the endpoints that one replaced.
+    ///
+    /// Called when an endpoint arrives, and from the room-list listener,
+    /// whose first delivery is the proof that a session is up — which is
+    /// what picks the work up again in a later process. Costs one read of
+    /// the preferences when there is nothing to do. Unforced, it tries at
+    /// most once a minute, so a homeserver that keeps refusing is not
+    /// asked on every room-list update.
+    fun reconcile(context: Context, force: Boolean = false) {
+        val appContext = context.applicationContext
+        if (!pending(appContext)) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastAttempt != 0L && now - lastAttempt < RETRY_GAP_MS) return
+        if (!reconciling.compareAndSet(false, true)) return
+        lastAttempt = now
+        thread {
+            val awake = holdAwake(appContext, "commune:pusher", PUSHER_HOLD_MS)
+            try {
+                // Again for as long as the endpoint moves under the work.
+                var rounds = 0
+                while (pending(appContext) && rounds++ < 3) {
+                    if (!reconcileOnce(appContext)) break
+                }
+            } catch (failure: Exception) {
+                Log.w(TAG, "Could not update the pusher", failure)
+            } finally {
+                reconciling.set(false)
+                awake?.let { if (it.isHeld) it.release() }
+            }
+            // An endpoint that arrived as the loop was leaving, with the
+            // onboarding page waiting on the answer.
+            if (connecting && pending(appContext)) reconcile(appContext, force = true)
+        }
+    }
+
+    /// One pass; false when it failed and trying again now is pointless.
+    private fun reconcileOnce(context: Context): Boolean {
+        val app = (context as CommuneApplication).state.app
+        // In a process the distributor itself started, the sessions are
+        // still restoring; the pusher requests need one.
+        var waited = 0
+        while (app.sessionUserId() == null && waited++ < SESSION_WAIT_ROUNDS) {
+            Thread.sleep(SESSION_WAIT_STEP_MS)
+        }
+
+        val endpoint = endpoint(context)
+        val wanted = connecting || mode(context) == MODE_UNIFIEDPUSH
+        if (wanted && endpoint != null && endpoint != registered(context)) {
+            val error = try {
+                runBlocking {
+                    withTimeout(PUSHER_REQUEST_MS) { app.setPushGateway(gatewayFor(endpoint), endpoint) }
+                }
+                null
+            } catch (failure: Exception) {
+                failure.message?.removePrefix("msg=") ?: "Could not set up the pusher"
+            }
+            if (error == null) {
+                synchronized(lock) {
+                    // Only if it is still the endpoint: a newer one that
+                    // arrived meanwhile is the next round's.
+                    if (endpoint(context) == endpoint) {
+                        prefs(context).edit().putString("registered", endpoint).commit()
+                    }
+                }
+                Log.i(TAG, "The homeserver now pushes to the current endpoint")
+            } else {
+                Log.w(TAG, "Could not point the homeserver at the endpoint: $error")
+            }
+            if (connecting) {
+                connecting = false
+                onRegistered?.invoke(error)
+            }
+            if (error != null) return false
+        }
+
+        // The old pushers go only once the new one is in place, so there
+        // is no moment with none.
+        for (old in stale(context)) {
+            if (old == endpoint(context)) {
+                dropStale(context, old)
+                continue
+            }
+            try {
+                runBlocking { withTimeout(PUSHER_REQUEST_MS) { app.removePushGateway(old) } }
+                dropStale(context, old)
+                Log.i(TAG, "Removed the pusher of a replaced endpoint")
+            } catch (failure: Exception) {
+                // Kept, and tried again with the next reconciliation.
+                Log.w(TAG, "Could not remove the pusher of a replaced endpoint", failure)
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun dropStale(context: Context, endpoint: String) = synchronized(lock) {
+        val left = stale(context) - endpoint
+        val editor = prefs(context).edit()
+        if (left.isEmpty()) editor.remove("stale") else editor.putString("stale", left.joinToString("\n"))
+        editor.commit()
+    }
+
+    /// The Matrix push gateway of the distributor's server, which ntfy
+    /// serves next to the endpoint itself.
+    private fun gatewayFor(endpoint: String): String {
+        val url = java.net.URL(endpoint)
+        return "${url.protocol}://${url.authority}/_matrix/push/v1/notify"
+    }
+
+    // Asking to be left alone by the battery saver: PushBattery.kt.
+
+    /// Whether the system lets this application run and reach the network
+    /// while the phone dozes.
+    fun batteryExempt(context: Context, packageName: String = context.packageName): Boolean =
+        context.getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(packageName) == true
+
+    /// Whether the battery page is owed: a delivery method was chosen,
+    /// something is still restricted, and the page has not been answered.
+    /// It is shown once; "Not now" is an answer.
+    fun batteryPromptDue(context: Context): Boolean {
+        val mode = mode(context)
+        if (mode == MODE_UNSET || prefs(context).getBoolean("battery_prompt_seen", false)) return false
+        if (!batteryExempt(context)) return true
+        val distributor = if (mode == MODE_UNIFIEDPUSH) distributor(context) else null
+        return distributor != null && !batteryExempt(context, distributor)
+    }
+
+    fun setBatteryPromptSeen(context: Context) {
+        prefs(context).edit().putBoolean("battery_prompt_seen", true).apply()
+    }
+
+    /// How many replaced endpoints are remembered for removal.
+    private const val MAX_STALE = 4
+    private const val RETRY_GAP_MS = 60_000L
+    private const val PUSHER_HOLD_MS = 60_000L
+    private const val PUSHER_REQUEST_MS = 20_000L
+    private const val SESSION_WAIT_ROUNDS = 16
+    private const val SESSION_WAIT_STEP_MS = 500L
 }
 
 /// The UnifiedPush service the distributor delivers to.
+///
+/// The connector binds this service from its own broadcast receiver,
+/// holding a wake lock of its own that it lets go the moment the callback
+/// returns, and unbinds a few seconds later. Nothing of the connector's
+/// covers work that outlives the callback, so each callback that starts
+/// any takes its own lock.
 class Push : PushService() {
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
-        PushManager.saveEndpoint(this, endpoint.url)
-        PushManager.onEndpoint?.invoke(endpoint.url)
+        PushManager.endpointChanged(this, endpoint.url)
     }
 
     override fun onMessage(message: PushMessage, instance: String) {
-        postFromPayload(this, message.content.toString(Charsets.UTF_8))
+        handlePush(this, message.content.toString(Charsets.UTF_8))
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
@@ -87,15 +357,49 @@ class Push : PushService() {
 
     override fun onUnregistered(instance: String) {
         // The distributor is gone; fall back to the foreground sync so
-        // messages keep arriving.
-        PushManager.saveEndpoint(this, null)
-        PushManager.setMode(this, PushManager.MODE_SYNC)
-        SyncService.start(this)
+        // messages keep arriving, and retire the pusher that pointed at it.
+        PushManager.distributorLost(this)
+        try {
+            SyncService.start(this)
+        } catch (failure: Exception) {
+            // A process in the background may not raise a foreground
+            // service. The mode is already the sync's, and the activity
+            // starts the service whenever it is next created.
+            Log.w(TAG, "Could not start the sync from the background", failure)
+        }
     }
 }
 
-/// Post a notification straight from the push gateway's payload.
-private fun postFromPayload(context: Context, payload: String) {
+/// A partial wake lock that lets go on its own after `timeoutMs`, or
+/// sooner when the caller is done. Null when the system has no power
+/// service to ask, which no phone is expected to say.
+///
+/// A phone in Doze ignores the wake locks of every application that is
+/// not exempt from battery optimization, so this is half of the answer
+/// and the battery page (PushBattery.kt) is the other.
+internal fun holdAwake(context: Context, tag: String, timeoutMs: Long): PowerManager.WakeLock? {
+    val power = context.getSystemService(PowerManager::class.java) ?: return null
+    return power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag).apply {
+        setReferenceCounted(false)
+        acquire(timeoutMs)
+    }
+}
+
+/// Whether work started now can be expected to get nowhere: the phone is
+/// dozing, which takes the network away, and this application is not
+/// exempt, so its wake locks are ignored too. A push that arrives in that
+/// state is shown from its payload before the callback returns, because
+/// after it the CPU owes this process nothing.
+private fun dozing(context: Context): Boolean {
+    val power = context.getSystemService(PowerManager::class.java) ?: return false
+    if (power.isIgnoringBatteryOptimizations(context.packageName)) return false
+    return power.isDeviceIdleMode ||
+        (Build.VERSION.SDK_INT >= 33 && power.isDeviceLightIdleMode)
+}
+
+/// Act on a push: clear, hold for a sync, or announce the message it
+/// names. Runs on the main thread, inside the connector's callback.
+private fun handlePush(context: Context, payload: String) {
     val notification = try {
         JSONObject(payload).optJSONObject("notification")
     } catch (_: Exception) {
@@ -115,7 +419,7 @@ private fun postFromPayload(context: Context, payload: String) {
             manager.cancel(roomId.hashCode())
         } else {
             manager.activeNotifications
-                .filter { it.notification.channelId == MESSAGES_CHANNEL_ID }
+                .filter { isMessageChannel(it.notification.channelId) }
                 .forEach { manager.cancel(it.id) }
         }
         return
@@ -128,7 +432,7 @@ private fun postFromPayload(context: Context, payload: String) {
     // as the process exists, which this push made happen; holding the
     // CPU for a moment lets that sync land with the screen off.
     if (roomId.isEmpty() || eventId.isEmpty()) {
-        if (notification != null && unread > 0) holdForSync(context)
+        if (notification != null && unread > 0) holdAwake(context, "commune:badge-sync", BADGE_SYNC_HOLD_MS)
         return
     }
 
@@ -143,93 +447,205 @@ private fun postFromPayload(context: Context, payload: String) {
         return
     }
 
-    val senderId = notification?.optString("sender")?.takeIf { it.isNotBlank() }
-    val senderName = notification?.optString("sender_display_name")?.takeIf { it.isNotBlank() }
-    val roomName = notification?.optString("room_name")?.takeIf { it.isNotBlank() }
-    val body = notification?.optJSONObject("content")?.optString("body")
-        ?.takeIf { it.isNotBlank() }
+    // The room on screen is being read, not announced; and with the
+    // account's notifications switched off the sync would only take the
+    // notification down again.
+    if (AppForeground.visibleRoomId == roomId || !AppForeground.notificationsEnabled) return
+
+    val message = PushedMessage(
+        context.applicationContext,
+        roomId,
+        eventId,
+        senderId = notification?.optString("sender")?.takeIf { it.isNotBlank() },
+        senderName = notification?.optString("sender_display_name")?.takeIf { it.isNotBlank() },
+        roomName = notification?.optString("room_name")?.takeIf { it.isNotBlank() },
+        body = notification?.optJSONObject("content")?.optString("body")?.takeIf { it.isNotBlank() },
+    )
+
+    // Held from here until the notification is posted, bounded: the
+    // connector's own lock ends with this callback, and the fetch below
+    // outlives it by seconds.
+    val awake = holdAwake(context, "commune:push-message", MESSAGE_HOLD_MS)
+
+    // Dozing and not exempt: no network to fetch over and no CPU to wait
+    // with. Say what the payload allows now; the fetch below still runs
+    // whenever the process next does, and puts the real words in.
+    val early = dozing(context)
+    if (early) message.postFallback()
 
     // Every message push is fetched, not only the encrypted ones whose
     // payload carries ciphertext: the fetched event is what has a
     // timestamp, which the bookkeeping shared with the sidebar's counts
     // orders announcements by, and it names the sender and the room the
     // way the sidebar does. Element X fetches every pushed event the same
-    // way. The payload's own body is the fallback for when the fetch
-    // breaks. Fetching takes a request, so it leaves this callback for a
+    // way. Fetching takes a request, so it leaves this callback for a
     // thread of its own.
     thread {
-        val app = (context.applicationContext as CommuneApplication).state.app
-        var failed = false
-        val words = try {
-            runBlocking { app.fetchPushedNotification(roomId, eventId) }
-        } catch (_: Exception) {
-            failed = true
-            null
-        }
-        // Asked for after the fetch, which is what waits for the session.
-        val account = app.sessionUserId().orEmpty()
-        when {
-            // The fetch itself broke: say what the payload allows, stamped
-            // with now since it carries no time of its own. A late sync
-            // preview of the same message is then older and stays quiet.
-            words == null && failed -> {
-                if (!AnnouncedMessages.claim(context, account, roomId, eventId, System.currentTimeMillis())) {
-                    return@thread
+        try {
+            val app = (context.applicationContext as CommuneApplication).state.app
+            runBlocking {
+                val fetch = async(Dispatchers.IO) {
+                    try {
+                        // The core bounds the fetch itself — eight seconds
+                        // for the sessions, twenty-five for the request;
+                        // this is the backstop behind those.
+                        Fetched(withTimeout(FETCH_LIMIT_MS) { app.fetchPushedNotification(roomId, eventId) }, false)
+                    } catch (failure: Exception) {
+                        Log.w(TAG, "Could not fetch a pushed event: ${failure.message}")
+                        Fetched(null, true)
+                    }
                 }
-                if (body != null) {
-                    // A push names the room only when it is not a direct
-                    // chat; one without a room name is taken as direct, its
-                    // sender the title.
-                    val from = senderId?.let { senderPerson(app, roomId, it, senderName) }
-                    val title = roomName ?: from?.name?.toString() ?: "Commune"
-                    postRoomMessage(context, roomId, title, roomName == null, from, body, null)
-                } else {
-                    postRoomMessage(
-                        context,
-                        roomId,
-                        roomName ?: senderName ?: senderId ?: "Commune",
-                        false,
-                        null,
-                        "New message",
-                        null,
+                // A fetch that hangs is not a failure, and used to be
+                // waited on for as long as it liked. The payload speaks
+                // when it has not answered in time, and the fetch carries
+                // on behind it.
+                val prompt = if (early) null else withTimeoutOrNull(FALLBACK_AFTER_MS) { fetch.await() }
+                if (prompt == null && !early) message.postFallback()
+                message.conclude(app, prompt ?: fetch.await())
+            }
+        } catch (failure: Exception) {
+            Log.w(TAG, "Could not announce a pushed event", failure)
+        } finally {
+            awake?.let { if (it.isHeld) it.release() }
+        }
+    }
+}
+
+/// What the fetch of a pushed event came to: the words, nothing to show,
+/// or — `failed` — nobody could tell.
+private class Fetched(val words: FfiPushedNotification?, val failed: Boolean)
+
+/// One message push on its way to the shade.
+///
+/// It is announced once, from one of two sources: the event the core
+/// fetched, or — when that fails, is slow, or cannot be expected to run —
+/// the push payload, which says "New message" for an encrypted room and
+/// the plain body otherwise. A payload announcement is a stand-in: when
+/// the fetch does land, the real words replace it without a second sound,
+/// and a fetch that says the event was nothing to show — filtered by the
+/// push rules, redacted, our own — takes the stand-in down again.
+private class PushedMessage(
+    private val context: Context,
+    private val roomId: String,
+    private val eventId: String,
+    private val senderId: String?,
+    private val senderName: String?,
+    private val roomName: String?,
+    private val body: String?,
+) {
+    private var fallbackPosted = false
+    private var concluded = false
+
+    /// Announce from the payload, stamped with now since it carries no
+    /// time of its own. A late sync preview of the same message is then
+    /// older and stays quiet.
+    ///
+    /// May run on the main thread, in the connector's callback, so it
+    /// reads nothing from the store and fetches no picture: the sender is
+    /// the payload's name alone until the fetch replaces the notification.
+    @Synchronized
+    fun postFallback() {
+        if (concluded || fallbackPosted) return
+        announceFromPayload()
+    }
+
+    private fun announceFromPayload() {
+        if (AppForeground.visibleRoomId == roomId) return
+        val app = (context as CommuneApplication).state.app
+        val account = AnnouncedMessages.account(context, app)
+        if (!AnnouncedMessages.claim(context, account, roomId, eventId, System.currentTimeMillis())) {
+            return
+        }
+        fallbackPosted = true
+        if (body != null) {
+            // A push names the room only when it is not a direct chat;
+            // one without a room name is taken as direct, its sender the
+            // title.
+            val name = senderName ?: senderId?.removePrefix("@")?.substringBefore(":")
+            val from = name?.let { Person.Builder().setName(it).setKey(senderId ?: it).build() }
+            postRoomMessage(
+                context, roomId, roomName ?: name ?: "Commune", roomName == null, from, body, null,
+                fallbackFor = eventId,
+            )
+        } else {
+            postRoomMessage(
+                context, roomId, roomName ?: senderName ?: senderId ?: "Commune", false, null,
+                "New message", null,
+                fallbackFor = eventId,
+            )
+        }
+    }
+
+    /// The fetch answered. Off the main thread: naming the sender reads
+    /// the store and may fetch their picture.
+    fun conclude(app: CoreApp, fetched: Fetched) {
+        val words = fetched.words
+        // Named before the lock is taken; it can take a request.
+        val from = if (words == null || words.isOwn || words.body is FfiNotificationBody.Emote) {
+            // An emote already reads as the sender followed by the body;
+            // naming them again would double it.
+            null
+        } else {
+            senderPerson(app, roomId, words.senderId, words.senderName)
+        }
+        synchronized(this) {
+            concluded = true
+            when {
+                // Nobody could tell what the event is: the payload speaks,
+                // unless it already has.
+                fetched.failed -> if (!fallbackPosted) announceFromPayload()
+                // Nothing to show: filtered, redacted, gone, a call, or
+                // our own message from another device, which is not news.
+                words == null || words.isOwn -> {
+                    if (fallbackPosted) withdrawFallback(context, roomId, eventId)
+                }
+                // Already said from the payload: the real words go in its
+                // place, quietly, if it is still there to be replaced. A
+                // stand-in the user swiped away stays away.
+                fallbackPosted -> {
+                    replaceFallback(
+                        context, roomId, eventId, words.roomName, words.isDirect, from,
+                        pushedSentence(words), words.timestamp.toLong(),
+                        canReply = words.body !is FfiNotificationBody.Invite,
                     )
                 }
-            }
-            // Nothing to show: filtered, redacted, gone, or a call.
-            words == null -> {}
-            // Our own message from another device is not news.
-            words.isOwn -> {}
-            else -> {
-                val timestamp = words.timestamp.toLong()
-                if (!AnnouncedMessages.claim(context, account, roomId, eventId, timestamp)) {
-                    return@thread
+                else -> {
+                    if (AppForeground.visibleRoomId == roomId) return
+                    val timestamp = words.timestamp.toLong()
+                    // Asked for after the fetch, which is what waits for
+                    // the session.
+                    val account = AnnouncedMessages.account(context, app)
+                    if (!AnnouncedMessages.claim(context, account, roomId, eventId, timestamp)) return
+                    // The push does not carry the room's count; the
+                    // shade's figure plus one stands in until the next
+                    // sync.
+                    postRoomMessage(
+                        context, roomId, words.roomName, words.isDirect, from,
+                        pushedSentence(words), null, timestamp,
+                        canReply = words.body !is FfiNotificationBody.Invite,
+                    )
                 }
-                val sentence = pushedSentence(words)
-                // An emote already reads as the sender followed by the
-                // body; naming them again would double it.
-                val from = if (words.body is FfiNotificationBody.Emote) {
-                    null
-                } else {
-                    senderPerson(app, roomId, words.senderId, words.senderName)
-                }
-                // The push does not carry the room's count; the shade's
-                // figure plus one stands in until the next sync.
-                postRoomMessage(context, roomId, words.roomName, words.isDirect, from, sentence, null, timestamp)
             }
         }
     }
 }
 
-/// Keep the CPU awake long enough for the sync a badge push calls for.
-/// The lock lets go on its own; nothing waits on the sync itself.
-private fun holdForSync(context: Context) {
-    val power = context.getSystemService(PowerManager::class.java) ?: return
-    val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "commune:badge-sync")
-    lock.setReferenceCounted(false)
-    lock.acquire(BADGE_SYNC_HOLD_MS)
-}
+/// How long a message push may keep the CPU up: the core's own bounds on
+/// the fetch — eight seconds for the sessions and twenty-five for the
+/// request — and room to post.
+private const val MESSAGE_HOLD_MS = 45_000L
 
-/// How long a badge push keeps the CPU up for the sync it announces.
+/// The backstop behind the core's bounds on the fetch.
+private const val FETCH_LIMIT_MS = 40_000L
+
+/// How long the fetch is given before the payload speaks for it. Inside
+/// the ten seconds or so a process woken for a push is left running
+/// before the system may freeze it again — after that, nothing here runs
+/// until the application is opened, which was the complaint.
+private const val FALLBACK_AFTER_MS = 6_000L
+
+/// How long a badge push keeps the CPU up for the sync it announces. The
+/// lock lets go on its own; nothing waits on the sync itself.
 private const val BADGE_SYNC_HOLD_MS = 30_000L
 
 /// The words for a fetched event — the GTK app's notification sentences.

@@ -61,6 +61,9 @@ timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,
 `doc/android-notifications.md` for the Android message notifications,
 `doc/android-room-screen.md` for long press, swipe to reply and Take Photo
 in the Android room,
+`doc/android-settings.md` for which Android setting is the application's and
+which is the account's, and for the login pages, the theme and the offline
+bar,
 `doc/media-saving.md` for the save folder, saving a whole room's media and
 saving new media as it arrives,
 and `doc/calls.md` for one-to-one

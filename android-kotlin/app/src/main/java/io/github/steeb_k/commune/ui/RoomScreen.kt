@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Place
@@ -97,6 +98,20 @@ import java.util.Locale
 
 private val TIME = SimpleDateFormat("HH:mm", Locale.getDefault())
 private val DATE = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault())
+private val DATE_WITH_YEAR = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault())
+
+/// Whether the given time, in milliseconds since the epoch, falls in the
+/// year it is now. A date in another year is written with its year.
+internal fun isThisYear(millis: Long): Boolean {
+    val then = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+    return then.get(java.util.Calendar.YEAR) ==
+        java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+}
+
+/// The words of a date divider: the weekday and the day, and the year when
+/// it is not this one — the GTK divider's rule.
+internal fun dayLabel(millis: Long): String =
+    (if (isThisYear(millis)) DATE else DATE_WITH_YEAR).format(Date(millis))
 
 @Composable
 fun RoomScreen(state: CommuneState, room: FfiRoom) {
@@ -126,6 +141,9 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
                 // composer and the pinned list have no use for it.
                 onSwipeReply = { state.startReply(it) },
                 live = true,
+                loadingOlder = state.paginatingOlder,
+                canLoadOlder = !state.olderExhausted,
+                onLoadOlder = { state.paginateOlder() },
             )
         }
         TypingLine(state.typingUsers)
@@ -149,7 +167,7 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
                     emoticons = state.composerEmoticons,
                     loadDraft = { state.app.loadDraft(room.roomId) },
                     saveDraft = { text -> state.app.saveDraft(room.roomId, text) },
-                    editBody = state.editing?.body,
+                    editBody = state.editText,
                     prefill = state.pendingComposerText,
                     onPrefillTaken = { state.takeComposerText() },
                 )
@@ -342,6 +360,21 @@ internal fun EventActionSheet(state: CommuneState) {
         SheetAction("Reply") {
             state.startReply(event)
             state.dismissActionSheet()
+        }
+        // The way into a thread, and the way to start one: the thread view
+        // opens on the message, and the first reply sent from it is what
+        // makes the thread. Only from the room's own timeline, where every
+        // message is outside any thread — the replies of one are hidden
+        // there — so the message is always a root or free to become one.
+        val threadRoot = event.eventId
+        if (threadRoot != null && state.openThreadRoot == null && !state.pinnedOpen &&
+            (event.kind is FfiEventKind.Text || event.kind is FfiEventKind.Media ||
+                event.kind is FfiEventKind.Location)
+        ) {
+            SheetAction(if (event.threadReplies > 0UL) "View Thread" else "Reply in Thread") {
+                state.dismissActionSheet()
+                state.openThread(threadRoot)
+            }
         }
         if (event.isOwn && event.kind is FfiEventKind.Text) {
             SheetAction("Edit") {
@@ -754,6 +787,12 @@ internal fun Timeline(
     onOpenThread: ((String) -> Unit)? = null,
     onSwipeReply: ((FfiTimelineItem.Event) -> Unit)? = null,
     live: Boolean = false,
+    // Older history: whether a page of it is being fetched, whether there
+    // is any left to fetch, and how to ask for a page. Null for a list
+    // that is whole as it stands, the pinned messages.
+    loadingOlder: Boolean = false,
+    canLoadOlder: Boolean = false,
+    onLoadOlder: (() -> Unit)? = null,
 ) {
     val roomId = room.roomId
     // The room's own timeline keeps its place in the state, so that it is
@@ -823,20 +862,45 @@ internal fun Timeline(
         }
     }
 
-    if (live) {
+    if (onLoadOlder != null) {
         // Reading further back pulls more history in as the top nears,
         // until the start of the timeline is loaded.
+        //
+        // This is a condition to hold, not an event to answer. It used to
+        // be the event — the first visible index changing to one near the
+        // top — and a page that added no rows changed no index: 140 thread
+        // replies, which the room's timeline hides, are seven such pages,
+        // and after the first of them nothing asked for the second. So a
+        // page is asked for whenever the top is in view, none is being
+        // fetched and there is one to fetch, which the end of each fetch
+        // puts to the test again.
+        val loading by androidx.compose.runtime.rememberUpdatedState(loadingOlder)
+        val canLoad by androidx.compose.runtime.rememberUpdatedState(canLoadOlder)
+        val load by androidx.compose.runtime.rememberUpdatedState(onLoadOlder)
         LaunchedEffect(roomId) {
-            androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex }
-                .collect { first ->
-                    if (positioned && first <= 2 &&
-                        currentItems.firstOrNull() !is FfiTimelineItem.TimelineStart
-                    ) {
-                        state.paginateOlder()
-                    }
-                }
+            androidx.compose.runtime.snapshotFlow {
+                (positioned || currentItems.isEmpty()) && !loading && canLoad &&
+                    listState.firstVisibleItemIndex <= 2 &&
+                    currentItems.firstOrNull() !is FfiTimelineItem.TimelineStart
+            }.collect { wanted -> if (wanted) load?.invoke() }
         }
+    }
 
+    // A message of our own that has just been written goes to the bottom
+    // of the list, and the reader goes with it wherever they had scrolled
+    // to: the newest item becoming an echo that is still on its way out is
+    // what a send looks like from here, in the room and in a thread alike.
+    val sendingEcho = (items.lastOrNull() as? FfiTimelineItem.Event)
+        ?.takeIf {
+            it.isOwn && it.sendState == io.github.steeb_k.commune.core.FfiSendState.SENDING
+        }
+        ?.uniqueId
+    var seenEcho by remember(roomId) { mutableStateOf(sendingEcho) }
+    LaunchedEffect(sendingEcho) {
+        if (sendingEcho != seenEcho) {
+            seenEcho = sendingEcho
+            if (sendingEcho != null) stickToBottom = true
+        }
     }
 
     // The keyboard resizing the viewport must not hide the newest
@@ -854,9 +918,10 @@ internal fun Timeline(
         }
     }
 
+    Box(modifier = modifier.fillMaxWidth()) {
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
     ) {
         items(items.size, key = { timelineKey(items[it]) }) { index ->
@@ -883,7 +948,7 @@ internal fun Timeline(
                     }
                 }
                 is FfiTimelineItem.DateDivider ->
-                    CenteredDivider(DATE.format(Date(item.timestamp.toLong())))
+                    CenteredDivider(dayLabel(item.timestamp.toLong()))
                 // A visible line, and the anchor a notification jump
                 // scrolls to — a zero-height marker cannot hold the
                 // viewport while images around it measure in.
@@ -892,6 +957,48 @@ internal fun Timeline(
                     CenteredDivider("The conversation starts here")
             }
         }
+    }
+
+    // Older history on its way, said at the top where it will land. It is
+    // drawn over the list and is not a row of it: a row above the oldest
+    // message would be the item the list holds its place by, and the page
+    // that arrived under it would push the reader's place down the screen.
+    val loadingAtTop by remember {
+        androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex <= 2 }
+    }
+    if (loadingOlder && loadingAtTop) {
+        androidx.compose.material3.Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shadowElevation = 2.dp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                modifier = Modifier.padding(6.dp).size(18.dp),
+            )
+        }
+    }
+
+    // The way back to the newest message from anywhere above it.
+    val awayFromLatest by remember {
+        androidx.compose.runtime.derivedStateOf { listState.canScrollForward }
+    }
+    if (positioned && !stickToBottom && awayFromLatest) {
+        androidx.compose.material3.SmallFloatingActionButton(
+            // Holding the bottom is what scrolls: the effect above goes to
+            // the last item, and stays on it as pictures measure in.
+            onClick = { stickToBottom = true },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+        ) {
+            Icon(
+                androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Jump to latest message",
+            )
+        }
+    }
     }
 }
 
@@ -966,7 +1073,7 @@ internal fun stateSentence(event: FfiTimelineItem.Event): String {
 
     return when (val kind = event.kind) {
         is FfiEventKind.Membership -> {
-            val user = localpart(kind.user)
+            val user = kind.userDisplayName ?: localpart(kind.user)
             when (kind.change) {
                 FfiMembershipChange.JOINED -> "$user joined this room."
                 FfiMembershipChange.LEFT -> "$user left this room."
@@ -985,7 +1092,8 @@ internal fun stateSentence(event: FfiTimelineItem.Event): String {
                 FfiMembershipChange.UNKNOWN -> "The membership of $user changed."
             }
         }
-        is FfiEventKind.ProfileChange -> "${localpart(kind.user)} changed their profile."
+        is FfiEventKind.ProfileChange ->
+            "${kind.userDisplayName ?: localpart(kind.user)} changed their profile."
         is FfiEventKind.OtherState -> when (val change = kind.change) {
             is FfiStateChange.Name ->
                 change.name?.let { "$sender named the room \"$it\"." }
@@ -1222,11 +1330,17 @@ internal fun MessageBubble(
                             BubbleTimestamp(time)
                             Spacer(Modifier.size(6.dp))
                         }
+                        // The name gives way, not the time: a long name
+                        // took the whole row and left the time a column
+                        // one character wide.
                         Text(
                             name,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (!own) {
                             Spacer(Modifier.size(6.dp))
@@ -1237,6 +1351,29 @@ internal fun MessageBubble(
                 }
 
                 event.inReplyTo?.let { replyTo ->
+                    // The core sends the quote once it has the message
+                    // replied to, and asks for it when it has not. Until
+                    // the answer comes, a message that is in this very
+                    // list is quoted from the list.
+                    val loaded = if (replyTo.body == null || replyTo.sender == null) {
+                        remember(gallery, replyTo.eventId) {
+                            gallery.firstOrNull {
+                                it is FfiTimelineItem.Event && it.eventId == replyTo.eventId
+                            } as? FfiTimelineItem.Event
+                        }
+                    } else {
+                        null
+                    }
+                    // The name the sender goes by, as the header of their
+                    // own message gives it; the localpart only when they
+                    // have none.
+                    val quoteName = replyTo.senderDisplayName
+                        ?: loaded?.senderDisplayName
+                        ?: (replyTo.sender ?: loaded?.sender)?.let(::localpart)
+                        ?: "In reply to"
+                    val quoteBody = replyTo.body
+                        ?: loaded?.body?.takeIf { it.isNotBlank() }
+                        ?: "…"
                     Column(
                         modifier = Modifier
                             .padding(bottom = 4.dp)
@@ -1245,12 +1382,14 @@ internal fun MessageBubble(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            replyTo.sender?.let(::localpart) ?: "In reply to",
+                            quoteName,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            replyTo.body ?: "…",
+                            quoteBody,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -1265,120 +1404,15 @@ internal fun MessageBubble(
                 if (mediaKind == FfiMediaKind.AUDIO) {
                     AudioBubblePlayer(state, event.uniqueId)
                 }
+                // A picture and a video take their frame from the size the
+                // event declares and draw a small copy in it; the original
+                // is fetched when it is opened. ui/MediaBubbles.kt.
                 if (mediaKind == FfiMediaKind.VIDEO) {
-                    // The still the event carries, with the play button
-                    // over it, as the GTK history shows a video; a video
-                    // without one keeps the plain button. The video itself
-                    // is fetched only when it is played.
-                    var poster by remember(event.uniqueId) {
-                        mutableStateOf<String?>(null)
-                    }
-                    LaunchedEffect(event.uniqueId) {
-                        poster = try {
-                            state.app.getTimelineMediaThumbnail(room.roomId, event.uniqueId, 720u)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    val posterPath = poster
-                    if (posterPath != null) {
-                        Box(
-                            modifier = Modifier
-                                .padding(bottom = 4.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = childTap { state.openMediaPlayer(event.uniqueId) },
-                                    onLongClick = onBubbleLongPress,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            MediaImage(
-                                posterPath,
-                                contentDescription = event.body,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 420.dp),
-                                targetSizePx = 720,
-                            )
-                            Icon(
-                                androidx.compose.ui.res.painterResource(
-                                    io.github.steeb_k.commune.R.drawable.ic_play_symbolic
-                                ),
-                                contentDescription = "Play",
-                                tint = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f)
-                                    )
-                                    .padding(12.dp),
-                            )
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .padding(bottom = 4.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .combinedClickable(
-                                    onClick = childTap { state.openMediaPlayer(event.uniqueId) },
-                                    onLongClick = onBubbleLongPress,
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Icon(
-                                androidx.compose.ui.res.painterResource(
-                                    io.github.steeb_k.commune.R.drawable.ic_play_symbolic
-                                ),
-                                contentDescription = "Play",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.size(8.dp))
-                            Text("Play video", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+                    VideoBubble(state, room, event, childTap, onBubbleLongPress)
                 }
                 if (mediaKind == FfiMediaKind.IMAGE) {
-                    var mediaPath by remember(event.uniqueId) {
-                        mutableStateOf<String?>(null)
-                    }
-                    LaunchedEffect(event.uniqueId) {
-                        mediaPath = state.app.getTimelineMedia(room.roomId, event.uniqueId)
-                    }
-
-                    if (mediaPath == null) {
-                        (event.kind as? FfiEventKind.Media)?.blurhash?.let { hash ->
-                            BlurhashImage(
-                                hash,
-                                contentDescription = event.body,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(200.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .padding(bottom = 4.dp),
-                            )
-                        }
-                    }
-                    mediaPath?.let { path ->
-                        // Media fills the bubble and scales up to it, as the
-                        // GTK history presents it — small originals included.
-                        MediaImage(
-                            path,
-                            contentDescription = event.body,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 420.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = childTap {
-                                        state.openTimelineImage(gallery, event.uniqueId, path)
-                                    },
-                                    onLongClick = onBubbleLongPress,
-                                )
-                                .padding(bottom = 4.dp),
-                        )
+                    ImageBubble(state, room, event, childTap, onBubbleLongPress) {
+                        state.openTimelineImage(gallery, event)
                     }
                 }
 
@@ -1389,39 +1423,13 @@ internal fun MessageBubble(
                     // name beside a save button, as the GTK file row.
                     // Everything else shows its plain body.
                     if (mediaKind == FfiMediaKind.FILE) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FileBubbleRow(
+                            state,
+                            event,
+                            childTap,
+                            onBubbleLongPress,
                             modifier = Modifier.weight(1f, fill = false),
-                        ) {
-                            Icon(
-                                androidx.compose.material.icons.Icons.AutoMirrored.Filled.InsertDriveFile,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.size(6.dp))
-                            Text(
-                                body,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Spacer(Modifier.size(4.dp))
-                            IconButton(
-                                onClick = { state.saveEventMedia(event) },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    androidx.compose.ui.res.painterResource(
-                                        io.github.steeb_k.commune.R.drawable.ic_save_symbolic
-                                    ),
-                                    contentDescription = "Save File",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+                        )
                     } else if (event.rich.isNotEmpty()) {
                         RichBody(
                             state,
@@ -1630,6 +1638,8 @@ private fun BubbleTimestamp(time: String) {
         time,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        softWrap = false,
     )
 }
 

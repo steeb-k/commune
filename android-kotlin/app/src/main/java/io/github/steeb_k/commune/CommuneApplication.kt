@@ -14,7 +14,9 @@
 // install, as soon as the process exists — however it came to exist.
 package io.github.steeb_k.commune
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import android.util.Log
 import io.github.steeb_k.commune.core.setUpdateFeed
 import java.io.File
@@ -28,9 +30,37 @@ class CommuneApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         applyUpdateFeedOverride()
+        // Before any window: the theme is read by the first frame.
+        AppPrefs.load(this)
+        // Before the state reads the push mode: a distributor that has
+        // gone changes it, and one that is there is asked to confirm the
+        // registration, as its connector wants on every start.
+        PushManager.onProcessStart(this)
+        watchForeground()
         // Cheap: CommuneState's constructor seeds the core and hands the
         // session restore to a background thread of its own.
         state = CommuneState(this)
+    }
+
+    /// Whether a window of the application is on screen, for the message
+    /// notifications: both of their sources post quietly while one is, and
+    /// the push service has no other way to know.
+    private fun watchForeground() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                AppForeground.started += 1
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                AppForeground.started = (AppForeground.started - 1).coerceAtLeast(0)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
     }
 
     /// A release build has no way to receive an env var, so testing the
