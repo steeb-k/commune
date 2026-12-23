@@ -160,6 +160,8 @@ mod imp {
                     toast!(obj, gettext("Could not save file"));
                     return;
                 }
+                // Dated as the message is; see `doc/media-saving.md`.
+                crate::utils::matrix::date_saved_file(&file, &event.timestamp());
 
                 self.file.replace(Some(file));
                 self.update_button();

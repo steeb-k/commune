@@ -937,6 +937,8 @@ external fun uniffi_commune_core_checksum_func_parse_matrix_link(
 ): Short
 external fun uniffi_commune_core_checksum_func_poll_selections_after_press(
 ): Short
+external fun uniffi_commune_core_checksum_func_set_saved_file_time(
+): Short
 external fun uniffi_commune_core_checksum_func_set_update_channel(
 ): Short
 external fun uniffi_commune_core_checksum_func_set_update_check_automatically(
@@ -2003,6 +2005,8 @@ external fun uniffi_commune_core_fn_func_parse_matrix_link(`uri`: RustBuffer.ByV
 ): RustBuffer.ByValue
 external fun uniffi_commune_core_fn_func_poll_selections_after_press(`poll`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,`answerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_commune_core_fn_func_set_saved_file_time(`fd`: Int,`timestampMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Byte
 external fun uniffi_commune_core_fn_func_set_update_channel(`channel`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_commune_core_fn_func_set_update_check_automatically(`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -2160,6 +2164,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_func_poll_selections_after_press() != 54611.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_func_set_saved_file_time() != 14258.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_func_set_update_channel() != 36233.toShort()) {
@@ -3156,6 +3163,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -23142,6 +23172,29 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     UniffiLib.uniffi_commune_core_fn_func_poll_selections_after_press(
     
         FfiConverterTypeFfiPoll.lower(`poll`),FfiConverterSequenceString.lower(`current`),FfiConverterString.lower(`answerId`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Give an open file the date of a message sent at `timestamp_ms`,
+         * milliseconds since the Unix epoch, as its modification time. Returns
+         * whether it took.
+         *
+         * This is here because Android has no way to do it: a saved file is only
+         * ever at hand as a content URI, the Storage Access Framework has no
+         * "set the date" at all, and the platform's `Os` does not expose
+         * `futimens`. A descriptor opened from the URI is a real one, so the core
+         * sets the time on that. The descriptor stays the caller's and stays open.
+         * A time of zero or in the future is not used; see
+         * [`crate::media_save::file_time_for`].
+         */ fun `setSavedFileTime`(`fd`: kotlin.Int, `timestampMs`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_func_set_saved_file_time(
+    
+        FfiConverterInt.lower(`fd`),FfiConverterULong.lower(`timestampMs`),_status)
 }
     )
     }

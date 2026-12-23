@@ -130,7 +130,15 @@ class MediaSaveJobs(
 
     private val pool = Executors.newFixedThreadPool(PARALLEL)
 
-    private class Entry(val eventId: String, val mime: String?, val name: String)
+    /// One line of a manifest. `timestamp` is when the event was sent,
+    /// which the saved file is dated with; zero in a manifest written
+    /// before the date was kept.
+    private class Entry(
+        val eventId: String,
+        val mime: String?,
+        val name: String,
+        val timestamp: Long,
+    )
 
     init {
         manager.createNotificationChannel(
@@ -304,8 +312,14 @@ class MediaSaveJobs(
         val lines = page.events
             .filter { it.kind == job.kind && it.sender != own }
             .joinToString("") { event ->
-                listOf(event.eventId, event.mimeType.orEmpty(), clean(event.body))
-                    .joinToString("\t") + "\n"
+                // The time is last because it came last: a line of three
+                // fields is a line from before, and reads as such.
+                listOf(
+                    event.eventId,
+                    event.mimeType.orEmpty(),
+                    clean(event.body),
+                    event.timestamp.toString(),
+                ).joinToString("\t") + "\n"
             }
         val found = page.events.count { it.kind == job.kind }
         // The manifest before the token: a kill between the two lists a
@@ -402,7 +416,13 @@ class MediaSaveJobs(
                 Outcome.RETRY
             }
             is FfiMediaFetch.Fetched -> {
-                val saved = saver.save(fetched.path, entry.name, entry.mime, entry.eventId)
+                val saved = saver.save(
+                    fetched.path,
+                    entry.name,
+                    entry.mime,
+                    entry.eventId,
+                    entry.timestamp,
+                )
                 if (fetched.temporary) File(fetched.path).delete()
                 if (saved) Outcome.SAVED else Outcome.STALL
             }
@@ -544,9 +564,12 @@ class MediaSaveJobs(
         val file = manifestFile(id)
         if (!file.exists()) return entries
         file.forEachLine { line ->
-            val parts = line.split('\t', limit = 3)
-            if (parts.size == 3 && seen.add(parts[0])) {
-                entries.add(Entry(parts[0], parts[1].ifEmpty { null }, parts[2]))
+            // A name has no tab in it (`clean`), so a fourth field is the
+            // time and never the rest of a name.
+            val parts = line.split('\t')
+            if (parts.size >= 3 && seen.add(parts[0])) {
+                val timestamp = parts.getOrNull(3)?.toLongOrNull() ?: 0L
+                entries.add(Entry(parts[0], parts[1].ifEmpty { null }, parts[2], timestamp))
             }
         }
         return entries

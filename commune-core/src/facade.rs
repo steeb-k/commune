@@ -10885,6 +10885,31 @@ impl crate::updates::DownloadProgress for FfiDownloadProgress {
     }
 }
 
+/// Give an open file the date of a message sent at `timestamp_ms`,
+/// milliseconds since the Unix epoch, as its modification time. Returns
+/// whether it took.
+///
+/// This is here because Android has no way to do it: a saved file is only
+/// ever at hand as a content URI, the Storage Access Framework has no
+/// "set the date" at all, and the platform's `Os` does not expose
+/// `futimens`. A descriptor opened from the URI is a real one, so the core
+/// sets the time on that. The descriptor stays the caller's and stays open.
+/// A time of zero or in the future is not used; see
+/// [`crate::media_save::file_time_for`].
+#[uniffi::export]
+#[must_use]
+pub fn set_saved_file_time(fd: i32, timestamp_ms: u64) -> bool {
+    #[cfg(unix)]
+    {
+        crate::media_save::set_file_time_of_fd(fd, timestamp_ms)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (fd, timestamp_ms);
+        false
+    }
+}
+
 /// The version of the core, which is the version of the application.
 #[uniffi::export]
 #[must_use]

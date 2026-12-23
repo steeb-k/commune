@@ -71,7 +71,7 @@ a process that may be killed.
 | File | Holds |
 | --- | --- |
 | `job.json` | Room, kind, phase, pagination token, counts, the batch in flight, paused or not |
-| `manifest.tsv` | One line per event to save: event ID, MIME type, file name |
+| `manifest.tsv` | One line per event to save: event ID, MIME type, file name, time sent |
 | `failed.txt` | The event IDs that could not be fetched |
 
 It runs in two phases:
@@ -609,6 +609,100 @@ process once they are more than a day old (`CommuneApplication.sweepOutgoing`).
 Nothing removed them before, and a 25 MB video stayed until the system
 wanted the room.
 
+## A saved file carries its message's date — 23 December 2026
+
+Both applications. A file saved out of a message was dated with the moment it
+was fetched, so a gallery sorted a room's two-year-old pictures as today's
+(finding G3 of the Android pass). Every save now gives the file the event's
+`origin_server_ts` as its modification time. Names, the flat folder and the
+record of saved events are what they were: the record is by event ID and the
+free name is found by looking, and neither reads a date.
+
+**The rule** is one function in the core, `media_save::file_time_for`: a time
+of zero is not known and a time ahead of this machine's clock is a homeserver
+with a wrong clock — either leaves the file dated now. A file dated next year
+would sit at the top of every gallery for a year. Kotlin's
+`MediaSaver.usableFileTime` is the same rule for the two places that do not go
+through the core.
+
+**The date never fails a save.** Every step below is tried, logged when it
+does not take, and otherwise forgotten.
+
+### The desktop
+
+* **The save folder** (`MediaSaver::save_file`, so a save of a room, a
+  selection and new media): the time is set on the dot-named temporary file
+  before it is renamed into place (`set_file_time`), so the file appears
+  under its name already dated. `save_file` takes the time as a fourth
+  argument.
+* **The file chooser** — _Save_ on a message, in the media viewer and on a
+  row of the Files page: `date_saved_file` in
+  `src/utils/matrix/media_message.rs` sets `time::modified` on the `GFile`
+  after `replace_contents`, called from `MediaMessage::save_to_file` and from
+  `FileRow::save_file`. The media viewer is handed an event ID and not an
+  event, and used to pass "now" for a timestamp nothing read; it now asks the
+  SDK for the event (`sent_at`, `load_or_fetch_event`, which is the event
+  cache when the picture was just on screen) and falls back to now. A file
+  chosen through the document portal in a Flatpak may refuse the attribute;
+  then it is dated now.
+
+### Android
+
+Android has no call for this. `DocumentsContract` cannot set when a document
+was changed, `MediaStore` owns its date columns, and `android.system.Os`
+leaves `futimens` out. So the core does it: `set_saved_file_time(fd,
+timestamp_ms)` on the facade takes a descriptor opened from the content URI
+and sets the time on it (`media_save::set_file_time_of_fd`; the descriptor
+stays Kotlin's). `MediaSaver.save()` takes the time as its last argument and
+every caller passes its event's.
+
+* **Downloads** (`saveToDownloads`): after the bytes are written and while
+  the row is still pending, in this order — `dateFile` (the descriptor);
+  when that is refused, `datePendingFile` (the path from the row's `DATA`
+  column and `File.setLastModified`, which Android 11 and later allow for a
+  file the application put there); then `dateRow`, which writes `DATE_TAKEN`
+  for an image or a video and `DATE_MODIFIED`, each in an update of its own
+  so that a refusal of one is not a refusal of both. Only then is
+  `IS_PENDING` cleared. The order matters: publishing is what makes
+  MediaStore read the file, and it sets `DATE_MODIFIED` from the file's own
+  time then, and `DATE_TAKEN` from the picture's EXIF when it has any. So
+  what `dateRow` wrote survives only where MediaStore does not overwrite it,
+  and the file's own time is the one that counts.
+* **A chosen folder** (`saveToTree`): `dateFile` after the write is closed.
+  There is no second way: a document has no path the application may use
+  and no column to write. Whether the descriptor may be dated is up to the
+  provider that serves the folder.
+* **The room-key export** goes through `saveToDownloads` with no time and is
+  dated now, which is right: it is not a message's file.
+
+A save of a room has only its manifest to go by when it reaches a file, so
+the manifest gained the time as a last field — `event\tmime\tname\ttime` in
+the Kotlin one, `event\tname\ttime` in the core's (`Entry::line`,
+`Entry::parse`). A line without it, from a job an earlier build left half
+done, reads as time zero and its file is dated now. A name never holds a tab,
+so the last field cannot be mistaken for part of one. Going back to an older
+build in the middle of a job would read the time as the end of the name.
+
+`ViewerPage` gained `timestamp` for the viewer's save button.
+
+Not done, and why:
+
+* **A picture's own EXIF is not touched.** A gallery that reads "date taken"
+  from EXIF shows the camera's date for a photograph, which is better than
+  the message's; a screenshot or a forwarded picture without EXIF gets the
+  file's date.
+* **`DATE_ADDED` is when the file was added**, and stays that. A gallery
+  that sorts by it — rather than by date taken or modified — still shows a
+  save of a room as one block of today's.
+* **Files already saved are not re-dated.**
+* **On Android 10 a file in Downloads may stay dated now** if the
+  descriptor is refused: there is no path access to fall back to.
+
+None of the Android side has been seen on a device or an emulator; see
+`doc/eyeball-android.md`. The core's part is under test
+(`a_saved_file_takes_the_date_of_its_message`, on a descriptor as well as a
+path).
+
 ## Rebase guide
 
 `commune-core` is this fork's own crate and the Kotlin application has no
@@ -619,7 +713,11 @@ each of the three history viewers, with a button and a `$MediaSaveJobs` in
 their blueprints; a combo row and its callback on the room details page; a
 group and four callbacks on the account settings page; one line in
 `Session::attach` and one block in `Application::startup`. Upstream changing a
-history viewer's header bar is the likeliest conflict. After a facade change,
+history viewer's header bar is the likeliest conflict. The dating of saved
+files adds `date_saved_file` and one call to it in
+`src/utils/matrix/media_message.rs`, one call in `FileRow::save_file`, and in
+the media viewer `sent_at` with a changed `save_file` — upstream passes "now"
+there, and taking theirs only loses the date for a save from the viewer. After a facade change,
 regenerate the Kotlin bindings as `android-kotlin/README.md` says —
-`roomMediaSince`, `roomMediaIndex` and `fetchHistoryMediaForSave` are in the
-committed `core/commune_core.kt`.
+`roomMediaSince`, `roomMediaIndex`, `fetchHistoryMediaForSave` and
+`setSavedFileTime` are in the committed `core/commune_core.kt`.

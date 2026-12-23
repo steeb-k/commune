@@ -1768,3 +1768,26 @@ caption. Seen in the hidden rig only.
       caption with the file's own name kept. The same with a file, and
       inside a thread. Left empty, the message is as it always was. A voice
       message has no such entry.
+
+## A saved file carries its message's date — `doc/media-saving.md` — 23 December 2026
+
+Not seen in the application at all, hidden rig included; the core's
+`set_file_time` is under test. The date to look at is the file's
+modification time, in a file manager's list view or with `ls -l`.
+
+* [ ] **Save on a message.** Right-click an old picture ▸ Save, pick a
+      place: the file is dated the day the message was sent. The same for a
+      file and for an audio message.
+* [ ] **Save in the media viewer.** Open an old picture, Save from the
+      viewer's menu: dated as the message. Opened from Room Details ▸ Media
+      as well as from the room.
+* [ ] **Save on a row of the Files page** in Room Details: dated as the
+      message.
+* [ ] **Save All and a selection** from the Media page, into the save
+      folder: each file has its own message's date, and no `.commune-…part`
+      file is left.
+* [ ] **New media saved on its own** is dated when it was sent, not in the
+      future and not 1970.
+* [ ] **In the Flatpak**, a save through the file chooser: dated as the
+      message, or — if the portal refuses — dated now, with the file whole
+      either way.

@@ -185,6 +185,8 @@ impl MediaMessageExt for MediaMessage {
                 ) {
                     error!("Could not save file: {error}");
                     toast!(parent, gettext("Could not save file"));
+                } else {
+                    date_saved_file(&file, timestamp);
                 }
             }
             Err(error) => {
@@ -196,6 +198,32 @@ impl MediaMessageExt for MediaMessage {
                 }
             }
         }
+    }
+}
+
+/// Give a file that was just saved out of a message the date of that
+/// message as its modification time, so that a folder sorted by date sorts
+/// by when a thing was sent and not by when it was saved.
+///
+/// A downstream addition; see `doc/media-saving.md`. The rule for which
+/// times are used is the core's (`media_save::file_time_for`): not zero and
+/// not in the future. Nothing is said when it does not take — a file behind
+/// the document portal may refuse — because the file is saved either way.
+pub(crate) fn date_saved_file(file: &gio::File, timestamp: &glib::DateTime) {
+    let Ok(sent_ms) = u64::try_from(timestamp.to_unix()).map(|secs| secs.saturating_mul(1000))
+    else {
+        return;
+    };
+    if commune_core::media_save::file_time_for(sent_ms).is_none() {
+        return;
+    }
+    if let Err(error) = file.set_attribute_uint64(
+        gio::FILE_ATTRIBUTE_TIME_MODIFIED,
+        sent_ms / 1000,
+        gio::FileQueryInfoFlags::NONE,
+        gio::Cancellable::NONE,
+    ) {
+        debug!("Could not date the saved file: {error}");
     }
 }
 

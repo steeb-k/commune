@@ -445,7 +445,10 @@ mod imp {
                     .iter()
                     .filter_map(|event| {
                         let name = event.visual_media_message()?.filename();
-                        Some((event.event_id(), name))
+                        // The time it was sent, which the saved file is
+                        // dated with.
+                        let sent = u64::from(event.matrix_event().origin_server_ts.0);
+                        Some((event.event_id(), name, sent))
                     })
                     .collect();
                 session.core().media_saver().enqueue_selection(

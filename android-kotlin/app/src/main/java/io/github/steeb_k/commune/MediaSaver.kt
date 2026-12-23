@@ -15,6 +15,11 @@
 // sent since — so whatever arrived while the app was away is picked up
 // the next time it runs, and nothing depends on having been awake.
 //
+// A saved file is dated with its message: `save()` takes the time the
+// event was sent and puts it on the file, so that a gallery sorts a
+// two-year-old picture two years back and not at the day it was fetched.
+// How far that reaches on each kind of destination is at `dateFile`.
+//
 // An Android-first addition with no counterpart in the GTK app; see
 // doc/media-saving.md.
 package io.github.steeb_k.commune
@@ -35,6 +40,7 @@ import io.github.steeb_k.commune.core.CoreApp
 import io.github.steeb_k.commune.core.FfiHistoryKind
 import io.github.steeb_k.commune.core.FfiRoom
 import io.github.steeb_k.commune.core.FfiRoomCategory
+import io.github.steeb_k.commune.core.setSavedFileTime
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
@@ -190,7 +196,17 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
 
     /// Copy one fetched file into the destination. When an event ID is
     /// given, the event is recorded as saved.
-    fun save(path: String, name: String, mime: String?, eventId: String? = null): Boolean {
+    ///
+    /// `timestamp` is when the message was sent, in milliseconds since
+    /// the Unix epoch, and is the date the file is given. Zero, or a time
+    /// in the future, leaves the file dated now.
+    fun save(
+        path: String,
+        name: String,
+        mime: String?,
+        eventId: String? = null,
+        timestamp: Long = 0L,
+    ): Boolean {
         // A path is a claim, not a file: the system trims the cache
         // directory when it wants the room. Nothing is created in the
         // destination for a source that is not there.
@@ -201,15 +217,21 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
         val tree = folder
         var saved = false
         if (tree != null) {
-            saved = saveToTree(Uri.parse(tree), path, name, mime)
+            saved = saveToTree(Uri.parse(tree), path, name, mime, timestamp)
             if (folderFailed != !saved) folderFailed = !saved
         }
-        if (!saved) saved = saveToDownloads(path, name, mime)
+        if (!saved) saved = saveToDownloads(path, name, mime, timestamp)
         if (saved && eventId != null) recordSaved(eventId)
         return saved
     }
 
-    private fun saveToTree(tree: Uri, path: String, name: String, mime: String?): Boolean {
+    private fun saveToTree(
+        tree: Uri,
+        path: String,
+        name: String,
+        mime: String?,
+        timestamp: Long,
+    ): Boolean {
         val resolver = context.contentResolver
         var document: Uri? = null
         return try {
@@ -230,6 +252,11 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
                 resolver.openOutputStream(document)!!.use { out ->
                     File(path).inputStream().use { it.copyTo(out) }
                 }
+                // After the write is closed, so that nothing still to be
+                // flushed moves the date again. The Storage Access
+                // Framework has no way to say when a document was last
+                // changed; the descriptor is the only one there is.
+                dateFile(document, timestamp)
                 true
             }
         } catch (e: Exception) {
@@ -256,7 +283,16 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
     /// alone it stays in Downloads as an empty `.pending-…` file, which is
     /// what a selection saved from a trimmed cache left behind, one per
     /// picture, with nothing said.
-    fun saveToDownloads(path: String, name: String, mime: String?): Boolean {
+    ///
+    /// The file is dated while the row is still pending: publishing is
+    /// what makes MediaStore read the file, and what it reads then is
+    /// what a gallery sorts by.
+    fun saveToDownloads(
+        path: String,
+        name: String,
+        mime: String?,
+        timestamp: Long = 0L,
+    ): Boolean {
         val source = File(path)
         if (!source.isFile) {
             Log.w(TAG, "Nothing to save at $path")
@@ -278,6 +314,8 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
                 resolver.openOutputStream(uri)!!.use { out ->
                     source.inputStream().use { it.copyTo(out) }
                 }
+                if (!dateFile(uri, timestamp)) datePendingFile(uri, timestamp)
+                dateRow(uri, mime ?: MediaFiles.mimeOf(name), timestamp)
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
@@ -292,6 +330,77 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
                 }
             }
             false
+        }
+    }
+
+    // The date of a saved file.
+
+    /// Give the file behind the given content URI the time its message
+    /// was sent as its modification time. Returns whether it took.
+    ///
+    /// Android offers nothing for this — not `DocumentsContract`, not
+    /// `MediaStore`, and `android.system.Os` leaves `futimens` out — so
+    /// the file is opened and the core sets the time on the descriptor.
+    /// Whether that is allowed is up to whoever serves the URI: a provider
+    /// that hands out a descriptor on a file the application may not
+    /// change the times of refuses, and the file stays dated now. Nothing
+    /// fails for it.
+    private fun dateFile(uri: Uri, timestamp: Long): Boolean {
+        if (!usableFileTime(timestamp)) return false
+        return try {
+            // "rw" and not "w": some providers truncate for "w".
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { descriptor ->
+                setSavedFileTime(descriptor.fd, timestamp.toULong())
+            } ?: false
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not date $uri through its descriptor", e)
+            false
+        }
+    }
+
+    /// The same for a MediaStore row of ours, by the path of its file: on
+    /// Android 11 and later an application may reach the files it put
+    /// into a shared collection by their paths. On Android 10 it may not,
+    /// and this does nothing.
+    private fun datePendingFile(uri: Uri, timestamp: Long): Boolean {
+        if (!usableFileTime(timestamp)) return false
+        return try {
+            val path = context.contentResolver
+                .query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            path != null && File(path).setLastModified(timestamp)
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not date $uri through its path", e)
+            false
+        }
+    }
+
+    /// Say the date in the MediaStore row as well: when a picture or a
+    /// video was taken, and when the file was changed. Each on its own
+    /// and neither required — MediaStore owns both columns and reads them
+    /// from the file again when the row is published, so this only
+    /// matters where the file itself could not be dated.
+    private fun dateRow(uri: Uri, mime: String?, timestamp: Long) {
+        if (!usableFileTime(timestamp)) return
+        val resolver = context.contentResolver
+        if (mime != null && (mime.startsWith("image/") || mime.startsWith("video/"))) {
+            try {
+                val taken = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DATE_TAKEN, timestamp)
+                }
+                resolver.update(uri, taken, null, null)
+            } catch (e: Exception) {
+                Log.d(TAG, "MediaStore would not take a date taken", e)
+            }
+        }
+        try {
+            // Seconds, unlike the one above.
+            val modified = ContentValues().apply {
+                put(MediaStore.MediaColumns.DATE_MODIFIED, timestamp / 1000)
+            }
+            resolver.update(uri, modified, null, null)
+        } catch (e: Exception) {
+            Log.d(TAG, "MediaStore would not take a date modified", e)
         }
     }
 
@@ -401,10 +510,11 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
             // Turned off while this was running.
             if (!isAuto(roomId)) return
             val path = runBlocking { core.getHistoryMedia(roomId, event.eventId) }
-            val saved = path != null && save(path, event.body, event.mimeType, event.eventId)
+            val timestamp = event.timestamp.toLong()
+            val saved = path != null &&
+                save(path, event.body, event.mimeType, event.eventId, timestamp)
             if (saved) continue
 
-            val timestamp = event.timestamp.toLong()
             if (System.currentTimeMillis() - timestamp < GIVE_UP_MS) {
                 heldBack = minOf(heldBack ?: timestamp, timestamp)
             }
@@ -444,6 +554,14 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
     }
 
     companion object {
+        /// Whether a message's time is one to date a file with: known,
+        /// and not ahead of this device's clock. A homeserver with a
+        /// wrong clock would otherwise put a file at the top of every
+        /// gallery for as long as its clock is ahead. The core applies
+        /// the same rule (`media_save::file_time_for`).
+        fun usableFileTime(timestamp: Long, now: Long = System.currentTimeMillis()): Boolean =
+            timestamp in 1..now
+
         /// The categories of a room the account is in and reads.
         private val JOINED = setOf(
             FfiRoomCategory.FAVORITE,

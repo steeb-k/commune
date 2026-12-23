@@ -91,6 +91,9 @@ class ViewerPage(
     val isVideo: Boolean = false,
     /// The event to record as saved, when the page is saved.
     val eventId: String? = null,
+    /// When the event was sent, in milliseconds since the Unix epoch: the
+    /// date a saved file is given. Zero when there is no event.
+    val timestamp: Long = 0L,
     val preview: (suspend () -> String?)? = null,
     val load: suspend () -> MediaLoad,
 )
@@ -2018,7 +2021,7 @@ class CommuneState(context: Context) {
                     null
                 }
                 val saved = path != null &&
-                    mediaSaver.save(path, name, null, event.eventId)
+                    mediaSaver.save(path, name, null, event.eventId, event.timestamp.toLong())
                 endSave()
                 if (saved) {
                     toast("Saved to ${mediaSaver.folderLabel}")
@@ -2336,7 +2339,8 @@ class CommuneState(context: Context) {
                         failed += 1
                         continue
                     }
-                    if (mediaSaver.save(fetched.path, event.body, event.mimeType, event.eventId)) {
+                    val sent = event.timestamp.toLong()
+                    if (mediaSaver.save(fetched.path, event.body, event.mimeType, event.eventId, sent)) {
                         saved += 1
                     } else {
                         failed += 1
@@ -5235,6 +5239,7 @@ class CommuneState(context: Context) {
             size = media?.size?.toLong(),
             isVideo = media?.kind == FfiMediaKind.VIDEO || media?.kind == FfiMediaKind.AUDIO,
             eventId = event.eventId,
+            timestamp = event.timestamp.toLong(),
             preview = {
                 try {
                     app.getTimelineMediaPreview(roomId, uniqueId, 720u)
@@ -5284,6 +5289,7 @@ class CommuneState(context: Context) {
             size = event.size?.toLong(),
             isVideo = isVideo,
             eventId = eventId,
+            timestamp = event.timestamp.toLong(),
             preview = {
                 historyThumbnails[eventId] ?: try {
                     app.getHistoryMediaPreview(roomId, eventId, 360u)
@@ -5421,6 +5427,7 @@ class CommuneState(context: Context) {
                 page.title,
                 page.mime ?: MediaFiles.mimeOf(page.title),
                 page.eventId,
+                page.timestamp,
             )
             toast(
                 if (saved) "Saved to ${mediaSaver.folderLabel}" else "Could not save the file"

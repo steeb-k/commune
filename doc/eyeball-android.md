@@ -2865,3 +2865,40 @@ by the owner.
 * [ ] **A room still loads its older history as it is scrolled back**, to
       "The conversation starts here", and a timeline opened on a message
       loads in both directions: the same change is under all three.
+
+## A saved file carries its message's date — 23 December 2026
+
+`doc/media-saving.md`, the section of that name. **Nothing here has been seen
+on a device or an emulator**: it was built and the core's half is under test,
+and whether Android lets a file in Downloads or in a chosen folder be dated
+is exactly the part only a device can say. Use a room with pictures that are
+at least some days old. The date to look at is the one the system's Files
+application shows for the file (list view, or _Info_), and where a gallery
+puts it.
+
+* [ ] **Save from a message's menu, to Downloads.** Long press an old
+      picture ▸ Save. In Files ▸ Downloads the file is dated the day the
+      message was sent, not today.
+* [ ] **Save from the viewer.** Open an old picture, press the save glyph:
+      the same. And an old video.
+* [ ] **A selection from the Media page.** Room Details ▸ Media, long press
+      a few, save: each file has its own message's date.
+* [ ] **Save All.** The same page with nothing selected: the files are
+      spread over the dates of their messages, and a gallery that sorts by
+      date shows them among the old pictures rather than as one block of
+      today's.
+* [ ] **A chosen folder.** Settings ▸ Media ▸ Save Folder ▸ Change to a
+      folder under Pictures, then save an old picture: dated as the message
+      in Files. If it is dated today, the provider refused the descriptor
+      and `adb logcat -s MediaSaver` says so.
+* [ ] **New media saved on its own** is dated when it was sent — minutes
+      from now, so the thing to see is that it is not wrong: not in the
+      future, not 1970.
+* [ ] **A file that is not a picture** — a PDF saved from the Files page —
+      is dated as its message.
+* [ ] **Saving still works where the date cannot be set**: the file is
+      there and whole, dated today, and the toast says "Saved".
+* [ ] **Export keys** (Settings ▸ Security) still writes
+      `commune-keys.txt` to Downloads, dated today.
+* [ ] **A save of a room that an earlier build left half done** carries on
+      and finishes; its remaining files are dated today.

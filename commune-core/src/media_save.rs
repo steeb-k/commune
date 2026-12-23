@@ -27,6 +27,11 @@
 //! so whatever arrived while the application was closed is picked up the
 //! next time it runs.
 //!
+//! **A saved file carries its message's date.** Every file written here has
+//! its modification time set to the event's `origin_server_ts`
+//! ([`set_file_time`]), so that whatever sorts the folder by date sorts it
+//! by when a picture was sent and not by when it was fetched.
+//!
 //! Everything is built on the SDK's `Client` rather than on [`crate::session`],
 //! which is what lets the example driver exercise it against a homeserver
 //! without a whole session around it.
@@ -202,6 +207,33 @@ impl SaveJob {
 struct Entry {
     event_id: String,
     name: String,
+    /// When the event was sent, in milliseconds since the Unix epoch; zero
+    /// in a manifest written before the date was kept.
+    timestamp: u64,
+}
+
+impl Entry {
+    /// One line of the manifest: the event, the name and the time,
+    /// separated by tabs. The time is last because it came last — a line
+    /// without one is a line from before, and reads as such.
+    fn line(event_id: &str, name: &str, timestamp: u64) -> String {
+        // A file name is one line of the manifest and one field of it.
+        let name = name.replace(['\t', '\n', '\r'], " ");
+        format!("{event_id}\t{name}\t{timestamp}\n")
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let (event_id, rest) = line.split_once('\t')?;
+        let (name, timestamp) = match rest.rsplit_once('\t') {
+            Some((name, timestamp)) => (name, timestamp.parse().unwrap_or(0)),
+            None => (rest, 0),
+        };
+        Some(Self {
+            event_id: event_id.to_owned(),
+            name: name.to_owned(),
+            timestamp,
+        })
+    }
 }
 
 /// What is kept about one room.
@@ -282,6 +314,70 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
+}
+
+/// The time a saved file should carry for a message sent at the given
+/// time, in milliseconds since the Unix epoch — or `None` to leave the file
+/// dated now.
+///
+/// Zero is "not known", which is what a manifest written before the date
+/// was kept gives. A time in the future is a homeserver with a wrong clock,
+/// and a file dated next year sorts above everything for a year.
+#[must_use]
+pub fn file_time_for(timestamp_ms: u64) -> Option<SystemTime> {
+    file_time_at(timestamp_ms, now_ms())
+}
+
+fn file_time_at(timestamp_ms: u64, now_ms: u64) -> Option<SystemTime> {
+    if timestamp_ms == 0 || timestamp_ms > now_ms {
+        return None;
+    }
+    UNIX_EPOCH.checked_add(Duration::from_millis(timestamp_ms))
+}
+
+/// Give the file at `path` the date of a message sent at `timestamp_ms`.
+///
+/// Returns whether the file now carries it. A time that is not usable (see
+/// [`file_time_for`]) and a file system that will not take one both leave
+/// the file as it was: the date is a nicety and never a reason for a save
+/// to fail.
+pub fn set_file_time(path: &Path, timestamp_ms: u64) -> bool {
+    let Some(time) = file_time_for(timestamp_ms) else {
+        return false;
+    };
+    let set = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(time));
+    if let Err(error) = &set {
+        warn!("Could not date a saved file: {error}");
+    }
+    set.is_ok()
+}
+
+/// [`set_file_time`] for a file that is only at hand as an open descriptor,
+/// which is all Android gives for a document in a folder the person chose.
+/// The descriptor stays the caller's and stays open.
+#[cfg(unix)]
+pub fn set_file_time_of_fd(fd: std::os::fd::RawFd, timestamp_ms: u64) -> bool {
+    use std::os::fd::{FromRawFd, IntoRawFd};
+
+    let Some(time) = file_time_for(timestamp_ms) else {
+        return false;
+    };
+    if fd < 0 {
+        return false;
+    }
+    // SAFETY: the descriptor is open for as long as this call lasts, which
+    // is the caller's side of the contract, and it is given back with
+    // `into_raw_fd` below rather than closed.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    let set = file.set_modified(time);
+    let _ = file.into_raw_fd();
+    if let Err(error) = &set {
+        warn!("Could not date a saved file through its descriptor: {error}");
+    }
+    set.is_ok()
 }
 
 impl MediaSaver {
@@ -470,11 +566,16 @@ impl MediaSaver {
     /// Copy the given fetched file into the folder under the given name,
     /// returning where it landed. When an event ID is given, the event is
     /// recorded as saved.
+    ///
+    /// `timestamp` is when the message was sent, in milliseconds since the
+    /// Unix epoch, and becomes the file's modification time; zero leaves the
+    /// file dated now.
     pub async fn save_file(
         &self,
         path: &Path,
         name: &str,
         event_id: Option<&str>,
+        timestamp: u64,
     ) -> std::io::Result<PathBuf> {
         let folder = self.folder();
         let source = path.to_owned();
@@ -495,6 +596,9 @@ impl MediaSaver {
                 let _ = tokio::fs::remove_file(&partial).await;
                 return Err(error);
             }
+            // Before the rename, so that the file appears under its name
+            // already dated.
+            set_file_time(&partial, timestamp);
             let _naming = this.0.naming.lock().await;
             let target = unique_path(&folder, &name);
             tokio::fs::rename(&partial, &target).await?;
@@ -581,14 +685,15 @@ impl MediaSaver {
     }
 
     /// Queue a save of the given events of a room, each with the name its
-    /// file is saved under. It is a job like the save of a room, with the
+    /// file is saved under and the time it was sent, in milliseconds since
+    /// the Unix epoch. It is a job like the save of a room, with the
     /// same waiting and carrying on, that starts with its list made.
     pub fn enqueue_selection(
         &self,
         room_id: &RoomId,
         room_name: &str,
         kind: MediaHistoryKind,
-        events: &[(ruma::OwnedEventId, String)],
+        events: &[(ruma::OwnedEventId, String, u64)],
     ) {
         if events.is_empty() {
             return;
@@ -614,11 +719,8 @@ impl MediaSaver {
         };
 
         let mut lines = String::new();
-        for (event_id, name) in events {
-            lines.push_str(event_id.as_str());
-            lines.push('\t');
-            lines.push_str(&name.replace(['\t', '\n', '\r'], " "));
-            lines.push('\n');
+        for (event_id, name, timestamp) in events {
+            lines.push_str(&Entry::line(event_id.as_str(), name, *timestamp));
         }
         let dir = self.job_dir(&job.id);
         let written = std::fs::create_dir_all(&dir)
@@ -795,11 +897,11 @@ impl MediaSaver {
             event.kind() == kind && own.is_none_or(|own| event.event().sender != *own)
         }) {
             found += 1;
-            lines.push_str(event.event_id().as_str());
-            lines.push('\t');
-            // A file name is one line of the manifest and one field of it.
-            lines.push_str(&event.file_name().replace(['\t', '\n', '\r'], " "));
-            lines.push('\n');
+            lines.push_str(&Entry::line(
+                event.event_id().as_str(),
+                event.file_name(),
+                event.timestamp(),
+            ));
         }
 
         // The manifest before the token: a stop between the two lists a
@@ -876,7 +978,12 @@ impl MediaSaver {
                         Err(MediaExportError::Unreachable(reason)) => Outcome::Retry(reason),
                         Ok((path, temporary)) => {
                             let saved = self
-                                .save_file(&path, &entry.name, Some(&entry.event_id))
+                                .save_file(
+                                    &path,
+                                    &entry.name,
+                                    Some(&entry.event_id),
+                                    entry.timestamp,
+                                )
                                 .await;
                             if temporary {
                                 let _ = tokio::fs::remove_file(&path).await;
@@ -966,11 +1073,8 @@ impl MediaSaver {
             .unwrap_or_default()
             .lines()
             .filter_map(|line| {
-                let (event_id, name) = line.split_once('\t')?;
-                seen.insert(event_id.to_owned()).then(|| Entry {
-                    event_id: event_id.to_owned(),
-                    name: name.to_owned(),
-                })
+                let entry = Entry::parse(line)?;
+                seen.insert(entry.event_id.clone()).then_some(entry)
             })
             .collect()
     }
@@ -1086,7 +1190,12 @@ impl MediaSaver {
                 Err(MediaExportError::Unreachable(_)) => false,
                 Ok((path, temporary)) => {
                     let saved = self
-                        .save_file(&path, event.file_name(), Some(event_id.as_str()))
+                        .save_file(
+                            &path,
+                            event.file_name(),
+                            Some(event_id.as_str()),
+                            event.timestamp(),
+                        )
                         .await
                         .is_ok();
                     if temporary {
@@ -1255,5 +1364,85 @@ mod tests {
         assert_eq!(unique_path(&dir, "noext"), dir.join("noext (1)"));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_time_that_is_unknown_or_ahead_is_not_used() {
+        let now = 1_800_000_000_000;
+        assert_eq!(file_time_at(0, now), None);
+        assert_eq!(file_time_at(now + 1, now), None);
+        assert_eq!(
+            file_time_at(now, now),
+            Some(UNIX_EPOCH + Duration::from_millis(now))
+        );
+        assert_eq!(
+            file_time_at(1_500_000_000_123, now),
+            Some(UNIX_EPOCH + Duration::from_millis(1_500_000_000_123))
+        );
+    }
+
+    #[test]
+    fn a_saved_file_takes_the_date_of_its_message() {
+        let dir = std::env::temp_dir().join(format!("commune-media-date-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.png");
+        std::fs::write(&path, b"picture").unwrap();
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        // Two years ago, to the second: not every file system keeps less.
+        let sent = (now_ms() / 1000 - 2 * 365 * 24 * 60 * 60) * 1000;
+        assert!(set_file_time(&path, sent));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            UNIX_EPOCH + Duration::from_millis(sent)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+
+        // Neither of these changes anything.
+        assert!(!set_file_time(&path, 0));
+        assert!(!set_file_time(&path, now_ms() + 60 * 60 * 1000));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            UNIX_EPOCH + Duration::from_millis(sent)
+        );
+        assert_ne!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            written
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+
+            let earlier = sent - 24 * 60 * 60 * 1000;
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            assert!(set_file_time_of_fd(file.as_raw_fd(), earlier));
+            // Still open, and still the caller's to close.
+            assert!(file.metadata().is_ok());
+            assert_eq!(
+                file.metadata().unwrap().modified().unwrap(),
+                UNIX_EPOCH + Duration::from_millis(earlier)
+            );
+            assert!(!set_file_time_of_fd(-1, earlier));
+        }
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_manifest_line_reads_with_and_without_its_time() {
+        let line = Entry::line("$a:b", "a\tb.png", 1_700_000_000_000);
+        assert_eq!(line, "$a:b\ta b.png\t1700000000000\n");
+        let entry = Entry::parse(line.trim_end_matches('\n')).unwrap();
+        assert_eq!(entry.event_id, "$a:b");
+        assert_eq!(entry.name, "a b.png");
+        assert_eq!(entry.timestamp, 1_700_000_000_000);
+
+        // As a build before the date was kept wrote it.
+        let entry = Entry::parse("$a:b\tphoto.jpg").unwrap();
+        assert_eq!(entry.name, "photo.jpg");
+        assert_eq!(entry.timestamp, 0);
+
+        assert!(Entry::parse("no tab").is_none());
     }
 }
