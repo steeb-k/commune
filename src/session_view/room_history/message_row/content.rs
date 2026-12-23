@@ -1,4 +1,5 @@
 use adw::{prelude::*, subclass::prelude::*};
+use commune_core::session::Poll;
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use matrix_sdk::EncryptionState;
@@ -8,7 +9,10 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     OwnedEventId, OwnedTransactionId,
-    events::room::message::{FormattedBody, MessageType},
+    events::{
+        MessageLikeEventType,
+        room::message::{FormattedBody, MessageType},
+    },
 };
 use tracing::{error, warn};
 use url::Url;
@@ -20,6 +24,7 @@ use super::{
     caption::MessageCaption,
     file::MessageFile,
     info::{MessageInfo, MessageInfoIcon},
+    poll::MessagePoll,
     reply::MessageReply,
     text::MessageText,
     url_preview::MessageUrlPreview,
@@ -32,7 +37,7 @@ use crate::{
     session::{Event, Member, Room},
     session_view::room_history::message_toolbar::MessageEventSource,
     spawn,
-    utils::matrix::{MediaMessage, MessageCacheKey, previewable_url},
+    utils::matrix::{MediaMessage, MessageCacheKey, poll_summary, previewable_url},
 };
 
 /// The setting that says whether a link should be previewed.
@@ -214,8 +219,11 @@ impl MessageContent {
                         && replied_to_sender.can_notify_room();
 
                     let reply = MessageReply::new();
+                    // The core has no header for a poll; see
+                    // `Event::can_show_header()`.
                     reply.set_show_related_content_header(
-                        replied_to_event.content.can_show_header(),
+                        replied_to_event.content.can_show_header()
+                            || replied_to_event.content.as_poll().is_some(),
                     );
                     reply.set_related_content_sender(replied_to_sender.upcast_ref());
                     reply.related_content().build_content(
@@ -226,14 +234,21 @@ impl MessageContent {
                         None,
                         event.reply_to_id(),
                     );
-                    reply.content().build_content(
-                        event.content(),
-                        ContentFormat::Natural,
-                        &event.sender(),
-                        detect_at_room,
-                        event.transaction_id(),
-                        event.event_id(),
-                    );
+                    reply.set_related_event_id(event.reply_to_id());
+                    if event.is_poll() {
+                        reply
+                            .content()
+                            .build_poll_content(event, ContentFormat::Natural);
+                    } else {
+                        reply.content().build_content(
+                            event.content(),
+                            ContentFormat::Natural,
+                            &event.sender(),
+                            detect_at_room,
+                            event.transaction_id(),
+                            event.event_id(),
+                        );
+                    }
                     self.set_child(Some(&reply));
 
                     self.imp().update_visual_media_widget();
@@ -244,14 +259,18 @@ impl MessageContent {
             }
         }
 
-        self.build_content(
-            event.content(),
-            format,
-            &event.sender(),
-            detect_at_room,
-            event.transaction_id(),
-            event.event_id(),
-        );
+        if event.is_poll() {
+            self.build_poll_content(event, format);
+        } else {
+            self.build_content(
+                event.content(),
+                format,
+                &event.sender(),
+                detect_at_room,
+                event.transaction_id(),
+                event.event_id(),
+            );
+        }
 
         self.imp().update_visual_media_widget();
     }
@@ -335,6 +354,26 @@ trait MessageContentContainer: ChildPropertyExt {
                     let child = self.child_or_default::<MessageInfo>();
                     child.set_info(MessageInfoIcon::Info, &gettext("This message was removed."));
                 }
+                // A poll gets here when it is quoted: the poll of a row is
+                // built by `build_poll_content()`, from its event. The
+                // unstable form carries its question; of the stable form the
+                // SDK keeps nothing but the type.
+                MsgLikeKind::Poll(state) => {
+                    let child = self.child_or_default::<MessageText>();
+                    child.with_markup(
+                        None,
+                        poll_summary(Some(&Poll::from_state(&state, None).question)),
+                        &room,
+                        format,
+                        false,
+                    );
+                }
+                MsgLikeKind::Other(other)
+                    if *other.event_type() == MessageLikeEventType::PollStart =>
+                {
+                    let child = self.child_or_default::<MessageText>();
+                    child.with_markup(None, poll_summary(None), &room, format, false);
+                }
                 msg_like_kind => {
                     warn!("Unsupported message-like event content: {msg_like_kind:?}");
                     let child = self.child_or_default::<MessageInfo>();
@@ -347,6 +386,25 @@ trait MessageContentContainer: ChildPropertyExt {
                 child.set_info(MessageInfoIcon::Warning, &gettext("Unsupported event"));
             }
         }
+    }
+
+    /// Build the content widget of the poll that the given event is as a child
+    /// of this widget.
+    ///
+    /// A poll is drawn from its event rather than from the event's content,
+    /// because the count of a stable poll is the timeline's and not the
+    /// item's. Where there is only room for a line, it is its question.
+    fn build_poll_content(&self, event: &Event, format: ContentFormat) {
+        if format == ContentFormat::Natural {
+            let child = self.child_or_default::<MessagePoll>();
+            child.set_event(event);
+            return;
+        }
+
+        let poll = event.poll();
+        let summary = poll_summary(poll.as_ref().map(|poll| poll.question.as_str()));
+        let child = self.child_or_default::<MessageText>();
+        child.with_markup(None, summary, &event.room(), format, false);
     }
 
     /// Build the content widget of the given message as a child of this widget.

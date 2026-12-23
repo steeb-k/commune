@@ -23,8 +23,8 @@ untouched.
 `SendQueue::local_echoes()` — an outbox listing across rooms — stays
 unused: the failed message is visible in the room it failed in, and a
 global outbox page is a feature of its own for a round that wants it.
-Upload progress and attachment captions, the audit's riders, also stay
-for later.
+Upload progress, the audit's other rider, also stays for later. Attachment
+captions were built on 22 December 2026 (`doc/threads.md`).
 
 ## Rebase guide
 

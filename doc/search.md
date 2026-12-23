@@ -321,6 +321,40 @@ which for an event is `show_room_event()`: select the room, then
 it, which shows its thread (`doc/threads.md`); it does not open the thread's
 own view with its composer. A room the user is not in gets the room preview.
 
+### A jump in place has to switch off the stick to the bottom
+
+Found on 22 December 2026: a search result for a message **the live timeline
+already held** closed the search and showed the bottom of the room, with no
+highlight in sight. The jump did run. `RoomHistory` sticks to the bottom
+while the view is at the bottom, and the room was at the bottom when the
+search was opened; closing the search maps the list again, its upper bound
+changes, and `scroll_max_value_changed()` — which only asked whether the
+view was sticky — scrolled back down over the jump. An idle callback queued
+by an earlier `scroll_down()` could do the same. A focused timeline never
+had the problem, because stickiness is off there, which is why the jump to
+an unloaded message always worked and this one never did.
+
+`highlight_event()` now clears `is_sticky` and `is_auto_scrolling`;
+`can_stick_to_bottom()` — not focused, and nothing highlighted — guards both
+places the view re-sticks, in `scroll_value_changed()` and
+`scroll_max_value_changed()`; `scroll_down()`'s idle callback returns when
+the auto-scroll was cancelled before it ran; and `restore_sticky()` puts the
+stick back when the highlight is cleared with the view at the bottom. The
+pinned list's jump goes through the same code and was checked after the
+fix: it lands on the message. Before the fix it had the same fault whenever
+the room was at the bottom.
+
+### A reply's quote goes to the message it quotes
+
+`room-history.focus-on-event` takes an event ID, and the quote above a reply
+(`message_row/reply.rs`) activates it on a click, with a pointer cursor and
+the tooltip _Go to Message_. `show_event_from_row()` behind it differs from
+`focus_on_event()` in one way: when the timeline on screen — a thread's, or
+a focused one — holds the event, it is highlighted there, so that a quote
+clicked inside a thread does not throw the user out of the thread. Anything
+else is `focus_on_event()`. The click is a bubble-phase gesture, so a link
+or a mention inside the quote still takes its own click.
+
 ## Two bugs fixed on the way
 
 Both were pre-existing, and both are why the feature is bigger than it looks.

@@ -184,6 +184,11 @@ pub fn run() {
 
     gtk::glib::set_application_name("Commune");
 
+    // The room history draws polls, so the timelines are to hold them. The
+    // core keeps them out unless it is told this, before a room is opened;
+    // see `doc/polls.md`.
+    commune_core::session::set_polls_in_timelines(true);
+
     // `Window` is a plain, server-side-decorated `gtk::ApplicationWindow` on
     // Windows, with a native frame subclass standing in for CSD (see
     // `doc/windows.md`). `gtk_window_set_titlebar()` enables CSD

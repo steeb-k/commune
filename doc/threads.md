@@ -341,15 +341,19 @@ was seen on the emulator, and has its own section there.
   those. **The GTK application sends the same way since 22 December 2026.**
   A text and a location go through `Timeline::send_message()` in
   `src/session/room/timeline/mod.rs`, which is the core's `send_message()`.
-  An attachment — a file, a picture, a voice message — asks
-  `Timeline::thread_reply_target()` there and, in a thread, goes to the
-  room's send queue through the toolbar's own `send_thread_attachment()`.
-  Both of those are copies of what the core does, because the core keeps
-  `thread_reply_target()` and `send_attachment_with()` to itself; making
-  them public would let the copies go. Run in the hidden rig in a thread
-  whose newest event was a sticker: the text and the file both arrived with
+  An attachment — a file, a picture, a voice message — goes through the
+  core's `send_attachment_with()`, which asks `thread_reply_target()` itself
+  when the timeline is a thread's. Both were made public on 22 December 2026
+  for this, and the desktop's copies of them — `Timeline::thread_reply_target()`
+  and the toolbar's `send_thread_attachment()` — are deleted. A caption
+  written in the attachment dialog rides the same call, in a room and in a
+  thread: `body` is the caption and `filename` the file's name. Run in the
+  hidden rig in a thread whose newest event was a sticker, with the copies
+  still in place: the text and the file both arrived with
   `rel_type: m.thread` and the right root, the text's fallback reply naming
-  the sticker and the file's naming the newest message.
+  the sticker and the file's naming the newest message. Run again through
+  the core's function, with a captioned picture sent into a thread: the same
+  relation, and the caption as `body`.
 
 Media inside a thread is fetched, opened and saved, _Properties_ finds the
 source of a threaded reply, and _Discard_ finds a local echo inside a

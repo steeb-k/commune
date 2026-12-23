@@ -1,7 +1,8 @@
 use std::{collections::HashMap, ops::ControlFlow, sync::Arc};
 
 use commune_core::session::{
-    MAX_BATCH_SIZE, Timeline as CoreTimeline, TimelineError, TimelineFocusKind,
+    MAX_BATCH_SIZE, NewPoll, Poll, PollError, StablePolls, Timeline as CoreTimeline, TimelineError,
+    TimelineFocusKind,
 };
 use futures_util::StreamExt;
 use gtk::{gio, glib, prelude::*, subclass::prelude::*};
@@ -30,6 +31,7 @@ pub(crate) use self::{
 use super::{ReceiptPosition, Room};
 use crate::{
     core_bridge::ObjectWatcher,
+    prelude::*,
     spawn, spawn_tokio,
     utils::{LoadingState, SingleItemListModel},
 };
@@ -135,6 +137,20 @@ mod imp {
         /// The task following the core's timeline.
         watch_handle: RefCell<Option<AbortHandle>>,
         diff_handle: OnceCell<AbortHandle>,
+        /// The stable polls among the items, as the core counted them last.
+        ///
+        /// The SDK aggregates the unstable form of a poll into its item and
+        /// leaves the stable form as separate items; the core folds those
+        /// into polls from the whole list. See `doc/polls.md`.
+        pub(super) stable_polls: RefCell<StablePolls>,
+        /// Whether an item of this timeline was ever an event of a stable
+        /// poll, which is what makes counting them worth a pass.
+        has_stable_polls: Cell<bool>,
+        /// Whether a count of the stable polls is waiting to run.
+        stable_polls_queued: Cell<bool>,
+        /// The number of the latest count of the stable polls that was
+        /// started, so that an older one finishing late is dropped.
+        stable_polls_generation: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -163,8 +179,12 @@ mod imp {
                     // Unparsable events arrive because an invalid
                     // `m.room.policy` is the unset gesture and draws as such;
                     // any other parse failure has nothing to say.
+                    //
+                    // A vote in a stable poll, its end and its edits are
+                    // parts of the poll rather than messages.
                     obj.downcast_ref::<Event>().is_none_or(|event| {
-                        !event.failed_to_parse() || event.is_unparsed_policy_server_change()
+                        (!event.failed_to_parse() || event.is_unparsed_policy_server_change())
+                            && !event.is_stable_poll_part()
                     })
                 }
             ));
@@ -562,6 +582,72 @@ mod imp {
             if self.is_empty() != was_empty {
                 self.obj().notify_is_empty();
             }
+
+            if self.has_stable_polls.get() {
+                self.queue_stable_polls_count();
+            }
+        }
+
+        /// Count the stable polls of this timeline again, once the changes
+        /// being applied are all in.
+        fn queue_stable_polls_count(&self) {
+            if self.stable_polls_queued.replace(true) {
+                return;
+            }
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    imp.stable_polls_queued.set(false);
+                    imp.count_stable_polls().await;
+                }
+            ));
+        }
+
+        /// Count the stable polls among the items of this timeline, and
+        /// tell the polls whose count changed.
+        async fn count_stable_polls(&self) {
+            let Some(matrix_timeline) = self.matrix_timeline.get().cloned() else {
+                return;
+            };
+            let core = self.core().clone();
+
+            let generation = self.stable_polls_generation.get() + 1;
+            self.stable_polls_generation.set(generation);
+
+            let stable_polls = spawn_tokio!(async move {
+                let items = matrix_timeline.items().await;
+                core.stable_polls(&items).await
+            })
+            .await
+            .expect("task was not aborted");
+
+            if self.stable_polls_generation.get() != generation {
+                // A newer count is on its way.
+                return;
+            }
+
+            let previous = self.stable_polls.replace(stable_polls);
+
+            // Collected first: a handler of the signal reads the polls.
+            let changed = {
+                let current = self.stable_polls.borrow();
+                self.sdk_items()
+                    .iter::<TimelineItem>()
+                    .filter_map(|item| item.ok().and_downcast::<Event>())
+                    .filter(|event| {
+                        event.event_id().is_some_and(|event_id| {
+                            previous.stable_poll(&event_id).map(|(poll, _)| poll)
+                                != current.stable_poll(&event_id).map(|(poll, _)| poll)
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            for event in changed {
+                event.emit_item_changed();
+            }
         }
 
         /// Attempt to minimize the given list of diffs.
@@ -686,22 +772,38 @@ mod imp {
         fn update_items_headers(&self, pos: u32, nb: u32) {
             let sdk_items = self.sdk_items();
 
-            let (mut previous_sender, mut previous_timestamp) = if pos > 0 {
-                sdk_items
-                    .item(pos - 1)
-                    .and_downcast::<Event>()
-                    .filter(Event::can_show_header)
-                    .map(|event| (event.sender_id(), event.origin_server_ts()))
-            } else {
-                None
-            }
-            .unzip();
+            // A part of a stable poll is an item that is never drawn, so
+            // it is neither the row before another nor a row to give a
+            // header to.
+            let is_hidden = |item: &glib::Object| {
+                item.downcast_ref::<Event>()
+                    .is_some_and(Event::is_stable_poll_part)
+            };
+
+            let (mut previous_sender, mut previous_timestamp) = (0..pos)
+                .rev()
+                .find_map(|i| sdk_items.item(i).filter(|item| !is_hidden(item)))
+                .and_downcast::<Event>()
+                .filter(Event::can_show_header)
+                .map(|event| (event.sender_id(), event.origin_server_ts()))
+                .unzip();
 
             // Update the headers of changed events plus the first event after them.
-            for i in pos..=pos + nb {
+            let mut end = pos + nb;
+            let mut i = pos;
+            while i <= end {
                 let Some(current) = self.item_at(i) else {
                     break;
                 };
+                i += 1;
+
+                if is_hidden(current.upcast_ref()) {
+                    // The first event after the batch is the first one drawn.
+                    if i > end {
+                        end += 1;
+                    }
+                    continue;
+                }
                 let Ok(current) = current.downcast::<Event>() else {
                     previous_sender = None;
                     continue;
@@ -853,6 +955,10 @@ mod imp {
                 self.event_map
                     .borrow_mut()
                     .insert(event.identifier(), event.clone());
+
+                if event.is_stable_poll_event() {
+                    self.has_stable_polls.set(true);
+                }
 
                 // Keep track of the activity of the sender.
                 if event.counts_as_unread()
@@ -1093,32 +1199,52 @@ impl Timeline {
             .expect("task was not aborted")
     }
 
-    /// The event an attachment sent through this timeline names in its
-    /// fallback reply, if this timeline shows a thread.
+    /// The timeline, as the core keeps it.
     ///
-    /// An attachment's thread relation is made by the SDK's send queue from
-    /// the event it is told to reply to, with the flaw `send_message()`
-    /// describes. So this is the newest event that is a message, whose
-    /// relation the SDK does read, or the root, which has none to misread.
-    /// The fallback may then skip a sticker; the thread is right.
+    /// For what is sent through the core rather than through the SDK's
+    /// timeline: an attachment, whose thread relation the core chooses.
+    pub(crate) fn core(&self) -> CoreTimeline {
+        self.imp().core().clone()
+    }
+
+    /// The poll the given event of this timeline is, counted, if it is one.
+    pub(crate) fn poll_of(&self, event: &Event) -> Option<Poll> {
+        let own_member = self.room().own_member();
+        self.imp()
+            .stable_polls
+            .borrow()
+            .poll_of(&event.item(), Some(own_member.user_id()))
+    }
+
+    /// Send the given poll through this timeline.
     ///
-    /// This is `Timeline::thread_reply_target()` of the core, which keeps it
-    /// to itself.
-    pub(crate) async fn thread_reply_target(&self) -> Option<OwnedEventId> {
-        let root = self.thread_root()?;
-        let matrix_timeline = self.matrix_timeline();
+    /// In a thread's timeline the poll is sent into the thread.
+    pub(crate) async fn send_poll(&self, poll: NewPoll) -> Result<(), PollError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.send_poll(poll).await })
+            .await
+            .expect("task was not aborted")
+    }
 
-        let target = spawn_tokio!(async move {
-            matrix_timeline.items().await.iter().rev().find_map(|item| {
-                let event = item.as_event()?;
-                event.content().as_message()?;
-                event.event_id().map(ToOwned::to_owned)
-            })
-        })
-        .await
-        .expect("task was not aborted");
+    /// Set our own user's vote in the poll that the given event starts: the
+    /// given answers, and none to take the vote back.
+    pub(crate) async fn vote_poll(
+        &self,
+        event_id: OwnedEventId,
+        selections: Vec<String>,
+    ) -> Result<(), PollError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.vote_poll(event_id, selections).await })
+            .await
+            .expect("task was not aborted")
+    }
 
-        Some(target.unwrap_or(root))
+    /// End the poll that the given event starts.
+    pub(crate) async fn end_poll(&self, event_id: OwnedEventId) -> Result<(), PollError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.end_poll(event_id).await })
+            .await
+            .expect("task was not aborted")
     }
 
     /// Send the given receipt through this timeline.

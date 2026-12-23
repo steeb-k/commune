@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use commune_core::session::Poll;
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
 use matrix_sdk_ui::timeline::{
@@ -13,7 +14,10 @@ use ruma::events::{
 };
 use ruma::{
     MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
-    events::{AnySyncTimelineEvent, StateEventType, TimelineEventType, receipt::Receipt},
+    events::{
+        AnySyncTimelineEvent, MessageLikeEventType, StateEventType, TimelineEventType,
+        receipt::Receipt,
+    },
     serde::Raw,
 };
 use serde::{Deserialize, de::IgnoredAny};
@@ -637,16 +641,101 @@ impl Event {
     ///
     /// - `m.room.message`
     /// - `m.sticker`
+    /// - a poll, in either form
     pub(crate) fn is_message_like(&self) -> bool {
         match self.item().content() {
             TimelineItemContent::MsgLike(msg_like) => {
                 matches!(
                     msg_like.kind,
                     MsgLikeKind::Message(_) | MsgLikeKind::Sticker(_)
-                )
+                ) || self.is_poll()
             }
             _ => false,
         }
+    }
+
+    /// Which event of a stable poll this is, if it is one.
+    ///
+    /// The SDK does not aggregate `m.poll.start`, `m.poll.response` and
+    /// `m.poll.end`: it holds each as a message-like event of a type it
+    /// does not know and keeps nothing of it but that type. The core counts
+    /// them into a poll; see `doc/polls.md`.
+    fn stable_poll_type(&self) -> Option<MessageLikeEventType> {
+        let item = self.item();
+        let TimelineItemContent::MsgLike(msg_like) = item.content() else {
+            return None;
+        };
+        let MsgLikeKind::Other(other) = &msg_like.kind else {
+            return None;
+        };
+
+        let event_type = other.event_type();
+        matches!(
+            event_type,
+            MessageLikeEventType::PollStart
+                | MessageLikeEventType::PollResponse
+                | MessageLikeEventType::PollEnd
+        )
+        .then(|| event_type.clone())
+    }
+
+    /// Whether this is an event of a stable poll, of any kind.
+    pub(super) fn is_stable_poll_event(&self) -> bool {
+        self.stable_poll_type().is_some()
+    }
+
+    /// Whether this is a part of a stable poll rather than a message: a
+    /// vote, an end or an edit, which the timeline holds as items of their
+    /// own and which are never drawn.
+    ///
+    /// This is the rule of the core's `StablePolls::hides()`, answered from
+    /// the event alone so that the timeline's filter does not have to wait
+    /// for the aggregation: everything but a start, and a start that
+    /// replaces another.
+    pub(crate) fn is_stable_poll_part(&self) -> bool {
+        match self.stable_poll_type() {
+            None => false,
+            Some(MessageLikeEventType::PollStart) => self
+                .raw()
+                .and_then(|raw| {
+                    raw.get_field::<PollRelationDeHelper>("content")
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|content| content.relates_to)
+                .is_some_and(|relation| {
+                    relation.rel_type.as_deref() == Some("m.replace") && relation.event_id.is_some()
+                }),
+            Some(_) => true,
+        }
+    }
+
+    /// Whether this event is a poll, in either form.
+    pub(crate) fn is_poll(&self) -> bool {
+        if self.item().content().as_poll().is_some() {
+            return true;
+        }
+
+        matches!(
+            self.stable_poll_type(),
+            Some(MessageLikeEventType::PollStart)
+        ) && !self.is_stable_poll_part()
+    }
+
+    /// The poll this event is, counted, if it is one.
+    ///
+    /// The unstable form is the SDK's aggregate, and is there as soon as
+    /// the event is. The stable form is aggregated by the core from the
+    /// items of the timeline, which happens a moment after they change, so
+    /// this can be `None` for an event that [`Self::is_poll()`].
+    pub(crate) fn poll(&self) -> Option<Poll> {
+        self.timeline().poll_of(self)
+    }
+
+    /// Tell whoever presents this event that it changed, when what changed
+    /// is not in the SDK's item: the count of a stable poll.
+    pub(super) fn emit_item_changed(&self) {
+        self.emit_by_name::<()>("item-changed", &[]);
     }
 
     /// Whether this is a call event.
@@ -776,7 +865,9 @@ impl Event {
 
     /// Whether this event can show a header.
     pub(crate) fn can_show_header(&self) -> bool {
-        self.item().content().can_show_header()
+        // The core has no header for a poll, because it had no polls when
+        // the rule was written; a poll is said by somebody like any message.
+        self.item().content().can_show_header() || self.is_poll()
     }
 
     /// Get the ID of the event this event replies to, if any.
@@ -852,9 +943,9 @@ impl Event {
     pub(crate) fn can_be_replied_to(&self) -> bool {
         let item = self.item();
 
-        // We only allow to reply to messages and stickers.
+        // We only allow to reply to messages, stickers and polls.
         let content = item.content();
-        if !content.is_message() && !content.is_sticker() {
+        if !content.is_message() && !content.is_sticker() && !self.is_poll() {
             return false;
         }
 
@@ -869,10 +960,10 @@ impl Event {
 
     /// Whether this event can be reacted to.
     pub(crate) fn can_be_reacted_to(&self) -> bool {
-        // We only allow to react to messages and stickers.
+        // We only allow to react to messages, stickers and polls.
         let item = self.item();
         let content = item.content();
-        if !content.is_message() && !content.is_sticker() {
+        if !content.is_message() && !content.is_sticker() && !self.is_poll() {
             return false;
         }
 
@@ -978,4 +1069,18 @@ const NON_REDACTABLE_EVENTS: &[TimelineEventType] = &[
 #[derive(Deserialize)]
 struct UnsignedRedactedDeHelper {
     redacted_because: Option<IgnoredAny>,
+}
+
+/// A helper type to read the relation of a stable poll event.
+#[derive(Deserialize)]
+struct PollRelationDeHelper {
+    #[serde(rename = "m.relates_to")]
+    relates_to: Option<PollRelationTargetDeHelper>,
+}
+
+/// The relation inside a [`PollRelationDeHelper`].
+#[derive(Deserialize)]
+struct PollRelationTargetDeHelper {
+    rel_type: Option<String>,
+    event_id: Option<IgnoredAny>,
 }

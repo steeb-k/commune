@@ -10,6 +10,7 @@ mod info;
 #[cfg(not(target_os = "android"))]
 mod location;
 mod message_state_stack;
+mod poll;
 mod reaction;
 mod reaction_list;
 mod reply;

@@ -36,6 +36,8 @@ mod imp {
         send_all_button: TemplateChild<gtk::Button>,
         #[template_child]
         media: TemplateChild<MediaContentViewer>,
+        #[template_child]
+        caption_entry: TemplateChild<gtk::Entry>,
         /// The answer, once given: whether everything waiting is to be
         /// sent too.
         notifier: OnceCell<OneshotNotifier<Option<bool>>>,
@@ -113,14 +115,35 @@ mod imp {
 
         /// Set the image to preview.
         pub(super) fn set_image(&self, image: &gdk::Texture) {
+            self.caption_entry.set_visible(true);
             self.media.view_image(image);
             self.set_loading(false);
         }
 
         /// Set the file to preview.
         pub(super) async fn set_file(&self, file: gio::File, content_type: ContentType) {
+            // A file can have a caption; a location, the other thing this
+            // dialog previews, cannot.
+            self.caption_entry.set_visible(true);
             self.media.view_file(file.into(), Some(content_type)).await;
             self.set_loading(false);
+        }
+
+        /// The caption that was written, if any.
+        pub(super) fn caption(&self) -> Option<String> {
+            let caption = self.caption_entry.text();
+            let caption = caption.trim();
+
+            (!caption.is_empty()).then(|| caption.to_owned())
+        }
+
+        /// Send the attachment from the caption's field, as Enter does in
+        /// the composer.
+        #[template_callback]
+        fn caption_activated(&self) {
+            if self.send_button.is_sensitive() {
+                self.send();
+            }
         }
 
         /// Set the location to preview.
@@ -210,6 +233,11 @@ impl AttachmentDialog {
                 imp.set_file(file, content_type).await;
             }
         ));
+    }
+
+    /// The caption that was written for the attachment, if any.
+    pub(super) fn caption(&self) -> Option<String> {
+        self.imp().caption()
     }
 
     /// Create an attachment dialog to preview and send a location.

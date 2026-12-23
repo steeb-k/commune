@@ -9,7 +9,14 @@ use matrix_sdk::{Room as MatrixRoom, sync::Notification};
 use matrix_sdk_ui::notification_client::{NotificationEvent, NotificationItem};
 #[cfg(target_os = "android")]
 use ruma::events::AnyStrippedStateEvent;
-use ruma::{OwnedRoomId, RoomId, api::client::device::get_device};
+use ruma::{
+    OwnedRoomId, RoomId, UserId,
+    api::client::device::get_device,
+    events::{
+        AnyMessageLikeEventContent, AnySyncTimelineEvent,
+        poll::unstable_start::UnstablePollStartEventContent, room::message::Relation,
+    },
+};
 use tracing::{debug, warn};
 
 mod notifications_settings;
@@ -37,7 +44,10 @@ use crate::{
     spawn_tokio,
     utils::{
         OneshotNotifier,
-        matrix::{AnySyncOrStrippedTimelineEvent, MatrixEventIdUri, MatrixIdUri, MatrixRoomIdUri},
+        matrix::{
+            AnySyncOrStrippedTimelineEvent, MatrixEventIdUri, MatrixIdUri, MatrixRoomIdUri,
+            poll_summary,
+        },
     },
 };
 
@@ -386,7 +396,7 @@ impl Notifications {
         #[cfg(not(target_os = "android"))]
         let show_sender = !is_direct;
 
-        let Some(kind) = NotificationBody::of(&event, session.user_id()) else {
+        let Some(kind) = notification_kind(&event, session.user_id()) else {
             debug!("Received notification for event of unexpected type {event:?}",);
             return;
         };
@@ -556,7 +566,7 @@ impl Notifications {
 
         // As in `show_push()`: the sender travels as the message's `Person`,
         // so the body must not name them a second time.
-        let Some(kind) = NotificationBody::of(&event, session.user_id()) else {
+        let Some(kind) = notification_kind(&event, session.user_id()) else {
             debug!("Received push for event of unexpected type {event:?}");
             return;
         };
@@ -946,6 +956,54 @@ fn truncate_body(body: &str) -> Cow<'_, str> {
         Cow::Owned(body)
     } else {
         Cow::Borrowed(body)
+    }
+}
+
+/// What the given event says, if a notification can say it.
+///
+/// This is the core's `NotificationBody::of()`, except for a poll. The core
+/// says "Poll: " and the question as a text, in English, because a variant
+/// of its own would need a sentence from every embedder; here the same line
+/// is made from the catalog.
+fn notification_kind(
+    event: &AnySyncOrStrippedTimelineEvent,
+    own_user_id: &UserId,
+) -> Option<NotificationBody> {
+    if let Some(question) = poll_question(event) {
+        return Some(NotificationBody::Text(poll_summary(Some(&question))));
+    }
+
+    NotificationBody::of(event, own_user_id)
+}
+
+/// The question of the poll that the given event starts, in either form,
+/// when it starts one.
+fn poll_question(event: &AnySyncOrStrippedTimelineEvent) -> Option<String> {
+    let AnySyncOrStrippedTimelineEvent::Sync(sync_event) = event else {
+        return None;
+    };
+    let AnySyncTimelineEvent::MessageLike(message_event) = &**sync_event else {
+        return None;
+    };
+
+    match message_event.original_content()? {
+        AnyMessageLikeEventContent::UnstablePollStart(UnstablePollStartEventContent::New(poll)) => {
+            Some(poll.poll_start.question.text)
+        }
+        // An edit of a poll is not a poll.
+        AnyMessageLikeEventContent::PollStart(poll)
+            if !matches!(poll.relates_to, Some(Relation::Replacement(_))) =>
+        {
+            Some(
+                poll.poll
+                    .question
+                    .text
+                    .find_plain()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        }
+        _ => None,
     }
 }
 

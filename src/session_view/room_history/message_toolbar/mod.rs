@@ -1,20 +1,16 @@
 use std::collections::HashMap;
 
 use adw::{prelude::*, subclass::prelude::*};
+use commune_core::session::TimelineError;
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
 use matrix_sdk::{
     Client,
     attachment::{AttachmentInfo, BaseFileInfo, Thumbnail},
-    room::{
-        edit::EditedContent,
-        reply::{EnforceThread, Reply},
-    },
+    room::edit::EditedContent,
 };
-use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, TimelineEventItemId, TimelineItemContent,
-};
+use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
 use ruma::{
     OwnedEventId, OwnedRoomId,
     events::{
@@ -22,8 +18,8 @@ use ruma::{
         room::{
             ImageInfo,
             message::{
-                AddMentions, LocationMessageEventContent, MessageType, ReplyWithinThread,
-                RoomMessageEventContent,
+                LocationMessageEventContent, MessageType, RoomMessageEventContent,
+                TextMessageEventContent,
             },
             tombstone::RoomTombstoneEventContent,
         },
@@ -36,6 +32,7 @@ mod attachment_dialog;
 mod completion;
 mod composer_parser;
 mod composer_state;
+mod poll_dialog;
 mod sticker_picker;
 mod voice_recorder;
 
@@ -44,6 +41,7 @@ use self::{
     attachment_dialog::{AttachmentDialog, AttachmentResponse},
     completion::CompletionPopover,
     composer_parser::ComposerParser,
+    poll_dialog::PollCreateDialog,
     sticker_picker::StickerPicker,
     voice_recorder::{VoiceRecorder, VoiceRecorderError},
 };
@@ -224,6 +222,10 @@ mod imp {
                     obj.imp().send_location().await;
                 },
             );
+
+            klass.install_action("message-toolbar.create-poll", None, |obj, _, _| {
+                obj.imp().create_poll();
+            });
 
             klass.install_property_action("message-toolbar.markdown", "markdown-enabled");
         }
@@ -731,6 +733,22 @@ mod imp {
                 "message-toolbar.send-location",
                 enable && Location::new().is_available(),
             );
+            self.obj()
+                .action_set_enabled("message-toolbar.create-poll", enable);
+        }
+
+        /// Open the dialog to write a poll and send it through the current
+        /// timeline: into the room, or into the thread that is shown.
+        fn create_poll(&self) {
+            if !self.can_compose_message() || !self.can_send_non_text_messages.get() {
+                return;
+            }
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
+
+            let dialog = PollCreateDialog::new(&timeline);
+            dialog.present(Some(&*self.obj()));
         }
 
         /// Start recording a voice message.
@@ -850,7 +868,7 @@ mod imp {
                 filename: format!("{}.ogg", gettext("Voice message")),
             };
 
-            self.send_attachment(source, mime, AttachmentInfo::Voice(base_info), None)
+            self.send_attachment(source, mime, AttachmentInfo::Voice(base_info), None, None)
                 .await;
         }
 
@@ -1283,37 +1301,43 @@ mod imp {
             toast!(self.obj(), msg);
         }
 
-        /// Send the attachment with the given data.
+        /// Send the attachment with the given data, with the given caption
+        /// if there is one.
+        ///
+        /// Through the core, which asks the homeserver's upload limit before
+        /// it sends -- rather than uploading the whole file to be told no at
+        /// the end -- and which chooses the event an attachment sent into a
+        /// thread replies to; see `doc/threads.md`. The caption goes out as
+        /// the specification writes one: it is the body of the message, and
+        /// the name of the file moves to `filename`.
         async fn send_attachment(
             &self,
             source: AttachmentSource,
             mime: mime::Mime,
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
+            caption: Option<String>,
         ) {
             let Some(timeline) = self.timeline.upgrade() else {
                 return;
             };
 
-            // Ask the homeserver's upload limit before sending, rather than
-            // uploading the whole file to be told no at the end. The answer
-            // is cached after the first ask; when it cannot be had, the
-            // upload proceeds and the server stays the judge.
-            let size = match &source {
-                AttachmentSource::Data { bytes, .. } => u64::try_from(bytes.len()).ok(),
-                AttachmentSource::File(path) => {
-                    std::fs::metadata(path).ok().map(|metadata| metadata.len())
-                }
-            };
-            if let Some(size) = size
-                && let Some(session) = timeline.room().session()
-            {
-                let client = session.client();
-                let handle =
-                    spawn_tokio!(async move { client.load_or_fetch_max_upload_size().await });
-                if let Ok(max_upload_size) = handle.await.expect("task was not aborted")
-                    && size > u64::from(max_upload_size)
-                {
+            let caption = caption
+                .map(|caption| caption.trim().to_owned())
+                .filter(|caption| !caption.is_empty())
+                .map(TextMessageEventContent::plain);
+
+            let core = timeline.core();
+            let result = spawn_tokio!(async move {
+                core.send_attachment_with(source, mime, info, thumbnail, caption)
+                    .await
+            })
+            .await
+            .expect("task was not aborted");
+
+            match result {
+                Ok(()) => {}
+                Err(TimelineError::UploadTooLarge { max_bytes }) => {
                     toast!(
                         self.obj(),
                         gettext(
@@ -1321,91 +1345,13 @@ mod imp {
                             // is a variable name.
                             "This file is too large, the homeserver takes up to {max}",
                         ),
-                        max = glib::format_size(u64::from(max_upload_size)).as_str(),
+                        max = glib::format_size(max_bytes).as_str(),
                     );
-                    return;
                 }
-            }
-
-            if let Some(reply_to) = timeline.thread_reply_target().await {
-                self.send_thread_attachment(&timeline, source, mime, info, thumbnail, reply_to)
-                    .await;
-                return;
-            }
-
-            let config = AttachmentConfig {
-                info: Some(info),
-                thumbnail,
-                ..Default::default()
-            };
-
-            let matrix_timeline = timeline.matrix_timeline();
-
-            let handle = spawn_tokio!(async move {
-                matrix_timeline
-                    .send_attachment(source, mime, config)
-                    .use_send_queue()
-                    .await
-            });
-
-            if let Err(error) = handle.await.unwrap() {
-                error!("Could not send file: {error}");
-                toast!(self.obj(), gettext("Could not send file"));
-            }
-        }
-
-        /// Send the attachment with the given data into the thread that the
-        /// given timeline shows, with the given event as the target of the
-        /// fallback reply.
-        ///
-        /// What the SDK's timeline does for an attachment -- read the file,
-        /// hand it to the room's send queue -- with the reply chosen by us
-        /// rather than inferred: see `Timeline::thread_reply_target()`. The
-        /// core does the same in its own `send_thread_attachment()`.
-        async fn send_thread_attachment(
-            &self,
-            timeline: &Timeline,
-            source: AttachmentSource,
-            mime: mime::Mime,
-            info: AttachmentInfo,
-            thumbnail: Option<Thumbnail>,
-            reply_to: OwnedEventId,
-        ) {
-            let mut config = matrix_sdk::attachment::AttachmentConfig::new();
-            config.info = Some(info);
-            config.thumbnail = thumbnail;
-            config.reply = Some(Reply {
-                event_id: reply_to,
-                enforce_thread: EnforceThread::Threaded(ReplyWithinThread::No),
-                add_mentions: AddMentions::Yes,
-            });
-
-            let matrix_room = timeline.room().matrix_room().clone();
-            let handle = spawn_tokio!(async move {
-                let (data, filename) = match source {
-                    AttachmentSource::Data { bytes, filename } => (bytes, filename),
-                    AttachmentSource::File(path) => {
-                        let filename = path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .ok_or_else(|| "the file has no usable name".to_owned())?
-                            .to_owned();
-                        let data = std::fs::read(&path).map_err(|error| error.to_string())?;
-                        (data, filename)
-                    }
-                };
-
-                matrix_room
-                    .send_queue()
-                    .send_attachment(filename, mime, data, config)
-                    .await
-                    .map(|_send_handle| ())
-                    .map_err(|error| error.to_string())
-            });
-
-            if let Err(error) = handle.await.expect("task was not aborted") {
-                error!("Could not send file: {error}");
-                toast!(self.obj(), gettext("Could not send file"));
+                Err(error) => {
+                    error!("Could not send file: {error}");
+                    toast!(self.obj(), gettext("Could not send file"));
+                }
             }
         }
 
@@ -1429,6 +1375,7 @@ mod imp {
             if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
                 return;
             }
+            let caption = dialog.caption();
 
             let bytes = image.save_to_png_bytes();
             let filesize = bytes.len().try_into().ok();
@@ -1443,7 +1390,7 @@ mod imp {
                 bytes: bytes.to_vec(),
                 filename,
             };
-            self.send_attachment(source, mime::IMAGE_PNG, info, thumbnail)
+            self.send_attachment(source, mime::IMAGE_PNG, info, thumbnail, caption)
                 .await;
         }
 
@@ -1594,6 +1541,7 @@ mod imp {
             let file = source_file.as_gfile();
 
             let mut send_all = false;
+            let mut caption = None;
             if ask {
                 let dialog = AttachmentDialog::new(&file_info.filename);
                 dialog.set_file(file.clone(), file_info.mime.type_().as_str().into());
@@ -1604,6 +1552,9 @@ mod imp {
                     AttachmentResponse::SendAll => send_all = true,
                     AttachmentResponse::Send => {}
                 }
+                // The caption is this file's: the ones sent with it without
+                // being asked about have none.
+                caption = dialog.caption();
             }
 
             let size = file_info.size.map(Into::into);
@@ -1629,7 +1580,7 @@ mod imp {
                 _ => (AttachmentInfo::File(BaseFileInfo { size }), None),
             };
 
-            self.send_attachment(source, file_info.mime, info, thumbnail)
+            self.send_attachment(source, file_info.mime, info, thumbnail, caption)
                 .await;
 
             if send_all {

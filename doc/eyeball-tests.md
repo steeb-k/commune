@@ -1698,3 +1698,73 @@ Cairo renderer and driven by a script; none of it on a real desktop.
 * [ ] **Backing out of Add Account.** Log in to a second account and press
       Back on the verification page: the device is gone from the account's
       session list as another client shows it.
+
+## Polls on the desktop — `doc/polls.md` — 22 December 2026
+
+Seen in the hidden rig, under the Cairo renderer and driven by a script;
+none of it on a real desktop.
+
+* [ ] **A poll is a poll.** A room with polls from Element: each shows an
+      icon and its question, "Choose one" or "Choose up to N", its answers
+      with a radio or check mark, a count and a bar, and "N votes" under
+      them. Nothing reads "Unsupported event", and a poll that others voted
+      in keeps its sender's avatar and name.
+* [ ] **The bars read well.** Light and dark, the bubble layout on and off,
+      a narrow window: the bar is as wide as the answer's share, the count
+      sits at the row's end, a long answer wraps without pushing the count
+      out, and hovering a row tints it like a flat button.
+* [ ] **Voting.** Click an answer: the mark and the count move at once and
+      stay. Click another in a single-choice poll: the vote moves. Click your
+      own vote: it is taken back. In a "Choose up to 2" poll a third click
+      toasts "This poll takes up to 2 answers". Element shows the same
+      counts.
+* [ ] **Voting with the keyboard.** Tab reaches each answer, Space or Enter
+      votes, and a screen reader says "radio button, Tea, your vote,
+      3 votes".
+* [ ] **A secret poll.** One made with results after the end: no counts and
+      no bars, "Results are shown when the poll ends", your own mark still
+      shows; once ended the counts appear.
+* [ ] **An ended poll.** "Final results · N votes", the winner bold, the
+      other bars paler, nothing reacts to a click, and the cursor does not
+      suggest it would.
+* [ ] **End Poll.** The menu of your own open poll has _End Poll_ in a
+      section of its own; somebody else's has it only where you moderate. It
+      asks "End Poll?" with a red button, and afterwards the entry is gone.
+* [ ] **Making one.** The composer's menu has _Poll_ above _Location_. The
+      dialog: the question has the cursor, Enter in an answer moves on and
+      adds a third, the remove buttons are disabled at two answers, _Add
+      Answer_ at twenty, _Send_ until there is a question and two answers.
+      Sent, the dialog closes and the poll is in the room. The same from
+      inside a thread puts it in the thread.
+* [ ] **Around a poll.** A reply to one quotes "Poll: " and the question, in
+      the bar while writing and in the sent message. _Copy Text_ copies the
+      question. A pinned poll reads "Poll: question" in the pinned list.
+      _Remove_ removes it. A right click on the question opens the message's
+      menu, not a Cut/Copy one.
+* [ ] **A notification for a poll** reads "Poll: " and the question.
+
+## A reply's quote, a search result at the bottom, and a caption — 22 December 2026
+
+`doc/search.md`, "A jump in place has to switch off the stick to the bottom"
+and "A reply's quote goes to the message it quotes"; `doc/threads.md` for the
+caption. Seen in the hidden rig only.
+
+* [ ] **A click on a reply's quote goes to the quoted message.** One a
+      screen up: the view scrolls and the message is highlighted, with no
+      _Back to Latest_. One from months ago: the room opens around it, with
+      _Back to Latest_. Inside a thread, a quote of another reply in it:
+      highlighted, still in the thread. The pointer is a hand over the
+      quote, and a link inside the quote still opens as a link.
+* [ ] **A search result for a message that is already loaded.** With the
+      room at the bottom, search for a word from a message a few screens up
+      and click the result: the search closes on that message, highlighted —
+      not on the bottom of the room. After Esc or scrolling to the bottom,
+      new messages still keep the view at the bottom.
+* [ ] **A pinned message, the same.** With the room at the bottom, open the
+      pinned list and click one that is loaded: the view lands on it.
+* [ ] **A caption.** Attach a picture, or paste one: the preview has an
+      _Add a caption…_ entry under it; Enter sends. The message shows the
+      picture with the words under it, and Element shows them as its
+      caption with the file's own name kept. The same with a file, and
+      inside a thread. Left empty, the message is as it always was. A voice
+      message has no such entry.

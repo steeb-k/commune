@@ -21,7 +21,7 @@ use crate::{
     components::{AvatarImageSafetySetting, Pill, PillSource},
     session::{Event, Member, Room, Timeline},
     spawn, spawn_tokio,
-    utils::matrix::{AT_ROOM, find_at_room, find_html_mentions},
+    utils::matrix::{AT_ROOM, find_at_room, find_html_mentions, poll_summary},
 };
 
 // The duration in seconds we wait for before saving a change.
@@ -724,7 +724,17 @@ impl MessageEventSource {
     pub(crate) fn msgtype(&self) -> Option<MessageType> {
         match self {
             Self::OriginalEvent(event) => Some(event.content.msgtype.clone()),
-            Self::Event(event) => Some(event.message()?.msgtype().clone()),
+            Self::Event(event) => {
+                // A poll has no message type; the line that stands for it
+                // where it is quoted is shown as a text.
+                if event.is_poll() {
+                    let poll = event.poll();
+                    let summary = poll_summary(poll.as_ref().map(|poll| poll.question.as_str()));
+                    return Some(MessageType::text_plain(summary));
+                }
+
+                Some(event.message()?.msgtype().clone())
+            }
         }
     }
 

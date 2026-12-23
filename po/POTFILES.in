@@ -207,6 +207,8 @@ src/session_view/room_history/message_row/location.rs
 src/session_view/room_history/message_row/message_state_stack.blp
 src/session_view/room_history/message_row/mod.blp
 src/session_view/room_history/message_row/mod.rs
+src/session_view/room_history/message_row/poll.blp
+src/session_view/room_history/message_row/poll.rs
 src/session_view/room_history/message_row/reaction/mod.rs
 src/session_view/room_history/message_row/reaction_list.blp
 src/session_view/room_history/message_row/reply.blp
@@ -219,6 +221,8 @@ src/session_view/room_history/message_toolbar/attachment_dialog.rs
 src/session_view/room_history/message_toolbar/completion/completion_popover.rs
 src/session_view/room_history/message_toolbar/mod.blp
 src/session_view/room_history/message_toolbar/mod.rs
+src/session_view/room_history/message_toolbar/poll_dialog.blp
+src/session_view/room_history/message_toolbar/poll_dialog.rs
 src/session_view/room_history/message_toolbar/sticker_picker/gif_page.blp
 src/session_view/room_history/message_toolbar/sticker_picker/mod.blp
 src/session_view/room_history/message_toolbar/sticker_picker/pack_image_button.rs

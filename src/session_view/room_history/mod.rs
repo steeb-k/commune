@@ -296,6 +296,22 @@ mod imp {
             );
 
             klass.install_action(
+                "room-history.focus-on-event",
+                Some(&String::static_variant_type()),
+                |obj, _, v| {
+                    let Some(event_id) = v
+                        .and_then(String::from_variant)
+                        .and_then(|s| EventId::parse(s).ok())
+                    else {
+                        error!("Could not parse event ID to show");
+                        return;
+                    };
+
+                    obj.imp().show_event_from_row(event_id);
+                },
+            );
+
+            klass.install_action(
                 "room-history.reply",
                 Some(&String::static_variant_type()),
                 |obj, _, v| {
@@ -1192,8 +1208,9 @@ mod imp {
             } else {
                 self.set_is_auto_scrolling(false);
                 // The bottom of a focused timeline is not the newest message, so never
-                // stick to it.
-                self.set_sticky(is_at_bottom && !self.is_focused());
+                // stick to it. Nor while an event is being shown: see
+                // `can_stick_to_bottom()`.
+                self.set_sticky(is_at_bottom && self.can_stick_to_bottom());
                 self.update_scroll_btn();
 
                 // Remove the typing row if the user scrolls up.
@@ -1213,13 +1230,28 @@ mod imp {
                 return;
             }
 
-            if self.is_sticky.get() {
+            if self.is_sticky.get() && self.can_stick_to_bottom() {
                 self.scroll_down();
             } else {
                 self.update_scroll_btn();
             }
 
             self.load_more_events_if_needed();
+        }
+
+        /// Whether the history may follow its bottom at all right now.
+        ///
+        /// Not in a timeline focused on an event, whose bottom is not the
+        /// present. And not while an event of the live timeline is being
+        /// shown: the history is scrolled to that event from where it was,
+        /// which is usually the bottom, and it was sticking there. Closing
+        /// the search or the list of pinned messages to show the event maps
+        /// the list again, which changes the adjustment, which a history
+        /// that sticks answers by scrolling back down -- after the scroll to
+        /// the event, so that the click on a search result closed the search
+        /// and went nowhere.
+        fn can_stick_to_bottom(&self) -> bool {
+            !self.is_focused() && self.highlighted_event_id.borrow().is_none()
         }
 
         /// Set whether the room history should stick to the newest message in
@@ -1261,6 +1293,12 @@ mod imp {
                     #[weak(rename_to = imp)]
                     self,
                     move || {
+                        if !imp.is_auto_scrolling.get() {
+                            // Something else took the history elsewhere in
+                            // the meantime: an event to show.
+                            return;
+                        }
+
                         imp.listview
                             .scroll_to(n_items - 1, gtk::ListScrollFlags::FOCUS, None);
                     }
@@ -1462,10 +1500,13 @@ mod imp {
         /// The event the timeline is pointed at, whether by a focused
         /// timeline or by a highlight on the live one.
         fn target_event_id(&self) -> Option<OwnedEventId> {
-            self.timeline
-                .obj()
-                .and_then(|timeline| timeline.focused_event_id())
-                .or_else(|| self.highlighted_event_id.borrow().clone())
+            // The highlight first: in a timeline focused on one event, a row
+            // can still point at another.
+            self.highlighted_event_id.borrow().clone().or_else(|| {
+                self.timeline
+                    .obj()
+                    .and_then(|timeline| timeline.focused_event_id())
+            })
         }
 
         /// Whether the given event is the one the timeline is pointed at.
@@ -1557,6 +1598,11 @@ mod imp {
             self.highlighted_event_id.replace(Some(event_id));
             self.highlight_scroll_done.set(false);
 
+            // The history goes to the event now, not to its bottom: see
+            // `can_stick_to_bottom()`.
+            self.set_is_auto_scrolling(false);
+            self.set_sticky(false);
+
             if wait {
                 let source_id = glib::timeout_add_seconds_local_once(
                     HIGHLIGHT_WAIT_SECONDS,
@@ -1575,6 +1621,27 @@ mod imp {
             self.update_target_event_rows();
         }
 
+        /// Show the event with the given ID, for a row of the history that
+        /// points at it: the quote of a reply.
+        ///
+        /// A thread and a timeline focused on an event are not the room's
+        /// live timeline, and what a row of theirs points at is usually
+        /// beside it: when the timeline on screen holds the event it is
+        /// shown there, rather than by leaving for the live timeline.
+        /// Everything else is [`RoomHistory::focus_on_event()`], which is
+        /// what a link to an event does.
+        fn show_event_from_row(&self, event_id: OwnedEventId) {
+            if let Some(timeline) = self.timeline.obj().filter(|timeline| {
+                (timeline.is_thread() || timeline.is_focused())
+                    && timeline.has_event(&TimelineEventItemId::EventId(event_id.clone()))
+            }) {
+                self.highlight_event(&timeline, event_id, false);
+                return;
+            }
+
+            self.obj().focus_on_event(event_id);
+        }
+
         /// Stop highlighting an event, after a moment of it being highlighted.
         fn arm_unhighlight(&self) {
             if let Some(source_id) = self.unhighlight_timeout.take() {
@@ -1590,6 +1657,7 @@ mod imp {
                         imp.unhighlight_timeout.take();
                         imp.highlighted_event_id.take();
                         imp.update_target_event_rows();
+                        imp.restore_sticky();
                     }
                 ),
             );
@@ -1626,7 +1694,18 @@ mod imp {
 
             if self.highlighted_event_id.take().is_some() {
                 self.update_target_event_rows();
+                self.restore_sticky();
             }
+        }
+
+        /// Stick to the bottom of the history again if that is where it is,
+        /// once the event that was being shown is not anymore.
+        ///
+        /// While it was, nothing stuck; and nothing says so again until the
+        /// next scroll, so an event shown at the very bottom would leave
+        /// the history not following new messages.
+        fn restore_sticky(&self) {
+            self.set_sticky(self.is_at_bottom() && self.can_stick_to_bottom());
         }
 
         /// Update the room menu for the current state.

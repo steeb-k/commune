@@ -9,9 +9,9 @@ into a room was nothing at all, not even a line saying something was there.
 
 ## Scope
 
-**The core counts polls in both forms, and the Android application draws
-them, votes in them, ends them and makes them. The desktop draws nothing
-yet** — see "What the desktop needs" for exactly what is waiting for it.
+**The core counts polls in both forms, and both applications draw them, vote
+in them, end them and make them** — Android first, the desktop since
+22 December 2026 ("On the desktop").
 
 What exists:
 
@@ -28,7 +28,11 @@ What exists:
   the focused timeline; a tap votes; _End Poll_ in the long-press sheet; a
   _Poll_ entry in the attach menu that opens a page to write one, in the room
   and in a thread.
-* The room list and a notification say "Poll: " and the question.
+* On the desktop: a poll row in the room, the thread view and a focused
+  timeline; a click votes; _End Poll_ in the message menu; a _Poll_ entry in
+  the composer's menu that opens a dialog to write one, in the room and in a
+  thread.
+* The Android room list and a notification say "Poll: " and the question.
 
 ## Where polls were being dropped
 
@@ -165,9 +169,10 @@ message, and `NotificationBody::of()` returns it as a `Text`.
 
 It is a `Text` rather than a variant of its own on purpose. The desktop
 matches `NotificationBody` exhaustively, so a new variant would not compile
-there until it had a sentence for it. **This does change the desktop**: a
-notification for a poll now reads "sender: Poll: question" where there was
-none. The line is English and untranslated until the variant exists.
+there until it had a sentence for it. The core's line is English. The
+desktop does not use it: `notification_kind()` in
+`src/session/notifications/mod.rs` reads the question itself and builds the
+line with `gettext` ("On the desktop").
 
 A poll counts as unread and as activity (`counts_as_unread` in
 `matrix/ext_traits.rs`), in both forms; a vote and an end do not.
@@ -242,35 +247,95 @@ additions to `ui/RoomScreen.kt`, `ui/ThreadScreen.kt` and `CommuneState.kt`.
   dropped with the rest of a composer's unfinished work when the thread or
   the room is left (`dropComposerWork`).
 
-## What the desktop needs
+## On the desktop
 
-Nothing in `src/` was changed, and the desktop behaves as before except for
-the notification line above. To draw polls it has to:
+Built on 22 December 2026 and seen in the hidden rig only ("Seen in the
+desktop rig" at the end); the checks for a real screen are in
+`doc/eyeball-tests.md` under "Polls on the desktop".
 
-1. Call `commune_core::session::set_polls_in_timelines(true)` once at start.
-   From then on its timelines hold poll items, and — for the stable form —
-   response, end and edit items.
-2. On every change of a timeline's items, call
-   `CoreTimeline::stable_polls(&items)` (async; it reads power levels only
-   when an item ends a poll) and keep the `StablePolls`.
-3. Skip every item for which `StablePolls::hides(&item.unique_id().0)` is
-   true. Without this each stable vote is an "Unsupported event" row.
-4. For an event item, `StablePolls::poll_of(event, Some(own_user_id))` is
-   `Some(Poll)` when it is a poll in either form. Read `question`, `kind`,
-   `max_selections`, `answers` (`id`, `text`, `votes`, `is_own_vote`,
-   `is_winner`), `total_voters`, `is_ended`, `end_time`, `results_visible`
-   and `is_edited`. Draw counts only when `results_visible`; they are zero
-   otherwise anyway.
-5. A press on an answer: `poll.toggled(answer_id)` gives the new selections
-   or `None`; send them with `CoreTimeline::vote_poll(event_id, selections)`.
-   Ending is `end_poll(event_id)`, creating is `send_poll(NewPoll { … })`,
-   each through the timeline that is displayed. `PollError` wants a
-   `gettext` rendering beside the English `to_user_facing()`.
-6. Give `NotificationBody` a `Poll(String)` variant with a translated
-   sentence, and have `of_message()` return it in place of the `Text`.
-
-The desktop's "Unsupported event" arm in `message_row/content.rs` is where a
-poll lands until step 4 is done, which is why step 1 is not on yet.
+* **The switch.** `src/lib.rs` calls
+  `commune_core::session::set_polls_in_timelines(true)` right after the
+  application's name is set, before any session exists.
+* **The stable form's hidden items.** The desktop's `Timeline`
+  (`src/session/room/timeline/mod.rs`) keeps a `StablePolls` and counts it
+  again after every batch of diffs that held an item of a stable poll type
+  (`queue_stable_polls_count()` → `count_stable_polls()`, one idle callback a
+  batch, with a generation number so that a slow count does not overwrite a
+  newer one). A room that has never held a stable poll event never runs it.
+  The count is asynchronous, and a row may not be drawn as "Unsupported
+  event" while it runs, so **what is hidden is decided synchronously, by the
+  event's type**: `Event::is_stable_poll_part()` is true for an
+  `m.poll.response`, an `m.poll.end`, and an `m.poll.start` whose raw content
+  carries an `m.replace` relation. The filter that hides state events hides
+  those. This is a second copy of a rule `StablePolls::hides()` has — the
+  one deliberate one — and it is broader by one case: an edit by somebody
+  who was not the author is hidden here and ignored there, which is the same
+  on screen.
+* **Headers.** `update_items_headers()` skips the hidden items when it looks
+  for the previous sender, or a poll after somebody's stable vote would lose
+  its avatar and name. The core's `can_show_header()` is false for a poll, so
+  the desktop's `Event::can_show_header()` adds `is_poll()`.
+* **The poll.** `Event::poll()` is `StablePolls::poll_of(item, own_user_id)`
+  through `Timeline::poll_of()`; when the count changes a stable poll, the
+  timeline emits `item-changed` on that event so the row redraws.
+  `Event::is_poll()` makes a poll a message for the menu, the reply and the
+  reactions.
+* **The row.** `message_row/poll.rs` and `poll.blp`, `MessagePoll`: an icon
+  and the question, "Choose one" or "Choose up to N" while it can be voted
+  in, "(edited)", the answers, and the line under them — "N votes", "No
+  votes yet", "Results are shown when the poll ends", "Final results ·
+  N votes". **An answer is a flat `GtkButton`** with a check or radio mark
+  inside it that takes no input, the answer, and where `results_visible` the
+  count and a `GtkLevelBar` at its share of the voters. A real
+  `GtkCheckButton` was the first thought and was dropped: it toggles itself
+  on a click, and the row must show what the core says, not what was
+  pressed. The button has the accessible role of a radio button or a check
+  box, the checked state, and a label that says everything the row draws —
+  "Tea, your vote, 3 votes, winner". A winner is bold; once the poll has
+  ended the other bars are dimmed and nothing can be pressed. Only stock
+  libadwaita classes are used; there is no stylesheet entry for a poll.
+  The question is not selectable: a selectable label takes the right click
+  and shows GTK's own menu in place of the message's.
+* **Voting.** A press asks `poll.toggled(answer_id)` and sends the result
+  with `Timeline::vote_poll()`. The new selection is drawn at once
+  (`poll_with_pending`, as on Android: marks moved, counts adjusted where
+  visible), and dropped when the timeline agrees, when the send fails (with
+  a toast), and after fifteen seconds regardless. A press on one answer too
+  many toasts "This poll takes up to N answers".
+* **The menu.** A poll gets what a text gets — reactions, _Reply_, _Reply in
+  Thread_, _Pin_, _Copy Message Link_, _Properties_, _Report…_, _Remove_ —
+  and _Copy Text_ copies the question. _Edit_ is not offered. **_End Poll_**
+  (`event.end-poll` in `event_actions/group.rs`, its own section in
+  `context_menu.blp`) is there when the poll is open, has an event ID, and
+  is ours or we can redact others'; it asks first, with a destructive
+  button. The desktop has no _Forward…_ and no _Select_ for any message, so
+  there is none for a poll.
+* **A reply to a poll** quotes "Poll: " and the question
+  (`poll_summary()` in `src/utils/matrix/mod.rs`), in the row and in the
+  composer's reply bar — `MessageEventSource::msgtype()` hands the bar a
+  plain text of that line. So does the pinned list's row. A reply to a poll
+  saved in a draft is not restored as a reply: the draft code only knows
+  room messages.
+* **Making one.** _Poll_ in the composer's "more" menu
+  (`message-toolbar.create-poll`), hidden where one cannot send.
+  `message_toolbar/poll_dialog.rs` and `.blp`, `PollCreateDialog`, an
+  `AdwDialog`: the question, two answers to start with and _Add Answer_ up
+  to twenty, each with a remove button that is disabled at two, _Allow
+  Multiple Answers_ and _Show Results Only After the Poll Ends_. Enter in an
+  answer moves to the next or adds one. _Send_ is enabled once there is a
+  question and two answers that are not blank; it goes through
+  `Timeline::send_poll()` on **the timeline the history shows**, which is
+  what puts a poll made in the thread view into the thread. The dialog
+  closes when the core has taken the poll and shows the error in its own
+  toast when it has not.
+* **Errors.** `poll_error_message()` in `src/utils/matrix/mod.rs` is the
+  `gettext` rendering of every `PollError`.
+* **Notifications.** `notification_kind()` wraps `NotificationBody::of()`
+  and returns the translated "Poll: question" for a start event in either
+  form. A `Poll` variant in the core would be tidier and waits for the core
+  to be open for editing from this side.
+* **The sidebar** has no message preview on the desktop, so there is nothing
+  to say "Poll: " in.
 
 ## Testing
 
@@ -332,11 +397,32 @@ is not there on the next one.
 * `android-kotlin/…/CommuneState.kt` — `pressPollAnswer`, `pendingPollVotes`,
   `canEndPoll`, `endPoll`, the poll page's state, `sendPoll`.
 * `android-kotlin/…/core/commune_core.kt` — regenerated.
+* `src/lib.rs` — the switch.
+* `src/session/room/timeline/mod.rs` — `StablePolls`, the count, the hidden
+  items in the filter and in the headers, `poll_of()`, `send_poll()`,
+  `vote_poll()`, `end_poll()`.
+* `src/session/room/timeline/event/mod.rs` — `is_poll()`, `poll()`,
+  `is_stable_poll_part()`, the header override.
+* `src/session_view/room_history/message_row/poll.rs`, `poll.blp` — the row.
+  `content.rs` beside them builds it, and the quote of a poll.
+* `src/session_view/room_history/message_toolbar/poll_dialog.rs`,
+  `poll_dialog.blp` — the dialog; `mod.rs` and `mod.blp` there, the menu
+  entry.
+* `src/session_view/room_history/event_actions/group.rs`,
+  `context_menu.blp` — _End Poll_ and _Copy Text_.
+* `src/session_view/room_history/message_toolbar/composer_state.rs`,
+  `pinned/row.rs`, `src/session/notifications/mod.rs`,
+  `src/utils/matrix/mod.rs` — the "Poll: question" line and the error
+  sentences.
 
 ## Rebase guide
 
-* Upstream Fractal has no polls; nothing here conflicts with it. `src/` is
-  untouched.
+* Upstream Fractal has no polls, so the new files conflict with nothing. The
+  places a rebase can lose are the edits to upstream's files: the filter and
+  `update_items_headers()` in `timeline/mod.rs` (lose them and stable votes
+  come back as "Unsupported event" rows, or a poll loses its header), the
+  poll arm at the top of `update_for_event` in `message_row/content.rs`, and
+  `Event::is_message_like()`, which the menu hangs on.
 * **An SDK bump is what to watch.** If the SDK starts aggregating the stable
   form, `default_event_filter` will pass `m.poll.start` and the items will
   stop being `MsgLikeKind::Other`: `stable_poll_type()` then finds nothing,
@@ -357,7 +443,9 @@ is not there on the next one.
 
 ## Not done
 
-* **The desktop draws nothing**, as above.
+* On the desktop: a poll in the search results and in the threads list is
+  whatever those made of an unknown event; a draft's reply to a poll is
+  dropped; there is no "who voted".
 * **Editing a poll.** An edit made elsewhere is shown, with "(edited)"; one
   cannot be made here.
 * **A stable poll's votes in a thread or in the pinned list**, as above.
@@ -384,3 +472,34 @@ results · 4 votes" with both answers as winners. The create page from the
 attach menu sent "Made on Android?" as an unstable start with its text
 fallback. Not looked at: the thread page, an encrypted room, an undisclosed
 poll's footer, multiple choice from the device, the light theme.
+
+## Seen in the desktop rig
+
+22 December 2026, uncommitted on top of `9dbbfa58`, in the hidden rig of
+`testing/headless/` as alice against the throwaway Synapse. Everything below
+was a screenshot, and every send was read back from the server.
+
+* The seeded room "Polls": every state draws — both forms, disclosed with
+  bars and counts, undisclosed with "Results are shown when the poll ends",
+  ended with "Final results", bold winners and dimmed losers, "(edited)" and
+  "Choose up to 2"; no stable vote, end or edit is a row; a poll after hidden
+  votes keeps its avatar and name; a reply quotes "Poll: question".
+* A click on "Yes" in "Made on Android?" moved the mark at once and sent an
+  unstable response; _End Poll_ asked, sent the end, the row went to "Final
+  results · 1 vote" and the entry left the menu.
+* A stable poll: a vote, a second answer, a third refused with the toast, a
+  vote taken back — `m.poll.response` each time, `m.selections` as drawn.
+* The dialog sent "Made on desktop: which color?" with three answers and
+  multiple choice; Enter added an answer, remove and add worked. In the
+  thread view it sent a poll with `rel_type: m.thread` on the right root; in
+  "Polls (encrypted)" an undisclosed one, voted in, as `m.room.encrypted`.
+* A reply to a poll from the composer: the bar and the sent row both quote
+  the question. _Remove_ on a poll removed it. Two polls pinned from the
+  server show as "Poll: question" in the pinned list, and a click goes to
+  the poll.
+* The accessibility tree reads "radio button: Cats, 2 votes, winner" and
+  "check box: Chips, 1 vote".
+
+Not looked at: the notification, _Copy Text_'s clipboard, _Pin_ pressed from
+the menu, the bubble layout, the dark theme, a narrow window, a keyboard-only
+vote, a poll in a focused timeline, twenty answers, a failed send.

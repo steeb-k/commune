@@ -1150,7 +1150,7 @@ impl Timeline {
 
     /// Send the given attachment, after asking the homeserver's upload
     /// limit.
-    async fn send_attachment_with(
+    pub async fn send_attachment_with(
         &self,
         source: AttachmentSource,
         mime: mime::Mime,
@@ -1257,7 +1257,7 @@ impl Timeline {
     /// describes. So it is pointed at the latest event whose relation the
     /// SDK does read — a message — or at the root, which has none to
     /// misread. The fallback may then skip a sticker; the thread is right.
-    async fn thread_reply_target(&self, matrix_timeline: &SdkTimeline) -> Option<OwnedEventId> {
+    pub async fn thread_reply_target(&self, matrix_timeline: &SdkTimeline) -> Option<OwnedEventId> {
         let root = self.thread_root()?;
 
         Some(
