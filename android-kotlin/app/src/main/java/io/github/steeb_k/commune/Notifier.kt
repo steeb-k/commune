@@ -18,7 +18,9 @@ import android.app.NotificationManager
 import android.content.Context
 import io.github.steeb_k.commune.core.CoreApp
 import io.github.steeb_k.commune.core.FfiRoom
+import io.github.steeb_k.commune.core.FfiNotificationBody
 import io.github.steeb_k.commune.core.FfiRoomCategory
+import io.github.steeb_k.commune.core.FfiSyncNotification
 import kotlin.concurrent.thread
 
 /// `app` is the core, asked for when a message is posted: the notifier
@@ -49,6 +51,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
 
     init {
         createMessageChannels(manager)
+        AccountNames.attach(context)
     }
 
     /// The account's "Enable Notifications for This Account" was flipped.
@@ -68,6 +71,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
             .filter { it.tag == account && isMessageChannel(it.notification.channelId) }
             .forEach { manager.cancel(it.tag, it.id) }
         AnnouncedMessages.forgetAccount(context, account)
+        AccountNames.forget(account)
         relabel(app())
     }
 
@@ -127,12 +131,20 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
         // on another device comes down whichever source put it up: the
         // count at zero is the server saying every device is done with it.
         val shown = manager.activeNotifications.filter { it.tag == account }.mapTo(HashSet()) { it.id }
+        AnnouncedMessages.heard(context, account)
         // An account signed in to a moment ago: its backlog is recorded,
         // not announced.
         val settling = AnnouncedMessages.settling(context, account)
         for (room in rooms) {
             val id = roomNotificationId(room.roomId)
-            val count = room.notificationCount.toLong()
+            // The homeserver's figure, not the list's badge: the badge is
+            // zero as soon as the room's own timeline has been read here,
+            // and a reply in a thread — which that does not read — then
+            // looked like "read on every device". Its notification came
+            // down the moment it went up, and the record of what had been
+            // announced was dropped with it, so the next start of the
+            // process announced the room's latest message all over again.
+            val count = room.serverNotificationCount.toLong()
             // Or an account whose own switch is off. What arrives while
             // it is off is recorded the same way, so that switching it
             // back on announces what comes next and not the backlog: on
@@ -141,18 +153,35 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
             if (settling || !enabled) {
                 if (!enabled && id in shown) manager.cancel(account, id)
                 if (count > 0) {
-                    room.latestEventId?.let {
-                        AnnouncedMessages.claim(
-                            context, account, room.roomId, it, room.latestEventTimestamp.toLong(),
+                    // While the account settles, only its backlog is
+                    // recorded as seen. What is stamped after the login is
+                    // live, and [announce] says it: recording it here first
+                    // is how a mention sent half a minute after signing in
+                    // came to be announced by nobody.
+                    val live = enabled && room.latestEventTimestamp.toLong() > 0L &&
+                        !AnnouncedMessages.beforeLogin(
+                            context, account, room.latestEventTimestamp.toLong(),
                         )
-                    }
+                    if (!live) seen(account, room)
                     AnnouncedMessages.setKnown(context, account, room.roomId, count)
                 }
                 continue
             }
-            if (count == 0L && room.roomId != visibleRoomId && room.roomId != callRoomId &&
-                id in shown && predatesAnnounced(account, room)
-            ) {
+            val onScreen = room.roomId == visibleRoomId || room.roomId == callRoomId
+            if (room.category == FfiRoomCategory.INVITED && !onScreen) {
+                // An invitation has no count: the server keeps none for a
+                // room not joined. Its notification is [announce]'s, from
+                // the invitation itself, and it stays until the invitation
+                // is answered — zero here says nothing about it.
+                continue
+            }
+            if (room.category == FfiRoomCategory.LEFT) {
+                // Left, or an invitation declined: nothing of it remains.
+                val had = AnnouncedMessages.forget(context, account, room.roomId)
+                if (had || id in shown) manager.cancel(account, id)
+                continue
+            }
+            if (count == 0L && !onScreen && id in shown && predatesAnnounced(account, room)) {
                 // A zero from before the message the shade is showing: the
                 // push announced it and the sync has not caught up. Taking
                 // it for "read everywhere" removed the notification a
@@ -161,9 +190,16 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 // picked up.
                 continue
             }
-            if (count == 0L || room.roomId == visibleRoomId || room.roomId == callRoomId) {
-                val had = AnnouncedMessages.forget(context, account, room.roomId)
-                if (had || id in shown) manager.cancel(account, id)
+            if (count == 0L || onScreen) {
+                // Read, here or on another device. The notification comes
+                // down; the record stays, with the room's latest message
+                // added to it as seen. It used to be dropped, and the
+                // next count above zero — a reply in a thread is enough —
+                // then announced that latest message as if it were the
+                // news, to someone who had read it minutes before.
+                if (id in shown) manager.cancel(account, id)
+                seen(account, room)
+                AnnouncedMessages.setKnown(context, account, room.roomId, count)
                 continue
             }
             // The account's backlog from before it was signed in to here,
@@ -172,11 +208,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                     context, account, room.latestEventTimestamp.toLong(),
                 )
             ) {
-                room.latestEventId?.let {
-                    AnnouncedMessages.claim(
-                        context, account, room.roomId, it, room.latestEventTimestamp.toLong(),
-                    )
-                }
+                seen(account, room)
                 AnnouncedMessages.setKnown(context, account, room.roomId, count)
                 continue
             }
@@ -194,7 +226,18 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                     val timestamp = room.latestEventTimestamp.toLong()
                     if (AnnouncedMessages.claim(context, account, room.roomId, eventId, timestamp)) {
                         AnnouncedMessages.setKnown(context, account, room.roomId, count)
-                        post(account, label, room, body, timestamp, count.toInt())
+                        // A message from before this process started is
+                        // not arriving now: whatever came in while the
+                        // process was gone is announced, aloud, by
+                        // [announce] from the sync that catches up. What
+                        // is left for this branch is a latest message
+                        // nobody recorded — after an update, or one a
+                        // busy room's sync skipped — and it goes up
+                        // without a sound.
+                        post(
+                            account, label, room, body, timestamp, count.toInt(),
+                            quiet = timestamp < processStart - STALE_MS,
+                        )
                     } else if (id in shown) {
                         // Already announced, and still in the shade: only
                         // the count moves. Swiped away, it stays away.
@@ -227,34 +270,141 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 // and only more unread than last announced is news — the
                 // same count after a restart is not.
                 count > AnnouncedMessages.known(context, account, room.roomId) -> {
-                    AnnouncedMessages.setKnown(context, account, room.roomId, count)
                     if (id in shown && !summaryShownFor(context, account, room.roomId)) {
                         // The shade holds a real message for the room,
                         // which says more than a count would: it keeps its
                         // words and takes the new figure.
+                        AnnouncedMessages.setKnown(context, account, room.roomId, count)
                         refreshRoomCount(context, account, room.roomId, count.toInt())
                         continue
                     }
-                    val countText = if (count == 1L) "1 new message" else "$count new messages"
-                    postRoomMessage(
-                        context,
-                        account,
-                        label,
-                        room.roomId,
-                        io.github.steeb_k.commune.ui.roomName(room),
-                        room.isDirect,
-                        null,
-                        countText,
-                        count.toInt(),
-                        summary = true,
-                        // A count line already in the shade is corrected
-                        // in place: the same line with a new figure does
-                        // not sound again.
-                        update = id in shown,
-                        canReply = room.category != FfiRoomCategory.INVITED,
-                    )
+                    // The event behind the count may be on its way through
+                    // [announce] with its own words — the room list and the
+                    // notifying events leave the core on two tasks, and
+                    // the list is often first. The count line waits a
+                    // moment for it, and is only posted if nothing else
+                    // accounted for the count meanwhile.
+                    val roomId = room.roomId
+                    main.postDelayed({ countLine(account, roomId) }, COUNT_LINE_WAIT_MS)
                 }
             }
+        }
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /// When this process started, near enough: the notifier is built with
+    /// the application's state.
+    private val processStart = System.currentTimeMillis()
+
+    /// Record the room's latest message as seen, without announcing it.
+    private fun seen(account: String, room: FfiRoom) {
+        val eventId = room.latestEventId ?: return
+        AnnouncedMessages.claim(context, account, room.roomId, eventId, room.latestEventTimestamp.toLong())
+    }
+
+    /// The line that is only a count, "3 new messages", for a room whose
+    /// unread count rose with nothing readable behind it. Decided again
+    /// from what the account delivered last: by now [announce] may have
+    /// said it in words, or the room may have been read.
+    private fun countLine(account: String, roomId: String) {
+        val state = delivered[account] ?: return
+        if (!state.enabled) return
+        val core = app()
+        val room = state.rooms.firstOrNull { it.roomId == roomId } ?: return
+        if (room.category == FfiRoomCategory.INVITED || room.category == FfiRoomCategory.LEFT) return
+        if (roomOnScreen(core, account, roomId)) return
+        val count = room.serverNotificationCount.toLong()
+        if (count <= AnnouncedMessages.known(context, account, roomId)) return
+        AnnouncedMessages.setKnown(context, account, roomId, count)
+        val shown = activeFor(account, roomId)
+        if (shown && !summaryShownFor(context, account, roomId)) {
+            refreshRoomCount(context, account, roomId, count.toInt())
+            return
+        }
+        val countText = if (count == 1L) "1 new message" else "$count new messages"
+        postRoomMessage(
+            context,
+            account,
+            accountLabel(core, account),
+            roomId,
+            io.github.steeb_k.commune.ui.roomName(room),
+            room.isDirect,
+            null,
+            countText,
+            count.toInt(),
+            summary = true,
+            // A count line already in the shade is corrected in place: the
+            // same line with a new figure does not sound again.
+            update = shown,
+        )
+    }
+
+    private fun activeFor(account: String, roomId: String): Boolean {
+        val id = roomNotificationId(roomId)
+        return manager.activeNotifications.any { it.tag == account && it.id == id }
+    }
+
+    /// An event the account's push rules notify for arrived with a sync:
+    /// announce it, in its own words. Called on the main thread.
+    ///
+    /// This is what announces a reply inside a thread and an invitation,
+    /// neither of which [update] can see — the room list names the latest
+    /// message of the room's own timeline, which a thread reply does not
+    /// change, and an invitation has no count — and it is what the GTK
+    /// application's notifications are made from. It is also the one that
+    /// knows an event is arriving now rather than being found unread,
+    /// which is why a new account's quiet minute does not apply to it:
+    /// only what is stamped before the login is that account's backlog.
+    fun announce(notification: FfiSyncNotification) {
+        val core = app()
+        val account = notification.userId
+        val roomId = notification.roomId
+        val signedIn = try {
+            core.sessions().any { it.userId == account }
+        } catch (_: Exception) {
+            false
+        }
+        if (!signedIn || !AppForeground.notificationsEnabled(account)) return
+        AnnouncedMessages.heard(context, account)
+        val invite = notification.body is FfiNotificationBody.Invite
+        val timestamp = notification.timestamp.toLong()
+        // An invitation carries no time. The ones a new login finds
+        // waiting are its backlog like everything else it finds.
+        if (invite && AnnouncedMessages.settling(context, account)) return
+        if (AnnouncedMessages.beforeLogin(context, account, timestamp)) return
+        // Read on another device before this one caught up: the same sync
+        // brought the count, and it says so.
+        if (!invite && notification.unreadCount == 0uL) return
+        val onScreen = account == core.sessionUserId()
+        if (onScreen && (roomId == visibleRoomId || roomId == callRoomId)) return
+        // An invitation is stripped state and has no event ID; who it is
+        // from stands in, so that the same invitation delivered twice is
+        // one notification. The record goes when the invitation is
+        // declined, so a second one is news again.
+        val eventId = notification.eventId ?: "invite:${notification.senderId}"
+        if (!AnnouncedMessages.claim(context, account, roomId, eventId, timestamp, byEventOnly = true)) return
+        val count = notification.unreadCount.toLong()
+        if (count > 0) AnnouncedMessages.setKnown(context, account, roomId, count)
+        val label = accountLabel(core, account)
+        thread {
+            // An emote already reads as the sender followed by the body;
+            // naming them again would double it.
+            val sender = if (notification.body is FfiNotificationBody.Emote) {
+                null
+            } else {
+                senderPerson(core, roomId, notification.senderId, notification.senderName, account = account)
+            }
+            if (roomOnScreen(core, account, roomId)) return@thread
+            postRoomMessage(
+                context, account, label, roomId, notification.roomName, notification.isDirect, sender,
+                notificationSentence(notification.body, notification.senderName, notification.isDirect),
+                count.toInt().takeIf { it > 0 },
+                if (timestamp > 0L) timestamp else System.currentTimeMillis(),
+                canReply = !invite,
+                threadRoot = notification.threadRoot,
+                eventId = notification.eventId,
+            )
         }
     }
 
@@ -285,6 +435,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
         timestamp: Long,
         count: Int,
         replacing: String? = null,
+        quiet: Boolean = false,
     ) {
         val name = io.github.steeb_k.commune.ui.roomName(room)
         val senderId = room.latestEventSender
@@ -304,10 +455,19 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 if (roomOnScreen(app(), account, room.roomId)) return@thread
                 postRoomMessage(
                     context, account, label, room.roomId, name, room.isDirect, sender, body, count, timestamp,
-                    canReply = canReply,
+                    canReply = canReply, quiet = quiet, eventId = room.latestEventId,
                 )
             }
         }
+    }
+
+    private companion object {
+        /// How long the count line waits for the event's own words.
+        const val COUNT_LINE_WAIT_MS = 2_500L
+
+        /// How far before the start of the process a message has to be
+        /// stamped to count as found rather than arriving.
+        const val STALE_MS = 60_000L
     }
 }
 

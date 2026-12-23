@@ -123,7 +123,10 @@ fun SidebarScreen(state: CommuneState) {
             state.rooms.groupingBy { roomName(it) }.eachCount().filterValues { it > 1 }.keys
         }
 
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        // The list's place is the state's, not this screen's: the screen
+        // leaves composition whenever a room is opened, and a place kept
+        // here was the top of the list again on every way back.
+        LazyColumn(state = state.sidebarList, modifier = Modifier.fillMaxSize()) {
             for ((category, title) in SECTIONS) {
                 val section = state.rooms
                     .filter { it.category == category }
@@ -184,22 +187,33 @@ private fun AccountSwitcherSheet(state: CommuneState) {
                     }
                     .padding(horizontal = 24.dp, vertical = 10.dp),
             ) {
-                InitialsAvatar(
+                // The person, as every other list shows one: their name
+                // and picture, with the ID under the name. The rows used
+                // to be bare IDs over initials made from them.
+                val displayName = io.github.steeb_k.commune.AccountNames.of(account)
+                val localpart = account.userId.removePrefix("@").substringBefore(':')
+                MxcAvatar(
+                    state,
                     identifier = account.userId.ifEmpty { account.sessionId },
-                    name = account.userId.removePrefix("@").substringBefore(':')
-                        .ifEmpty { "?" },
+                    name = displayName ?: localpart.ifEmpty { "?" },
+                    avatarUrl = account.avatarUrl,
                     size = 36.dp,
+                    account = account.userId.takeIf { account.ready },
                 )
                 Spacer(Modifier.size(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        account.userId.ifEmpty { "Restoring…" },
+                        displayName ?: account.userId.ifEmpty { "Restoring…" },
                         style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        account.homeserver,
+                        if (displayName != null) account.userId else account.homeserver,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     // A session that could not be restored says why, as
                     // the GTK switcher's row does, and can be forgotten.
@@ -635,6 +649,23 @@ private fun RoomRow(state: CommuneState, room: FfiRoom, ambiguous: Boolean, onCl
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        // Two rooms that go by one name — two direct chats
+                        // with people called the same — are told apart
+                        // here, beside the name they share. The ID used to
+                        // lead the line below, where it read as the sender
+                        // of the message that followed it.
+                        val other = room.directMemberId
+                        if (ambiguous && other != null) {
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                other,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
                         if (room.isDirect) {
                             Spacer(Modifier.size(6.dp))
                             Icon(
@@ -668,7 +699,7 @@ private fun RoomRow(state: CommuneState, room: FfiRoom, ambiguous: Boolean, onCl
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        roomPreview(room, ambiguous),
+                        roomPreview(room),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -740,26 +771,22 @@ private fun RoomRow(state: CommuneState, room: FfiRoom, ambiguous: Boolean, onCl
     }
 }
 
-/// The line under a room's name: its latest message, with who sent it
-/// where that is not obvious. An invitation says that it is one. A room
-/// that shares its name with another leads with the other person's ID.
-private fun roomPreview(room: FfiRoom, ambiguous: Boolean): String {
-    val who = room.directMemberId?.takeIf { ambiguous }
-    if (room.category == FfiRoomCategory.INVITED) {
-        return listOfNotNull(who, "Invitation").joinToString(" · ")
-    }
+/// The line under a room's name: its latest message, and who sent it, said
+/// one way — "You:" for our own, the sender's name and a colon in a room
+/// of several, and nothing in a direct chat, where a message that is not
+/// ours is theirs. An invitation says that it is one.
+private fun roomPreview(room: FfiRoom): String {
+    if (room.category == FfiRoomCategory.INVITED) return "Invitation"
 
     val body = room.latestEventBody?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() }
-    val message = when {
-        body == null -> null
+        ?: return ""
+    return when {
         room.latestEventIsOwn -> "You: $body"
-        // In a direct chat a message that is not ours is theirs.
         room.isDirect -> body
         else -> room.latestEventSender
             ?.removePrefix("@")?.substringBefore(':')
             ?.let { "$it: $body" } ?: body
     }
-    return listOfNotNull(who, message).joinToString(" · ")
 }
 
 /// The room row's long-press menu: read state, notifications, the category

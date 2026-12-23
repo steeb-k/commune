@@ -366,11 +366,44 @@ timelines too, harmlessly.
 
 Not done on Android: the thread's composer keeps no draft — the room's is
 one text per room in the SDK's store, and a thread's would need a key of its
-own, as the desktop's composer states have — a message in a thread cannot be
-replied to individually, and read receipts sent while reading a thread are
-not the thread's own. The threads list is not drawn. Going to a message that is a
+own, as the desktop's composer states have — and a message in a thread cannot be
+replied to individually. The threads list is not drawn. Going to a message that is a
 reply inside a thread — from a search result, say — opens the thread's
 events in the room screen's focused view, not in this one.
+
+### A thread is read with a receipt of its own — 23 December 2026
+
+Until this date the Android thread view sent no receipt at all. The room's
+receipt is for the room's own timeline (`thread_id: main`), so the homeserver
+went on counting every reply in a thread as unread however often the thread
+was read: a room whose timeline was read to the end kept its badge, and every
+start of the application announced "(11 unread)" for it again.
+
+`Timeline` in `ui/RoomScreen.kt` takes an `onReadToEnd`, called whenever the
+newest item is laid out on the display, and the thread screen passes
+`CommuneState.threadReadToEnd()`, which coalesces bursts and calls the facade's
+`mark_thread_read(room_id, root_event_id)`. That sends `Read` — or
+`ReadPrivate`, as the session's setting says — through the open thread's
+timeline, and the SDK scopes a receipt by the timeline it travels through, so
+it goes out with `thread_id` set to the root. Not while the application is in
+the background, as the room's is not.
+
+`mark_thread_read_as(user_id, room_id, root_event_id, event_id)` is the same
+receipt for a thread that is not open, by `Room::send_single_receipt` with
+`ReceiptThread::Thread`: _Mark as read_ on the notification for a threaded
+reply uses it, next to the room's receipt.
+
+Both are on the facade only. Seen on the emulator against Synapse: the
+thread's count in `unread_thread_notifications` went from 2 to nothing on
+opening the thread, the receipt on the server carried the root as its
+`thread_id`, and the room's badge and its notification stayed away after a
+restart.
+
+**Seen and not explained:** a thread that received replies while it was not
+open (P2 Probe on the test server, ten replies) showed only its newest five
+after a restart, with no root, and asked for nothing older; a thread of 35
+in Dev Chat that nothing new had arrived in paginated to its root as it
+should. Not looked into, and not known to be new.
 
 ## Rebase guide
 

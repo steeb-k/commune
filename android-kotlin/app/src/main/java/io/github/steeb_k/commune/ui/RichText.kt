@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -66,11 +67,14 @@ fun RichBody(
     style: TextStyle,
     color: Color,
     modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
 ) {
-    Column(modifier = modifier) {
-        blocks.forEachIndexed { index, block ->
-            if (index > 0) Spacer(Modifier.height(4.dp))
-            RichBlock(state, block, style, color)
+    androidx.compose.runtime.CompositionLocalProvider(LocalBodyLongPress provides onLongPress) {
+        Column(modifier = modifier) {
+            blocks.forEachIndexed { index, block ->
+                if (index > 0) Spacer(Modifier.height(4.dp))
+                RichBlock(state, block, style, color)
+            }
         }
     }
 }
@@ -192,6 +196,15 @@ private fun CodeBlock(text: String, style: TextStyle) {
     }
 }
 
+/// What a long press on the message this text belongs to does. A link or
+/// a mention pill takes the press for itself and calls it a tap when the
+/// finger lifts, however long it was down — so a long press that happened
+/// to start on a pill opened the Direct Chat dialog where the message's
+/// menu was wanted. A press held as long as the platform's long press is
+/// handed to this instead.
+private val LocalBodyLongPress =
+    androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
+
 /// A line of runs, as one annotated string with the emoticons placed
 /// among the words.
 @Composable
@@ -220,7 +233,18 @@ private fun RichLine(state: CommuneState, block: FfiRichBlock, style: TextStyle,
         background = primary.copy(alpha = 0.12f),
     )
 
-    val open: (String) -> Unit = { uri -> openLink(state, context, uri) }
+    val onLongPress = LocalBodyLongPress.current
+    val longPressMs = androidx.compose.ui.platform.LocalViewConfiguration.current.longPressTimeoutMillis
+    // When the finger that is on the text went down, by the clock the
+    // pointer events are stamped with.
+    val pressedAt = androidx.compose.runtime.remember { longArrayOf(0L, 0L) }
+    val open: (String) -> Unit = { uri ->
+        if (onLongPress != null && pressedAt[1] - pressedAt[0] >= longPressMs) {
+            onLongPress()
+        } else {
+            openLink(state, context, uri)
+        }
+    }
 
     val inlineContent = mutableMapOf<String, InlineTextContent>()
     val annotated = buildAnnotatedString {
@@ -275,7 +299,30 @@ private fun RichLine(state: CommuneState, block: FfiRichBlock, style: TextStyle,
         }
     }
 
-    Text(annotated, style = style, color = color, inlineContent = inlineContent)
+    Text(
+        annotated,
+        style = style,
+        color = color,
+        inlineContent = inlineContent,
+        // Only watched, on the way down to the links: nothing is consumed.
+        modifier = Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull() ?: continue
+                    when (event.type) {
+                        androidx.compose.ui.input.pointer.PointerEventType.Press -> {
+                            pressedAt[0] = change.uptimeMillis
+                            pressedAt[1] = change.uptimeMillis
+                        }
+                        androidx.compose.ui.input.pointer.PointerEventType.Release ->
+                            pressedAt[1] = change.uptimeMillis
+                        else -> {}
+                    }
+                }
+            }
+        },
+    )
 }
 
 /// The appearance of a run.

@@ -42,6 +42,31 @@ import io.github.steeb_k.commune.core.FfiRoomCategory
 fun SharePickerDialog(state: CommuneState) {
     if (!state.sharePickerNeeded) return
 
+    RoomPickerDialog(
+        state,
+        title = "Share To",
+        empty = "No rooms to share to",
+        onPick = { state.shareTo(it) },
+        onDismiss = { state.cancelShare() },
+    )
+}
+
+/// Pick one room a message can be sent to: where something shared from
+/// another application goes, and where a message is forwarded.
+///
+/// One list for both. Forwarding had a list of its own, in the order the
+/// core happened to hand the rooms over and with nothing to narrow it by,
+/// next to this one, which had both; and two direct chats with people of
+/// one name were two rows that read the same. A name more than one room
+/// goes by now has the other person's ID beside it, as the room list does.
+@Composable
+internal fun RoomPickerDialog(
+    state: CommuneState,
+    title: String,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+    empty: String = "No rooms to send to",
+) {
     var filter by remember { mutableStateOf("") }
     // The joined rooms whose power levels refuse us a message — an
     // announcement room, a read-only bridge. Empty until the core has
@@ -56,7 +81,7 @@ fun SharePickerDialog(state: CommuneState) {
     }
 
     val term = filter.trim()
-    val rooms = remember(state.rooms, refusing, term) {
+    val sendable = remember(state.rooms, refusing) {
         state.rooms
             .filter {
                 it.category == FfiRoomCategory.NORMAL ||
@@ -64,7 +89,16 @@ fun SharePickerDialog(state: CommuneState) {
                     it.category == FfiRoomCategory.LOW_PRIORITY
             }
             .filter { it.roomId !in refusing }
-            .filter { term.isEmpty() || roomName(it).contains(term, ignoreCase = true) }
+    }
+    val sharedNames = remember(sendable) {
+        sendable.groupingBy { roomName(it) }.eachCount().filterValues { it > 1 }.keys
+    }
+    val rooms = remember(sendable, term) {
+        sendable
+            .filter {
+                term.isEmpty() || roomName(it).contains(term, ignoreCase = true) ||
+                    it.directMemberId?.contains(term, ignoreCase = true) == true
+            }
             .sortedWith(
                 compareByDescending<io.github.steeb_k.commune.core.FfiRoom> { it.latestActivity }
                     .thenBy { roomName(it).lowercase() }
@@ -72,8 +106,8 @@ fun SharePickerDialog(state: CommuneState) {
     }
 
     AlertDialog(
-        onDismissRequest = { state.cancelShare() },
-        title = { Text("Share To") },
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(
@@ -85,7 +119,7 @@ fun SharePickerDialog(state: CommuneState) {
                 )
                 if (rooms.isEmpty()) {
                     Text(
-                        if (term.isEmpty()) "No rooms to share to" else "No room matches",
+                        if (term.isEmpty()) empty else "No room matches",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 16.dp),
@@ -97,19 +131,30 @@ fun SharePickerDialog(state: CommuneState) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { state.shareTo(room.roomId) }
+                                .clickable { onPick(room.roomId) }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RoomListAvatar(state, room, size = 36.dp)
                             Spacer(Modifier.size(12.dp))
-                            Text(
-                                roomName(room),
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    roomName(room),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val other = room.directMemberId
+                                if (other != null && roomName(room) in sharedNames) {
+                                    Text(
+                                        other,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                             if (room.isDirect) {
                                 Spacer(Modifier.size(6.dp))
                                 Icon(
@@ -125,7 +170,30 @@ fun SharePickerDialog(state: CommuneState) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { state.cancelShare() }) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+/// Asked when Save is pressed on something that was saved before.
+@Composable
+fun SaveAgainDialog(state: CommuneState) {
+    if (state.saveAgain == null) return
+
+    AlertDialog(
+        onDismissRequest = { state.cancelSaveAgain() },
+        title = { Text("Already Saved") },
+        text = {
+            Text(
+                "This file was saved to ${state.mediaSaver.folderLabel} before. " +
+                    "Saving it again makes a second copy."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { state.confirmSaveAgain() }) { Text("Save Again") }
+        },
+        dismissButton = {
+            TextButton(onClick = { state.cancelSaveAgain() }) { Text("Cancel") }
         },
     )
 }

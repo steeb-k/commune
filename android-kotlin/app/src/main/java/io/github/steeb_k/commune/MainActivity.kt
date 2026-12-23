@@ -184,6 +184,16 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         cameraUri?.let { outState.putString("camera_uri", it.toString()) }
+        // Where the application is, for a process the system ends while
+        // it is in the background: the rebuilt window opens the room it
+        // was in, and the thread, instead of the room list.
+        if (::state.isInitialized) {
+            state.currentPlace()?.let { (account, roomId, threadRoot) ->
+                outState.putString("place_account", account)
+                outState.putString("place_room", roomId)
+                outState.putString("place_thread", threadRoot)
+            }
+        }
     }
 
     private val avatarPicker =
@@ -437,6 +447,18 @@ class MainActivity : ComponentActivity() {
         val replayed = savedInstanceState != null ||
             ((intent?.flags ?: 0) and
                 android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        // A window rebuilt from saved state in a process that has no room
+        // open is a process that was ended in the background and started
+        // again: back to the room it was showing. A rebuild inside a
+        // living process — a rotation — finds the room still open and
+        // changes nothing.
+        savedInstanceState?.getString("place_room")?.let { roomId ->
+            state.restorePlace(
+                savedInstanceState.getString("place_account"),
+                roomId,
+                savedInstanceState.getString("place_thread"),
+            )
+        }
         if (!replayed) {
             intent?.getStringExtra("room_id")?.let { state.openRoomById(it, intent.getStringExtra("account")) }
             handleRedirect(intent)
@@ -540,6 +562,7 @@ private fun CommuneApp(state: CommuneState) {
             VerificationDialog(state)
             io.github.steeb_k.commune.ui.MatrixLinkDialog(state)
             io.github.steeb_k.commune.ui.SharePickerDialog(state)
+            io.github.steeb_k.commune.ui.SaveAgainDialog(state)
             val room = state.openRoom
             // A key produced from the setup screen takes over the
             // screen; one produced from settings shows in settings.
@@ -627,12 +650,16 @@ private fun CommuneApp(state: CommuneState) {
                 BackHandler { state.closePinned() }
                 PinnedScreen(state, room)
             } else if (state.openThreadRoot != null) {
-                BackHandler { state.closeThread() }
+                BackHandler { state.threadBack() }
                 ThreadScreen(state, room)
             } else {
                 // Out of the history around a message first, to where the
                 // room was before it was gone to; then out of the room.
-                BackHandler { if (!state.leaveFocus()) state.closeRoom() }
+                // Out of the history around a message first, to where the
+                // room was before it was gone to — or to the search results
+                // it was gone to from; then to the room a link was followed
+                // out of; then out of the room.
+                BackHandler { state.roomBack() }
                 RoomScreen(state, room)
             }
         }

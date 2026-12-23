@@ -31,11 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.steeb_k.commune.CommuneState
 import io.github.steeb_k.commune.core.FfiDevice
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-private val SEEN = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
 
 @Composable
 fun DevicesScreen(state: CommuneState) {
@@ -60,7 +56,19 @@ fun DevicesScreen(state: CommuneState) {
 
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(state.devices.size, key = { state.devices[it].deviceId }) { index ->
-                    DeviceRow(state.devices[index], onClick = { acting = state.devices[index] })
+                    val device = state.devices[index]
+                    // This session's own verdict is the one Account
+                    // Settings shows. The device list's says whether the
+                    // device is trusted locally, which a session always is
+                    // by itself: the page called an unverified session
+                    // "verified" on the row marked "This session".
+                    val verified = if (device.isCurrent && state.securityState != null) {
+                        state.securityState?.verification ==
+                            io.github.steeb_k.commune.core.FfiVerificationState.VERIFIED
+                    } else {
+                        device.isVerified
+                    }
+                    DeviceRow(device, verified, onClick = { acting = device })
                 }
             }
         }
@@ -72,7 +80,7 @@ fun DevicesScreen(state: CommuneState) {
 }
 
 @Composable
-private fun DeviceRow(device: FfiDevice, onClick: () -> Unit) {
+private fun DeviceRow(device: FfiDevice, verified: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -99,11 +107,11 @@ private fun DeviceRow(device: FfiDevice, onClick: () -> Unit) {
             Text(
                 listOfNotNull(
                     device.deviceId,
-                    if (device.isVerified) "verified" else "not verified",
-                    device.lastSeenTs?.let { SEEN.format(Date(it.toLong())) },
+                    if (verified) "verified" else "not verified",
+                    device.lastSeenTs?.let { Clock.dated("MMM d", it.toLong()) },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (device.isVerified) {
+                color = if (verified) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     MaterialTheme.colorScheme.error

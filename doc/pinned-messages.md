@@ -179,6 +179,22 @@ timeline".
 _Pin_ and _Unpin_ are offered only where `message_permissions()` says our
 member may send `m.room.pinned_events`. They were offered to everybody.
 
+**An edited message is shown as edited** — since 23 December 2026. The SDK
+loads a pinned event with its edits once, stores the result, and afterwards
+learns of an edit only from a sync that happens while it is running. An edit
+that arrived in a sync it was not there for, or that the room's own timeline
+paginated back to, never reached the pinned list, which showed the words the
+message was first sent with beside a timeline showing the edit.
+`push_pinned_items()` in the facade asks the homeserver once for the
+replacements of every pinned text message that does not already read as
+edited (`latest_edit_of()`: the newest `m.replace` by the message's own
+sender) and lays the answer over the item: body, rich blocks and the
+"(edited)" flag. Text, notices and emotes only; a caption edited on a
+picture is not covered. This is the facade's and the desktop does not have
+it — whether the desktop's pinned list shows the same stale text has not
+been looked at. Seen on the emulator in Dev Chat (`f_011_pinned` before,
+`f_013_pinned_edit` after).
+
 ## Not done
 
 * **No preview of the pinned message in the timeline row.** See above.

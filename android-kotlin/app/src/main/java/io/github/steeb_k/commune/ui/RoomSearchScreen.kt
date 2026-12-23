@@ -33,12 +33,7 @@ import androidx.compose.ui.unit.dp
 import io.github.steeb_k.commune.CommuneState
 import io.github.steeb_k.commune.R
 import io.github.steeb_k.commune.core.FfiRoom
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-private val WHEN = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
-private val WHEN_WITH_YEAR = SimpleDateFormat("MMM d, yyyy, HH:mm", Locale.getDefault())
 
 /// The body of a result with every word of the search marked in it. The
 /// server matches words wherever they stand and in any order, so each
@@ -61,7 +56,7 @@ internal fun highlightMatches(
 
 @Composable
 fun RoomSearchScreen(state: CommuneState, room: FfiRoom) {
-    var query by remember { mutableStateOf("") }
+    var query by state::roomSearchQuery
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val search = {
@@ -71,7 +66,10 @@ fun RoomSearchScreen(state: CommuneState, room: FfiRoom) {
         }
     }
     // The page is for typing into: the cursor is in the field as it opens.
+    // Not when it comes back with results, from a message one of them led
+    // to: the keyboard would cover what was come back for.
     androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (state.roomSearchResults.isNotEmpty()) return@LaunchedEffect
         try {
             focus.requestFocus()
         } catch (_: IllegalStateException) {
@@ -162,14 +160,14 @@ fun RoomSearchScreen(state: CommuneState, room: FfiRoom) {
                 }
             }
 
-            else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+            else -> LazyColumn(state = state.roomSearchList, modifier = Modifier.fillMaxSize()) {
                 items(state.roomSearchResults.size, key = { state.roomSearchResults[it].eventId }) {
                     val result = state.roomSearchResults[it]
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             // A result opens the room at its message.
-                            .clickable { state.jumpToEvent(result.eventId) }
+                            .clickable { state.openSearchResult(result.eventId) }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -178,15 +176,25 @@ fun RoomSearchScreen(state: CommuneState, room: FfiRoom) {
                                     ?: localpart(result.sender),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
+                                // A long name gives way to the date: it
+                                // took the whole row, and the date stood
+                                // on end in what was left, a letter wide.
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             Spacer(Modifier.size(8.dp))
                             Text(
                                 // A result can be years old, and the day
                                 // alone does not say which year.
-                                (if (isThisYear(result.timestamp.toLong())) WHEN else WHEN_WITH_YEAR)
-                                    .format(Date(result.timestamp.toLong())),
+                                Clock.dated(
+                                    if (isThisYear(result.timestamp.toLong())) "MMM d" else "MMM d, yyyy",
+                                    result.timestamp.toLong(),
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                         Text(

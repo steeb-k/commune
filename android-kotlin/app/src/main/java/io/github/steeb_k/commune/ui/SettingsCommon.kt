@@ -61,10 +61,13 @@ internal fun SettingsTopBar(title: String, onBack: () -> Unit) {
 internal fun SettingsPage(
     title: String,
     onBack: () -> Unit,
+    // Where the page is scrolled to. A page that has pages under it hands
+    // in one that outlives it, so that coming back from one of them lands
+    // where it was left and not at the top.
+    scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        val scroll = rememberScrollState()
         // A line under the bar once something has gone beneath it.
         Surface(shadowElevation = if (scroll.value > 0) 3.dp else 0.dp) {
             SettingsTopBar(title, onBack)

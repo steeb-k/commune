@@ -626,6 +626,9 @@ internal interface UniffiCallbackInterfaceAccountRoomsListenerMethod0 : com.sun.
 internal interface UniffiCallbackInterfaceAccountRoomsListenerMethod1 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceAccountRoomsListenerMethod2 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`notification`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceCallListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`caller`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -674,25 +677,28 @@ internal interface UniffiCallbackInterfaceVerificationListenerMethod2 : com.sun.
 internal interface UniffiCallbackInterfaceVerificationListenerMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`flowId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onUpdate", "onGone")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onUpdate", "onGone", "onNotification")
 internal open class UniffiVTableCallbackInterfaceAccountRoomsListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `onUpdate`: UniffiCallbackInterfaceAccountRoomsListenerMethod0? = null,
     @JvmField internal var `onGone`: UniffiCallbackInterfaceAccountRoomsListenerMethod1? = null,
+    @JvmField internal var `onNotification`: UniffiCallbackInterfaceAccountRoomsListenerMethod2? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `onUpdate`: UniffiCallbackInterfaceAccountRoomsListenerMethod0? = null,
         `onGone`: UniffiCallbackInterfaceAccountRoomsListenerMethod1? = null,
-    ): UniffiVTableCallbackInterfaceAccountRoomsListener(`uniffiFree`,`uniffiClone`,`onUpdate`,`onGone`,), Structure.ByValue
+        `onNotification`: UniffiCallbackInterfaceAccountRoomsListenerMethod2? = null,
+    ): UniffiVTableCallbackInterfaceAccountRoomsListener(`uniffiFree`,`uniffiClone`,`onUpdate`,`onGone`,`onNotification`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceAccountRoomsListener) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `onUpdate` = other.`onUpdate`
         `onGone` = other.`onGone`
+        `onNotification` = other.`onNotification`
     }
 
 }
@@ -945,6 +951,8 @@ external fun uniffi_commune_core_checksum_method_accountroomslistener_on_update(
 ): Short
 external fun uniffi_commune_core_checksum_method_accountroomslistener_on_gone(
 ): Short
+external fun uniffi_commune_core_checksum_method_accountroomslistener_on_notification(
+): Short
 external fun uniffi_commune_core_checksum_method_calllistener_on_incoming(
 ): Short
 external fun uniffi_commune_core_checksum_method_calllistener_on_answer(
@@ -1109,6 +1117,10 @@ external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read_as(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_mark_room_unread(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_mark_thread_read(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_mark_thread_read_as(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_member_actions(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_message_permissions(
@@ -1194,6 +1206,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_reset_cross_signing(
 external fun uniffi_commune_core_checksum_method_coreapp_reset_password(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_restore_sessions(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_retry_connection(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_retry_sends(
 ): Short
@@ -1443,6 +1457,8 @@ external fun uniffi_commune_core_fn_method_accountroomslistener_on_update(`ptr`:
 ): Unit
 external fun uniffi_commune_core_fn_method_accountroomslistener_on_gone(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+external fun uniffi_commune_core_fn_method_accountroomslistener_on_notification(`ptr`: Long,`notification`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 external fun uniffi_commune_core_fn_clone_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Long
 external fun uniffi_commune_core_fn_free_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1625,6 +1641,10 @@ external fun uniffi_commune_core_fn_method_coreapp_mark_room_read_as(`ptr`: Long
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_mark_room_unread(`ptr`: Long,`roomId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_mark_thread_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_mark_thread_read_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_member_actions(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_message_permissions(`ptr`: Long,`roomId`: RustBuffer.ByValue,
@@ -1710,6 +1730,8 @@ external fun uniffi_commune_core_fn_method_coreapp_reset_cross_signing(`ptr`: Lo
 external fun uniffi_commune_core_fn_method_coreapp_reset_password(`ptr`: Long,`newPassword`: RustBuffer.ByValue,`handle`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_restore_sessions(`ptr`: Long,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_retry_connection(`ptr`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_retry_sends(`ptr`: Long,
 ): Long
@@ -2161,6 +2183,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_accountroomslistener_on_gone() != 55847.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_accountroomslistener_on_notification() != 48305.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_calllistener_on_incoming() != 8405.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2407,6 +2432,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_mark_room_unread() != 7399.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_thread_read() != 50397.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_thread_read_as() != 63429.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_member_actions() != 8308.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2534,6 +2565,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_restore_sessions() != 15459.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_retry_connection() != 29656.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_retry_sends() != 53459.toShort()) {
@@ -3415,6 +3449,19 @@ public interface AccountRoomsListener {
      */
     fun `onGone`(`sessionId`: kotlin.String, `userId`: kotlin.String)
     
+    /**
+     * An event the account's push rules say to notify for arrived with
+     * a sync: a message, wherever in the room it is — a reply inside a
+     * thread too — or an invitation.
+     *
+     * The room lists above carry a count and the latest event of the
+     * room's own timeline, and that is not enough to announce by: a reply
+     * in a thread raises the count and changes no latest event, and an
+     * invitation has no count at all. This is the event itself, the one
+     * the application's own notifications are made from.
+     */
+    fun `onNotification`(`notification`: FfiSyncNotification)
+    
     companion object
 }
 
@@ -3559,6 +3606,29 @@ open class AccountRoomsListenerImpl: Disposable, AutoCloseable, AccountRoomsList
     
 
     
+    /**
+     * An event the account's push rules say to notify for arrived with
+     * a sync: a message, wherever in the room it is — a reply inside a
+     * thread too — or an invitation.
+     *
+     * The room lists above carry a count and the latest event of the
+     * room's own timeline, and that is not enough to announce by: a reply
+     * in a thread raises the count and changes no latest event, and an
+     * invitation has no count at all. This is the event itself, the one
+     * the application's own notifications are made from.
+     */override fun `onNotification`(`notification`: FfiSyncNotification)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_accountroomslistener_on_notification(
+        it,
+        FfiConverterTypeFfiSyncNotification.lower(`notification`),_status)
+}
+    }
+    
+    
+
+    
 
     
 
@@ -3604,6 +3674,18 @@ internal object uniffiCallbackInterfaceAccountRoomsListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `onNotification`: UniffiCallbackInterfaceAccountRoomsListenerMethod2 {
+        override fun callback(`uniffiHandle`: Long,`notification`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAccountRoomsListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onNotification`(
+                    FfiConverterTypeFfiSyncNotification.lift(`notification`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -3622,6 +3704,7 @@ internal object uniffiCallbackInterfaceAccountRoomsListener {
         uniffiClone,
         `onUpdate`,
         `onGone`,
+        `onNotification`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -5089,6 +5172,33 @@ public interface CoreAppInterface {
     suspend fun `markRoomUnread`(`roomId`: kotlin.String)
     
     /**
+     * Mark the thread given to `set_thread_listener()` as read: a read
+     * receipt on its newest event, scoped to the thread.
+     *
+     * The room's own receipt, sent through its live timeline, is for the
+     * main timeline alone — the homeserver keeps a count per thread, and
+     * only a receipt naming the thread clears that thread's. Without this
+     * a thread read to its end stayed unread on the server, and its
+     * replies came back as a badge and a notification with every start
+     * of the application. Sent through the thread's timeline, as the
+     * application's history sends receipts through the timeline it
+     * displays, so the SDK stamps it with the thread and skips a receipt
+     * that would not move the one already there. Public or private by
+     * the session's setting, as the room's is. Nothing happens when that
+     * thread is not the open one.
+     */
+    suspend fun `markThreadRead`(`roomId`: kotlin.String, `rootEventId`: kotlin.String)
+    
+    /**
+     * Mark the thread rooted at the given event as read up to the given
+     * event, as the given account, whichever one is active and whether
+     * or not the thread is open: the Mark as Read button of a
+     * notification that announced a reply in a thread. The room's own
+     * receipt does not reach a thread's count.
+     */
+    suspend fun `markThreadReadAs`(`userId`: kotlin.String, `roomId`: kotlin.String, `rootEventId`: kotlin.String, `eventId`: kotlin.String)
+    
+    /**
      * What our own user may do in the given room and to the given member
      * of it, by the room's power levels. Everything is refused for a room
      * this session does not know.
@@ -5373,6 +5483,22 @@ public interface CoreAppInterface {
      * Restore the sessions stored on this device.
      */
     suspend fun `restoreSessions`()
+    
+    /**
+     * While the active session is offline, ask its homeserver one small
+     * question, and start syncing again at once if it answers. Returns
+     * whether the session is, or now ought to be, connected.
+     *
+     * A sync that keeps failing is retried on a backoff that reaches
+     * thirty seconds, and nothing told the session when the homeserver
+     * came back before the wait was over: the embedder's bar went on
+     * saying it could not be reached for half a minute after it could.
+     * The session's own probe is a TCP dial, which a proxy or a tunnel in
+     * front of a dead homeserver answers, so it cannot be what decides
+     * here; an authenticated request can. The embedder calls this every
+     * few seconds for as long as it is showing the bar.
+     */
+    suspend fun `retryConnection`(): kotlin.Boolean
     
     /**
      * Retry the messages that failed to send, by waking the send queue
@@ -8042,6 +8168,72 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Mark the thread given to `set_thread_listener()` as read: a read
+     * receipt on its newest event, scoped to the thread.
+     *
+     * The room's own receipt, sent through its live timeline, is for the
+     * main timeline alone — the homeserver keeps a count per thread, and
+     * only a receipt naming the thread clears that thread's. Without this
+     * a thread read to its end stayed unread on the server, and its
+     * replies came back as a badge and a notification with every start
+     * of the application. Sent through the thread's timeline, as the
+     * application's history sends receipts through the timeline it
+     * displays, so the SDK stamps it with the thread and skips a receipt
+     * that would not move the one already there. Public or private by
+     * the session's setting, as the room's is. Nothing happens when that
+     * thread is not the open one.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `markThreadRead`(`roomId`: kotlin.String, `rootEventId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_thread_read(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Mark the thread rooted at the given event as read up to the given
+     * event, as the given account, whichever one is active and whether
+     * or not the thread is open: the Mark as Read button of a
+     * notification that announced a reply in a thread. The room's own
+     * receipt does not reach a thread's count.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `markThreadReadAs`(`userId`: kotlin.String, `roomId`: kotlin.String, `rootEventId`: kotlin.String, `eventId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_thread_read_as(
+                uniffiHandle,
+                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * What our own user may do in the given room and to the given member
      * of it, by the room's power levels. Everything is refused for a room
      * this session does not know.
@@ -9140,6 +9332,40 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         // lift function
         { Unit },
         
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * While the active session is offline, ask its homeserver one small
+     * question, and start syncing again at once if it answers. Returns
+     * whether the session is, or now ought to be, connected.
+     *
+     * A sync that keeps failing is retried on a backoff that reaches
+     * thirty seconds, and nothing told the session when the homeserver
+     * came back before the wait was over: the embedder's bar went on
+     * saying it could not be reached for half a minute after it could.
+     * The session's own probe is a TCP dial, which a proxy or a tunnel in
+     * front of a dead homeserver answers, so it cannot be what decides
+     * here; an authenticated request can. The embedder calls this every
+     * few seconds for as long as it is showing the bar.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `retryConnection`() : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_retry_connection(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -16097,6 +16323,21 @@ data class FfiRoom (
     var `notificationCount`: kotlin.ULong
     , 
     /**
+     * The number of unread notifications as the homeserver last counted
+     * them, whatever this device has worked out since.
+     *
+     * `notification_count` is zero as soon as the room's own timeline has
+     * been read here, which is what a badge wants. The homeserver's
+     * figure also counts the replies in threads, which reading the room's
+     * timeline does not clear, and it only moves when a receipt has
+     * reached the server. The embedder's notifier goes by this one: a
+     * room read to its end with a thread still unread is not "read on
+     * every device", and taking it for that dropped the record of what
+     * had been announced and took a thread reply's notification down.
+     */
+    var `serverNotificationCount`: kotlin.ULong
+    , 
+    /**
      * Whether the room is a direct chat.
      */
     var `isDirect`: kotlin.Boolean
@@ -16200,6 +16441,7 @@ public object FfiConverterTypeFfiRoom: FfiConverterRustBuffer<FfiRoom> {
             FfiConverterTypeFfiRoomCategory.read(buf),
             FfiConverterTypeFfiRoomHighlight.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterULong.read(buf),
@@ -16222,6 +16464,7 @@ public object FfiConverterTypeFfiRoom: FfiConverterRustBuffer<FfiRoom> {
             FfiConverterTypeFfiRoomCategory.allocationSize(value.`category`) +
             FfiConverterTypeFfiRoomHighlight.allocationSize(value.`highlight`) +
             FfiConverterULong.allocationSize(value.`notificationCount`) +
+            FfiConverterULong.allocationSize(value.`serverNotificationCount`) +
             FfiConverterBoolean.allocationSize(value.`isDirect`) +
             FfiConverterBoolean.allocationSize(value.`isRead`) +
             FfiConverterULong.allocationSize(value.`latestActivity`) +
@@ -16243,6 +16486,7 @@ public object FfiConverterTypeFfiRoom: FfiConverterRustBuffer<FfiRoom> {
             FfiConverterTypeFfiRoomCategory.write(value.`category`, buf)
             FfiConverterTypeFfiRoomHighlight.write(value.`highlight`, buf)
             FfiConverterULong.write(value.`notificationCount`, buf)
+            FfiConverterULong.write(value.`serverNotificationCount`, buf)
             FfiConverterBoolean.write(value.`isDirect`, buf)
             FfiConverterBoolean.write(value.`isRead`, buf)
             FfiConverterULong.write(value.`latestActivity`, buf)
@@ -16588,6 +16832,12 @@ data class FfiSessionInfo (
     var `displayName`: kotlin.String?
     , 
     /**
+     * The user's avatar, as an `mxc:` URI, when the session is ready and
+     * the user has one: the account switcher draws it beside the name.
+     */
+    var `avatarUrl`: kotlin.String?
+    , 
+    /**
      * The homeserver the session lives on (empty until it is ready).
      */
     var `homeserver`: kotlin.String
@@ -16621,6 +16871,7 @@ public object FfiConverterTypeFfiSessionInfo: FfiConverterRustBuffer<FfiSessionI
             FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
@@ -16632,6 +16883,7 @@ public object FfiConverterTypeFfiSessionInfo: FfiConverterRustBuffer<FfiSessionI
             FfiConverterOptionalString.allocationSize(value.`error`) +
             FfiConverterString.allocationSize(value.`userId`) +
             FfiConverterOptionalString.allocationSize(value.`displayName`) +
+            FfiConverterOptionalString.allocationSize(value.`avatarUrl`) +
             FfiConverterString.allocationSize(value.`homeserver`) +
             FfiConverterBoolean.allocationSize(value.`ready`) +
             FfiConverterBoolean.allocationSize(value.`active`)
@@ -16642,6 +16894,7 @@ public object FfiConverterTypeFfiSessionInfo: FfiConverterRustBuffer<FfiSessionI
             FfiConverterOptionalString.write(value.`error`, buf)
             FfiConverterString.write(value.`userId`, buf)
             FfiConverterOptionalString.write(value.`displayName`, buf)
+            FfiConverterOptionalString.write(value.`avatarUrl`, buf)
             FfiConverterString.write(value.`homeserver`, buf)
             FfiConverterBoolean.write(value.`ready`, buf)
             FfiConverterBoolean.write(value.`active`, buf)
@@ -17008,6 +17261,130 @@ public object FfiConverterTypeFfiStickerPack: FfiConverterRustBuffer<FfiStickerP
     override fun write(value: FfiStickerPack, buf: ByteBuffer) {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterSequenceTypeFfiSticker.write(value.`stickers`, buf)
+    }
+}
+
+
+
+/**
+ * An event that arrived with a sync and that the push rules say to
+ * notify for.
+ */
+data class FfiSyncNotification (
+    /**
+     * The account the event arrived for.
+     */
+    var `userId`: kotlin.String
+    , 
+    /**
+     * The room the event is in.
+     */
+    var `roomId`: kotlin.String
+    , 
+    /**
+     * The ID of the event; `None` for an invitation, which arrives as
+     * stripped state and has none.
+     */
+    var `eventId`: kotlin.String?
+    , 
+    /**
+     * The root of the thread the event is a reply in, when it is one.
+     */
+    var `threadRoot`: kotlin.String?
+    , 
+    /**
+     * The name of the room.
+     */
+    var `roomName`: kotlin.String
+    , 
+    /**
+     * The name of the sender, disambiguated with the user ID when another
+     * member shares it, or the localpart when there is none.
+     */
+    var `senderName`: kotlin.String
+    , 
+    /**
+     * The ID of the sender.
+     */
+    var `senderId`: kotlin.String
+    , 
+    /**
+     * Whether the room is a direct chat.
+     */
+    var `isDirect`: kotlin.Boolean
+    , 
+    /**
+     * What the notification says; the embedder words it.
+     */
+    var `body`: FfiNotificationBody
+    , 
+    /**
+     * When the event was sent, in milliseconds since the Unix epoch;
+     * zero for an invitation.
+     */
+    var `timestamp`: kotlin.ULong
+    , 
+    /**
+     * The room's unread notifications as the homeserver counted them in
+     * the same sync.
+     */
+    var `unreadCount`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSyncNotification: FfiConverterRustBuffer<FfiSyncNotification> {
+    override fun read(buf: ByteBuffer): FfiSyncNotification {
+        return FfiSyncNotification(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeFfiNotificationBody.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSyncNotification) = (
+            FfiConverterString.allocationSize(value.`userId`) +
+            FfiConverterString.allocationSize(value.`roomId`) +
+            FfiConverterOptionalString.allocationSize(value.`eventId`) +
+            FfiConverterOptionalString.allocationSize(value.`threadRoot`) +
+            FfiConverterString.allocationSize(value.`roomName`) +
+            FfiConverterString.allocationSize(value.`senderName`) +
+            FfiConverterString.allocationSize(value.`senderId`) +
+            FfiConverterBoolean.allocationSize(value.`isDirect`) +
+            FfiConverterTypeFfiNotificationBody.allocationSize(value.`body`) +
+            FfiConverterULong.allocationSize(value.`timestamp`) +
+            FfiConverterULong.allocationSize(value.`unreadCount`)
+    )
+
+    override fun write(value: FfiSyncNotification, buf: ByteBuffer) {
+            FfiConverterString.write(value.`userId`, buf)
+            FfiConverterString.write(value.`roomId`, buf)
+            FfiConverterOptionalString.write(value.`eventId`, buf)
+            FfiConverterOptionalString.write(value.`threadRoot`, buf)
+            FfiConverterString.write(value.`roomName`, buf)
+            FfiConverterString.write(value.`senderName`, buf)
+            FfiConverterString.write(value.`senderId`, buf)
+            FfiConverterBoolean.write(value.`isDirect`, buf)
+            FfiConverterTypeFfiNotificationBody.write(value.`body`, buf)
+            FfiConverterULong.write(value.`timestamp`, buf)
+            FfiConverterULong.write(value.`unreadCount`, buf)
     }
 }
 

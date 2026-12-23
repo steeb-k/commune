@@ -28,7 +28,7 @@ import io.github.steeb_k.commune.core.FfiRoom
 @Composable
 fun ThreadScreen(state: CommuneState, room: FfiRoom) {
     Column(modifier = Modifier.fillMaxSize().imePadding()) {
-        ThreadHeader(room, onBack = { state.closeThread() })
+        ThreadHeader(room, onBack = { state.threadBack() })
         OfflineBanner(state)
         if (state.threadLoading && state.threadItems.isEmpty()) {
             // The thread is fetched when it is opened; until its first
@@ -52,6 +52,9 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
                 canLoadOlder = !state.threadExhausted,
                 onLoadOlder = { state.paginateThread() },
                 jumps = true,
+                // Read to its newest reply: the thread's own receipt goes
+                // out. The room's does not cover a thread.
+                onReadToEnd = { state.threadReadToEnd() },
             )
         }
         // An edit armed from the sheet below is shown over the composer

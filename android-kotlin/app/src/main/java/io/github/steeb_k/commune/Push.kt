@@ -756,27 +756,33 @@ private const val FALLBACK_AFTER_MS = 6_000L
 private const val BADGE_SYNC_HOLD_MS = 30_000L
 
 /// The words for a fetched event — the GTK app's notification sentences.
-private fun pushedSentence(words: FfiPushedNotification): String = when (val body = words.body) {
-    is FfiNotificationBody.Text -> body.body
-    is FfiNotificationBody.Emote -> "${words.senderName} ${body.body}"
-    is FfiNotificationBody.Audio -> "${words.senderName} sent an audio file."
-    is FfiNotificationBody.File -> "${words.senderName} sent a file."
-    is FfiNotificationBody.Image -> "${words.senderName} sent an image."
-    is FfiNotificationBody.Location -> "${words.senderName} sent their location."
-    is FfiNotificationBody.Video -> "${words.senderName} sent a video."
-    is FfiNotificationBody.Sticker -> "${words.senderName} sent a sticker."
-    is FfiNotificationBody.Invite -> "${words.senderName} invited you"
-    is FfiNotificationBody.IncomingCall -> if (body.video) {
-        if (words.isDirect) {
-            "Incoming video call. Use another client to answer."
+private fun pushedSentence(words: FfiPushedNotification): String =
+    notificationSentence(words.body, words.senderName, words.isDirect)
+
+/// The sentence for what a notification says, whichever source it came
+/// from: a fetched push, or an event the sync delivered.
+internal fun notificationSentence(body: FfiNotificationBody, senderName: String, isDirect: Boolean): String =
+    when (body) {
+        is FfiNotificationBody.Text -> body.body
+        is FfiNotificationBody.Emote -> "$senderName ${body.body}"
+        is FfiNotificationBody.Audio -> "$senderName sent an audio file."
+        is FfiNotificationBody.File -> "$senderName sent a file."
+        is FfiNotificationBody.Image -> "$senderName sent an image."
+        is FfiNotificationBody.Location -> "$senderName sent their location."
+        is FfiNotificationBody.Video -> "$senderName sent a video."
+        is FfiNotificationBody.Sticker -> "$senderName sent a sticker."
+        is FfiNotificationBody.Invite -> "$senderName invited you"
+        is FfiNotificationBody.IncomingCall -> if (body.video) {
+            if (isDirect) {
+                "Incoming video call. Use another client to answer."
+            } else {
+                "Incoming video call from $senderName. Use another client to answer."
+            }
         } else {
-            "Incoming video call from ${words.senderName}. Use another client to answer."
-        }
-    } else {
-        if (words.isDirect) {
-            "Incoming call. Use another client to answer."
-        } else {
-            "Incoming call from ${words.senderName}. Use another client to answer."
+            if (isDirect) {
+                "Incoming call. Use another client to answer."
+            } else {
+                "Incoming call from $senderName. Use another client to answer."
+            }
         }
     }
-}

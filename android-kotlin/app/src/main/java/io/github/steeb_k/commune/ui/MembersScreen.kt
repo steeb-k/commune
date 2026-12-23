@@ -709,7 +709,14 @@ private fun MemberProfileSheet(
                 else -> "Remove"
             },
             danger = true,
-            onConfirm = { state.kickUser(member.userId, done) },
+            // Somebody removed is no longer anybody this sheet has
+            // anything to say about in this room: it stayed open, still
+            // listing the room as one shared with them.
+            onConfirm = {
+                state.kickUser(member.userId) { failure ->
+                    if (failure == null) onDismiss() else error = failure
+                }
+            },
             onDismiss = close,
         )
         ProfileDialog.Ban -> ConfirmDialog(

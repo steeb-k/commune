@@ -218,8 +218,13 @@ recently active first, with a filter field; a room in
 answers that question, so a refused room can be on screen for a moment and
 then go.
 
-The Forward picker (`RoomPickerDialog` in `ui/RoomScreen.kt`) is unchanged:
-unsorted, unfiltered, and offering every joined room.
+The Forward picker was a second list in `ui/RoomScreen.kt`, unsorted,
+unfiltered and offering every joined room. Since 23 December 2026 both are
+`RoomPickerDialog` in `ui/SharePickerDialog.kt`, with a title each: the same
+order, the same filter, the same refused rooms left out. A name that more
+than one of the rooms goes by — two direct chats with people of one name —
+has the other person's user ID under it, and the filter matches that ID too.
+Two direct chats with the same person still read the same.
 
 ## The call button
 
@@ -228,6 +233,30 @@ bar had a voice button and a video button beside search, pins and the
 avatar, which left the title about twelve characters. `RoomHeader` in
 `ui/RoomScreen.kt` now has one call button that opens a menu of Voice Call
 and Video Call, and the title ends in an ellipsis.
+
+## Fixes of 23 December 2026
+
+From the second heavy-use pass.
+
+* **The list keeps its place.** Its `LazyListState` is
+  `CommuneState.sidebarList` and no longer the composable's own, which was
+  made anew — at the top — every time a room was left. It is put back to the
+  top where the list itself changes: another account, another space.
+* **One way of naming who wrote the preview** (`roomPreview()`): "You: " for
+  our own message, the sender's localpart and a colon in a room of several,
+  nothing in a direct chat, where it can only be the other person, and
+  "Invitation" for a room not joined yet. It used to be the localpart in one
+  place, the whole user ID and a dot in another and nothing in a third.
+* **A sticker has a preview**: "Sticker: " and what it says it shows, or
+  "Sticker". The core's `latest_preview()` knew text and polls and drew a
+  blank line for a sticker.
+* **A direct chat that shares its name with another room** has the other
+  person's user ID beside the name.
+* **The account switcher** shows each account's display name and picture
+  over its user ID. `FfiSessionInfo` gained `avatar_url`; the name is the one
+  `AccountNames` keeps for the notifications.
+* **Removing somebody from the room closes their profile sheet.** It stayed
+  open, still listing the room as shared.
 
 ## Not done
 

@@ -70,8 +70,20 @@ fun SessionSetupScreen(state: CommuneState) {
                     "This account has no encryption identity yet. Setting one up lets " +
                         "your sessions trust each other and keeps your messages readable."
                 unverified && security.identity == FfiCryptoIdentityState.LAST_MAN_STANDING ->
-                    "This is your only session, so there is nothing to compare against. " +
-                        "Enter your recovery key to unlock your encrypted messages."
+                    // "No other verified session" is all this state says:
+                    // the account may have a dozen sessions signed in, none
+                    // of them verified, and it used to be told that this
+                    // was its only one.
+                    if (security.recovery == FfiRecoveryState.DISABLED) {
+                        "None of your other sessions is verified, so there is nothing to " +
+                            "compare against, and no recovery key has been set up for " +
+                            "this account. Encrypted messages from before this session " +
+                            "stay unreadable here."
+                    } else {
+                        "None of your other sessions is verified, so there is nothing to " +
+                            "compare against. Enter your recovery key to unlock your " +
+                            "encrypted messages."
+                    }
                 unverified ->
                     "Until this session is verified, your encrypted messages stay " +
                         "unreadable here. Verify against another session, or enter your " +

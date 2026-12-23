@@ -518,7 +518,8 @@ seconds the notifier claims each room's latest event and records its count
 without posting. An account the bookkeeping first hears of without a login —
 one in use before this was kept — is settled already if it has any entry, so
 an upgrade swallows nothing. A message that really does arrive in that minute
-is not announced either; the room list shows it.
+was not announced either, until 23 December 2026: see "What a sync says
+notifies" below.
 
 ## Every account notifies — 22 December 2026
 
@@ -819,3 +820,89 @@ pusher and fails the other's leaves the first behind. `update()` asks the
 system for the active notifications several times per unread room, on the
 main thread. The `Push` service is exported and need not be. The pusher's
 data carries the user ID through the push gateway.
+
+## What a sync says notifies — 23 December 2026
+
+Fixes from the second heavy-use pass. Four things were wrong, and they had
+one cause between them: in background-sync mode the notifier had nothing to
+go on but each room's unread count from the room list.
+
+* A reply in a thread was announced, when it was at all, as a bare count: the
+  room's latest event, which is where the words came from, is the latest of
+  the room's own timeline, and a threaded reply is not in it.
+* The core's `Room::notification_count()` is zero whenever the room's own
+  timeline is read. The server's count is not — the core syncs without
+  `unread_thread_notifications`, so the one number is the room's and its
+  threads' together. Every sync that reported a read room therefore took the
+  notification of a threaded reply down again and forgot its record, and the
+  next start of the application announced the same replies, loudly.
+* An invitation has no unread count, so it was never announced.
+* A message that arrived in a new account's first minute was recorded as
+  backlog with the rest and never announced.
+
+The core now hands over what the homeserver's push rules said about each
+event of a sync. `AccountRoomsListener` has a second method,
+`on_notification(FfiSyncNotification)`: `watch_sync_notifications()` in the
+facade registers the SDK's notification handler once for each session — the
+same handler the desktop's `show_push` is fed by — and
+`sync_notification()` builds the record: account, room, event ID, the thread
+root when the event is a reply in a thread, the sender, the body as the push
+path words it, the timestamp, and the server's count for the room at that
+moment. Our own events, call invitations and events with no words are left
+out there.
+
+`Notifier.announce()` posts it. It refuses what `update()` refuses — an
+account that is signed out or has notifications off, the room that is on
+screen — and three things of its own: an event stamped before the account's
+login (`AnnouncedMessages.beforeLogin`), an invitation that is part of a new
+account's first sync, and a message in a room the server already counts as
+read, which is a notification that another device answered while this one
+was catching up. The event is claimed in `AnnouncedMessages` by its own ID,
+so the count path and a push for the same event stay silent about it.
+An invitation reads "Carol Nguyen invited you" and carries _Mark as read_
+only, as the desktop's does.
+
+`update()` is still what takes notifications down and what keeps the
+"(N unread)" in a title right. What changed in it:
+
+* It reads `FfiRoom.server_notification_count`, the server's own number, and
+  no longer the core's, so a room with unread threads is not "read".
+* A room at zero, or on screen, has its notification canceled and its record
+  **kept**. Forgetting the record is what made every restart loud.
+* What it posts for an event stamped more than a minute before the process
+  started goes to the quiet channel. Nobody needs to hear at nine about a
+  message from six that the phone already rang for.
+* A bare "N new messages" waits two and a half seconds
+  (`COUNT_LINE_WAIT_MS`) for `announce()` to bring the words.
+* During a new account's first minute only the backlog is recorded; what
+  arrives live in it is announced.
+
+_Mark as read_ on the notification for a threaded reply sends the thread's
+receipt as well as the room's (`mark_thread_read_as`, `doc/threads.md`).
+
+The "For … ·" label named an account by its user ID until its profile had
+loaded, which after a restart was every notification posted in the first
+seconds. `AccountNames` (`MessageNotifications.kt`) keeps each account's
+display name in the preferences and is what the label reads.
+
+### What was run, 23 December 2026
+
+Emulator, two accounts, background sync, against the throwaway Synapse; the
+names in parentheses are screenshots in the QA rig's `shots/`.
+
+* carol replied in a thread of a room alice had read, with the application
+  in the background: "For alice · P2 Probe: Carol Nguyen — f23 thread reply
+  from carol while the room is read" (`f_006_b23_shade`), and one for bob.
+  _Mark as read_ on alice's put a receipt with the thread's root as its
+  `thread_id` on the server.
+* The process was killed in the background and the application opened:
+  nothing was posted again, for either account.
+* carol invited both accounts to a new room: "Carol Nguyen invited you" for
+  each (`f_030_b21_invites`).
+* A third account was added and carol wrote in a room it was in fourteen
+  seconds later, with the application in the background: it was announced
+  for all three.
+
+Not run: any of this over UnifiedPush; a message read on another device
+while this one is offline; the quiet re-post of something older than a
+minute, which needs a notification that is unread and whose record is lost.

@@ -103,8 +103,50 @@ internal fun accountLabel(app: CoreApp, account: String): String? {
         return null
     }
     if (sessions.size < 2 || account.isEmpty()) return null
-    val name = sessions.firstOrNull { it.userId == account }?.displayName?.takeIf { it.isNotBlank() }
-    return if (name == null || sessions.count { it.displayName == name } > 1) account else name
+    val names = sessions.associate { it.userId to AccountNames.of(it) }
+    val name = names[account]
+    return if (name == null || names.values.count { it == name } > 1) account else name
+}
+
+/// What each account signed in here is called, kept across starts of the
+/// process.
+///
+/// A session knows its user's display name a moment after it is ready —
+/// the profile is read from the store and then from the homeserver — and
+/// the first notifications of a process are posted before that moment:
+/// after a restart they read "For @bob:localhost · …" where the ones
+/// before it had said "For Bob Fischer · …". The name last seen is good
+/// enough until the session says otherwise.
+internal object AccountNames {
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var prefs: android.content.SharedPreferences? = null
+
+    /// Called once, before anything is posted.
+    fun attach(context: Context) {
+        if (prefs != null) return
+        val store = context.applicationContext.getSharedPreferences("account_names", Context.MODE_PRIVATE)
+        for ((key, value) in store.all) if (value is String) cache[key] = value
+        prefs = store
+    }
+
+    /// The session's display name, or the one it last had when it does
+    /// not know yet. Null for an account that has never had one.
+    fun of(session: io.github.steeb_k.commune.core.FfiSessionInfo): String? {
+        if (session.userId.isEmpty()) return null
+        val name = session.displayName?.takeIf { it.isNotBlank() }
+        if (name == null) return cache[session.userId]
+        if (cache.put(session.userId, name) != name) {
+            prefs?.edit()?.putString(session.userId, name)?.apply()
+        }
+        return name
+    }
+
+    fun forget(account: String) {
+        cache.remove(account)
+        prefs?.edit()?.remove(account)?.apply()
+    }
 }
 
 /// A room's notification is the pair of its account, as the tag, and this:
@@ -253,6 +295,16 @@ internal object AnnouncedMessages {
         return System.currentTimeMillis() - since < 60_000
     }
 
+    /// Make sure the account has a time it was first heard of. A login
+    /// records one, but only if the session already knew its user ID at
+    /// that moment, and an account from before any of this was kept has
+    /// none: with no time there is no telling its backlog from its news,
+    /// and the first sync of a new login is all backlog.
+    fun heard(context: Context, account: String) {
+        if (account.isEmpty()) return
+        if (prefs(context).getLong("$account||since", 0L) == 0L) beginSettling(context, account)
+    }
+
     /// Whether something stamped with the given time is the account's
     /// backlog from before it was signed in to on this device, which is
     /// never news however late it turns up: a first sync that takes longer
@@ -305,6 +357,12 @@ internal object AnnouncedMessages {
         roomId: String,
         eventId: String,
         timestamp: Long,
+        // For an event that is known to be arriving now — one the sync
+        // just delivered. The timestamp test is there to drop a stale
+        // preview, and an arriving event is not one however it is stamped:
+        // a federated message delayed by more than the allowance is still
+        // news the first time it is seen.
+        byEventOnly: Boolean = false,
     ): Boolean = synchronized(lock) {
         val prefs = prefs(context)
         val newest = prefs.getLong(key(account, roomId, "ts"), 0L)
@@ -312,7 +370,8 @@ internal object AnnouncedMessages {
             ?.split('\n')
             ?.filter { it.isNotEmpty() }
             .orEmpty()
-        if (eventId in ids || timestamp < newest - SKEW_MS) return false
+        if (eventId in ids) return false
+        if (!byEventOnly && timestamp < newest - SKEW_MS) return false
         prefs.edit()
             // Never later than now: a homeserver whose clock runs fast, or
             // one that stamps the future on purpose, would otherwise raise
@@ -405,6 +464,14 @@ internal fun postRoomMessage(
     update: Boolean = false,
     fallbackFor: String? = null,
     canReply: Boolean = true,
+    // Not news as of now: a message found unread when the process
+    // started. Counted in the shade like any other, heard by nobody.
+    quiet: Boolean = false,
+    // The thread the message is a reply in, and the message itself, when
+    // known: Mark as Read then also reads the thread up to it, which the
+    // room's own receipt does not do.
+    threadRoot: String? = null,
+    eventId: String? = null,
 ) = synchronized(postLock) {
     val manager = context.getSystemService(NotificationManager::class.java)
     createMessageChannels(manager)
@@ -423,7 +490,7 @@ internal fun postRoomMessage(
     // quiet exactly when somebody is looking at the application.
     val channel = when {
         update && active != null && isMessageChannel(active.channelId) -> active.channelId
-        AppForeground.visible -> QUIET_MESSAGES_CHANNEL_ID
+        AppForeground.visible || quiet -> QUIET_MESSAGES_CHANNEL_ID
         else -> MESSAGES_CHANNEL_ID
     }
     // Without the server's count the badge stays as the shade had it.
@@ -457,8 +524,10 @@ internal fun postRoomMessage(
         Intent(context, MarkReadReceiver::class.java)
             .putExtra("room_id", roomId)
             .putExtra("account", account)
+            .putExtra("thread_root", threadRoot)
+            .putExtra("event_id", eventId)
             .setAction(MarkReadReceiver.ACTION)
-                .setData(roomIntentData(account, roomId)),
+            .setData(roomIntentData(account, roomId)),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -709,11 +778,20 @@ class MarkReadReceiver : BroadcastReceiver() {
                         // dropped for want of one.
                         awaitAccount(app, account)
                         markRoomReadAs(app, account, roomId)
+                        // A reply in a thread: the room's receipt is for
+                        // the room's own timeline, and the thread keeps
+                        // its count until a receipt names it.
+                        val threadRoot = intent.getStringExtra("thread_root")
+                        val eventId = intent.getStringExtra("event_id")
+                        if (!account.isNullOrEmpty() && threadRoot != null && eventId != null) {
+                            app.markThreadReadAs(account, roomId, threadRoot, eventId)
+                        }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 // The next sync will still show the room unread, which is
                 // the truth.
+                Log.w("CommuneNotify", "Could not mark a room read from its notification", failure)
             } finally {
                 result.finish()
             }

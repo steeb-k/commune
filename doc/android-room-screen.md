@@ -929,3 +929,55 @@ mention, of alice, at the second place only. Bob's devices were removed on
 the server while Bob was the account on screen: the application went to
 alice's room list by itself. Not tried: a logout with no connection, and a
 link to a threaded reply in a room that is not open.
+
+## Fixes of 23 December 2026, from the second heavy-use pass
+
+**Where Back goes.** Following a link to another room pushed nothing, so Back
+from the room it led to went to the room list. `CommuneState` keeps a short
+stack of places (`roomBackStack`, eight deep) that `openMatrixLink()` pushes
+the room being left onto, and `roomBack()` returns through it. A result
+opened from the room's search comes back to the results, with the query and
+the list where they were (`openSearchResult()`, `returnToSearch()`); the
+search page's state moved into `CommuneState` for that.
+
+**After the process is killed.** The activity saves the account, the room and
+the thread in `onSaveInstanceState` and `restorePlace()` reopens them, so an
+application the system killed in the background comes back in the room it
+was in and not on the room list. Not the scroll position within the room.
+
+**The location map** drew the one tile the point falls in, with the pin
+wherever in that tile the point was — at an edge as often as not, and
+outside the picture for a point near the tile's bottom. `centeredMap()` in
+`ui/LocationMap.kt` cuts a tile-sized picture out of the up to four tiles
+around the point, so the point is its middle, and the pin is the same red in
+both themes. The dialog before a location is sent shows that map and the
+coordinates to five places with the accuracy, where it showed the raw `geo:`
+URI.
+
+**A long press that starts on a mention pill or a link** opened what the
+pill points at — the Direct Chat dialog — because a link takes the press and
+calls it a tap when the finger lifts. `RichLine` notes when the finger went
+down and hands a press as long as the platform's long press to the
+message's menu (`LocalBodyLongPress`).
+
+**A user ID typed by hand** — `@carol:example.org` — is a mention when it is
+a member's: `composer_chunks()` in the facade matches a mention by the
+member's whole ID as well as by `@` and their name, and the Kotlin side
+offers it the members whose ID stands in the text. The test is
+`a_user_id_typed_by_hand_is_a_mention`. An ID in a message somebody else
+sent as plain text is still plain text.
+
+**Smaller.** Stickers are not pages of the picture viewer. A bubble may be
+three quarters of the window wide where that is more than 320 dp, so a phone
+on its side no longer wraps every message into its left third. The search
+results' sender name gives way to the date, which a long name had squeezed
+into a column one letter wide. The toast for a logout the homeserver did not
+answer no longer says "Could not log out: Could not log the session out".
+
+**Not done.** HTML tables still render run together; that is the core's
+`rich_text`, which the desktop shares. A caption for each file of a
+multi-file send is not there: the send page holds one caption and
+`send_attachments` puts it on the first file. It would take a caption per
+queued attachment in `CommuneState`, a field under each picture on the
+preview page rather than one under the strip, and nothing in the core, which
+already takes a caption with each file.

@@ -210,6 +210,20 @@ How soon "Cannot reach the homeserver" appears is the session's timing, not
 the bar's: `is_offline` turns true when the reachability probe fails or after
 missed syncs, and false on the next sync that succeeds.
 
+How soon it goes was the session's timing too, and that was the trouble: a
+sync that keeps failing is retried on a backoff that reaches thirty seconds,
+and nothing told the session the homeserver was back before the wait was
+over, so the bar said "retrying" for half a minute after the link returned.
+Since 23 December 2026, while the bar is up and a window is on screen,
+`CommuneState.retryConnection()` calls the facade's `retry_connection()`
+every four seconds. That asks the homeserver `whoami` with a five-second
+limit — the session's own probe is a TCP dial, which a proxy in front of a
+dead homeserver answers — and on an answer calls
+`Session::recheck_connectivity()`, the same thing a return to the foreground
+does, which starts the sync again at once. Seen on the emulator: the bar came
+ten seconds after the link was cut, stayed for a minute, and was gone within
+about four seconds of the link coming back.
+
 ## More than one account
 
 `first_ready_session()` in `facade.rs` is, despite the name,
@@ -275,6 +289,29 @@ more than one, and opens in it; "Enable Notifications for This Account" is
 honored account by account; and logging out of one takes its notifications
 and its pusher and leaves the other's. `doc/android-notifications.md`,
 "Every account notifies", is the ledger for it.
+
+The verify page and Sessions were wrong in three ways until 23 December
+2026. A brand-new account was shown "Verify This Session … Enter your
+recovery key", for a key it had never made: straight after a login the core
+reads "unverified, no other session" for a moment before the session's own
+cross-signing settles, and the page was decided on that first reading. After
+a login `checkSessionSetup()` now asks again, up to three times a second and
+a half apart, before it believes an unverified answer, and while the page is
+up it asks every four seconds, so a page that was right when it was shown
+and is not any more goes away. A new account then gets the existing "Set Up
+Recovery" page. The sentence for a session with nothing to compare against
+said "This is your only session" to an account with four; it says "None of
+your other sessions is verified" now. And Sessions called the session in use
+"verified" whatever it was, because the device list's flag for one's own
+device is true by construction; it reads the same verification state Account
+Settings does. That an unverified session is shown the verify page at every
+launch and every switch is kept, on purpose.
+
+Account Settings keeps its scroll position across its sub-pages
+(`CommuneState.settingsScroll`), and the clock everywhere follows the
+system's 12- or 24-hour setting (`Clock` in `ui/Common.kt`, refreshed at each
+activity start); it was 12-hour in the timeline and the locale's in other
+places.
 
 Known and left: a login made while a delivery choice is `unset` is asked for
 one again. A switch to an account whose session is unverified raises "Verify

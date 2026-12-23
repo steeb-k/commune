@@ -593,6 +593,22 @@ Known limits, left as they are:
   for one URI can still meet _there_; what the file names fix is the files.
 * **A full disk forgets the download that filled it**, as said above.
 
+## Saving one file twice asks first — 23 December 2026
+
+_Save_ in the viewer and in a message's menu wrote a second copy, "name
+(1).mp4", for every press, and said "Saved" each time. Both go through
+`CommuneState.saveOnce()` now: when the event is in the record of what was
+saved — the one _Save All_ and the automatic saving already kept — a dialog
+says "Already Saved … Saving it again makes a second copy" with _Save Again_
+and _Cancel_ (`SaveAgainDialog` in `ui/SharePickerDialog.kt`). The record is
+by event, so a file saved and then deleted from the folder by hand still
+asks; _Save Again_ is the way through.
+
+Copies of sent files in `cache/outgoing` are deleted at each start of the
+process once they are more than a day old (`CommuneApplication.sweepOutgoing`).
+Nothing removed them before, and a 25 MB video stayed until the system
+wanted the room.
+
 ## Rebase guide
 
 `commune-core` is this fork's own crate and the Kotlin application has no

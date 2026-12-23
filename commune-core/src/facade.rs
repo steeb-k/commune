@@ -638,6 +638,18 @@ pub struct FfiRoom {
     pub highlight: FfiRoomHighlight,
     /// The number of unread notifications.
     pub notification_count: u64,
+    /// The number of unread notifications as the homeserver last counted
+    /// them, whatever this device has worked out since.
+    ///
+    /// `notification_count` is zero as soon as the room's own timeline has
+    /// been read here, which is what a badge wants. The homeserver's
+    /// figure also counts the replies in threads, which reading the room's
+    /// timeline does not clear, and it only moves when a receipt has
+    /// reached the server. The embedder's notifier goes by this one: a
+    /// room read to its end with a thread still unread is not "read on
+    /// every device", and taking it for that dropped the record of what
+    /// had been announced and took a thread reply's notification down.
+    pub server_notification_count: u64,
     /// Whether the room is a direct chat.
     pub is_direct: bool,
     /// Whether all messages are read.
@@ -695,6 +707,16 @@ impl From<&Room> for FfiRoom {
             category: room.category().into(),
             highlight: room.highlight().into(),
             notification_count: room.notification_count(),
+            server_notification_count: if matches!(
+                room.category(),
+                crate::session::RoomCategory::Left
+            ) {
+                0
+            } else {
+                room.matrix_room()
+                    .unread_notification_counts()
+                    .notification_count
+            },
             is_direct: room.is_direct(),
             is_read: room.is_read(),
             latest_activity: room.latest_activity(),
@@ -738,7 +760,8 @@ fn latest_preview(room: &Room) -> Option<LatestPreview> {
         return None;
     };
     let Some(message) = crate::matrix::original_message_event_from_raw(event.raw()) else {
-        return latest_poll_preview(room, event.raw());
+        return latest_sticker_preview(room, event.raw())
+            .or_else(|| latest_poll_preview(room, event.raw()));
     };
     let is_own = message.sender == room.matrix_room().own_user_id();
 
@@ -748,6 +771,37 @@ fn latest_preview(room: &Room) -> Option<LatestPreview> {
         is_own,
         event_id: message.event_id.to_string(),
         timestamp: message.origin_server_ts.0.into(),
+    })
+}
+
+/// The preview of the given latest event when it is a sticker: "Sticker"
+/// and what the sticker says it shows, when it says. The room list drew
+/// nothing at all under a room whose newest event was one.
+fn latest_sticker_preview(
+    room: &Room,
+    raw: &ruma::serde::Raw<ruma::events::AnySyncTimelineEvent>,
+) -> Option<LatestPreview> {
+    let value = raw.deserialize_as::<serde_json::Value>().ok()?;
+    if value.get("type")?.as_str()? != "m.sticker" {
+        return None;
+    }
+    let sender = value.get("sender")?.as_str()?;
+    let description = value
+        .get("content")
+        .and_then(|content| content.get("body"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|body| !body.is_empty());
+
+    Some(LatestPreview {
+        sender: sender.to_owned(),
+        body: match description {
+            Some(description) => format!("Sticker: {description}"),
+            None => "Sticker".to_owned(),
+        },
+        is_own: sender == room.matrix_room().own_user_id().as_str(),
+        event_id: value.get("event_id")?.as_str()?.to_owned(),
+        timestamp: value.get("origin_server_ts")?.as_u64()?,
     })
 }
 
@@ -805,6 +859,175 @@ pub trait AccountRoomsListener: Send + Sync {
     /// The account's session is gone from this device: logged out,
     /// deactivated, removed, or refused by its homeserver.
     fn on_gone(&self, session_id: String, user_id: String);
+
+    /// An event the account's push rules say to notify for arrived with
+    /// a sync: a message, wherever in the room it is — a reply inside a
+    /// thread too — or an invitation.
+    ///
+    /// The room lists above carry a count and the latest event of the
+    /// room's own timeline, and that is not enough to announce by: a reply
+    /// in a thread raises the count and changes no latest event, and an
+    /// invitation has no count at all. This is the event itself, the one
+    /// the application's own notifications are made from.
+    fn on_notification(&self, notification: FfiSyncNotification);
+}
+
+/// An event that arrived with a sync and that the push rules say to
+/// notify for.
+#[derive(uniffi::Record)]
+pub struct FfiSyncNotification {
+    /// The account the event arrived for.
+    pub user_id: String,
+    /// The room the event is in.
+    pub room_id: String,
+    /// The ID of the event; `None` for an invitation, which arrives as
+    /// stripped state and has none.
+    pub event_id: Option<String>,
+    /// The root of the thread the event is a reply in, when it is one.
+    pub thread_root: Option<String>,
+    /// The name of the room.
+    pub room_name: String,
+    /// The name of the sender, disambiguated with the user ID when another
+    /// member shares it, or the localpart when there is none.
+    pub sender_name: String,
+    /// The ID of the sender.
+    pub sender_id: String,
+    /// Whether the room is a direct chat.
+    pub is_direct: bool,
+    /// What the notification says; the embedder words it.
+    pub body: FfiNotificationBody,
+    /// When the event was sent, in milliseconds since the Unix epoch;
+    /// zero for an invitation.
+    pub timestamp: u64,
+    /// The room's unread notifications as the homeserver counted them in
+    /// the same sync.
+    pub unread_count: u64,
+}
+
+/// Who hears about each session's notifying events, by session ID.
+///
+/// A handler registered on a client cannot be taken off it again, so each
+/// session gets one for good, and the handler looks here for whoever is
+/// listening now.
+type NotificationSink = Arc<Mutex<Option<Arc<dyn AccountRoomsListener>>>>;
+
+/// The sinks of the sessions that have a handler.
+static NOTIFICATION_SINKS: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<String, NotificationSink>>,
+> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// Hand the session's notifying events to the listener from now on.
+async fn watch_sync_notifications(session: &Session, listener: Arc<dyn AccountRoomsListener>) {
+    let (sink, is_new) = {
+        let mut sinks = NOTIFICATION_SINKS.lock().expect("mutex is not poisoned");
+        let is_new = !sinks.contains_key(session.session_id());
+        let sink = sinks
+            .entry(session.session_id().to_owned())
+            .or_default()
+            .clone();
+        (sink, is_new)
+    };
+    *sink.lock().expect("mutex is not poisoned") = Some(listener);
+
+    if !is_new {
+        return;
+    }
+
+    let own_user_id = session.user_id().to_owned();
+    session
+        .client()
+        .register_notification_handler(move |notification, room, _| {
+            let sink = sink.clone();
+            let own_user_id = own_user_id.clone();
+            async move {
+                let Some(listener) = sink.lock().expect("mutex is not poisoned").clone() else {
+                    return;
+                };
+                if let Some(notification) =
+                    sync_notification(&notification, &room, &own_user_id).await
+                {
+                    listener.on_notification(notification);
+                }
+            }
+        })
+        .await;
+}
+
+/// What the embedder is told about a notifying event, or `None` when a
+/// notification has nothing to say about it: our own event, a call
+/// invite — the calls module rings for those — or a kind no notification
+/// words.
+async fn sync_notification(
+    notification: &matrix_sdk::sync::Notification,
+    room: &matrix_sdk::Room,
+    own_user_id: &ruma::UserId,
+) -> Option<FfiSyncNotification> {
+    use crate::matrix::AnySyncOrStrippedTimelineEvent;
+
+    if !notification
+        .actions
+        .iter()
+        .any(ruma::push::Action::should_notify)
+    {
+        return None;
+    }
+
+    let event = AnySyncOrStrippedTimelineEvent::from_raw(&notification.event).ok()?;
+    if event.sender() == own_user_id || crate::session::NotificationBody::is_call_invite(&event) {
+        return None;
+    }
+    let body = crate::session::NotificationBody::of(&event, own_user_id)?;
+
+    let (timestamp, thread_root) = match &notification.event {
+        matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
+            let value = raw.deserialize_as::<serde_json::Value>().ok();
+            let thread_root = value.as_ref().and_then(|value| {
+                let relation = value.get("content")?.get("m.relates_to")?;
+                (relation.get("rel_type")?.as_str()? == "m.thread")
+                    .then(|| relation.get("event_id")?.as_str().map(ToOwned::to_owned))
+                    .flatten()
+            });
+            let timestamp = value
+                .as_ref()
+                .and_then(|value| value.get("origin_server_ts")?.as_u64())
+                .unwrap_or_default();
+            (timestamp, thread_root)
+        }
+        matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent::Stripped(_) => {
+            (0, None)
+        }
+    };
+
+    let sender_id = event.sender();
+    let sender_name = match room.get_member_no_sync(sender_id).await {
+        Ok(Some(member)) if member.name_ambiguous() => {
+            format!("{} ({sender_id})", member.name())
+        }
+        Ok(Some(member)) => member.name().to_owned(),
+        _ => sender_id.localpart().to_owned(),
+    };
+    let room_name = match room.cached_display_name() {
+        Some(name) => name.to_string(),
+        None => room
+            .display_name()
+            .await
+            .map(|name| name.to_string())
+            .unwrap_or_default(),
+    };
+
+    Some(FfiSyncNotification {
+        user_id: own_user_id.to_string(),
+        room_id: room.room_id().to_string(),
+        event_id: event.event_id().map(ToString::to_string),
+        thread_root,
+        room_name,
+        sender_name,
+        sender_id: sender_id.to_string(),
+        is_direct: room.is_direct().await.unwrap_or_default(),
+        body: body.into(),
+        timestamp,
+        unread_count: room.unread_notification_counts().notification_count,
+    })
 }
 
 /// The [`RoomListListener`] of one session, handing what it hears to an
@@ -866,6 +1089,7 @@ async fn push_account_rooms(list: SessionList, listener: Arc<dyn AccountRoomsLis
                 session: session.clone(),
                 listener: listener.clone(),
             });
+            watch_sync_notifications(&session, listener.clone()).await;
             let pumped = session.clone();
             let handle = RUNTIME
                 .spawn(async move { push_room_updates(&pumped, rooms).await })
@@ -2523,7 +2747,7 @@ impl CoreApp {
         });
 
         let handle = RUNTIME
-            .spawn(push_timeline_items(timeline, session, room, listener))
+            .spawn(push_pinned_items(timeline, session, room, listener))
             .abort_handle();
 
         if let Some(previous) = self
@@ -2724,6 +2948,42 @@ impl CoreApp {
         if let Some(session) = self.first_ready_session() {
             session.recheck_connectivity();
         }
+    }
+
+    /// While the active session is offline, ask its homeserver one small
+    /// question, and start syncing again at once if it answers. Returns
+    /// whether the session is, or now ought to be, connected.
+    ///
+    /// A sync that keeps failing is retried on a backoff that reaches
+    /// thirty seconds, and nothing told the session when the homeserver
+    /// came back before the wait was over: the embedder's bar went on
+    /// saying it could not be reached for half a minute after it could.
+    /// The session's own probe is a TCP dial, which a proxy or a tunnel in
+    /// front of a dead homeserver answers, so it cannot be what decides
+    /// here; an authenticated request can. The embedder calls this every
+    /// few seconds for as long as it is showing the bar.
+    pub async fn retry_connection(&self) -> bool {
+        let Some(session) = self.first_ready_session() else {
+            return false;
+        };
+        if !session.is_offline() {
+            return true;
+        }
+
+        let client = session.client();
+        let answered = RUNTIME
+            .spawn(async move {
+                tokio::time::timeout(std::time::Duration::from_secs(5), client.whoami())
+                    .await
+                    .is_ok_and(|response| response.is_ok())
+            })
+            .await
+            .expect("task was not aborted");
+
+        if answered {
+            session.recheck_connectivity();
+        }
+        answered
     }
 
     /// Set whether notifications are enabled for this session.
@@ -3224,6 +3484,87 @@ impl CoreApp {
         {
             handle.abort();
         }
+    }
+
+    /// Mark the thread given to `set_thread_listener()` as read: a read
+    /// receipt on its newest event, scoped to the thread.
+    ///
+    /// The room's own receipt, sent through its live timeline, is for the
+    /// main timeline alone — the homeserver keeps a count per thread, and
+    /// only a receipt naming the thread clears that thread's. Without this
+    /// a thread read to its end stayed unread on the server, and its
+    /// replies came back as a badge and a notification with every start
+    /// of the application. Sent through the thread's timeline, as the
+    /// application's history sends receipts through the timeline it
+    /// displays, so the SDK stamps it with the thread and skips a receipt
+    /// that would not move the one already there. Public or private by
+    /// the session's setting, as the room's is. Nothing happens when that
+    /// thread is not the open one.
+    pub async fn mark_thread_read(&self, room_id: String, root_event_id: String) {
+        use ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+
+        let Some(timeline) = self.open_thread_timeline(&room_id, &root_event_id) else {
+            tracing::debug!("Not marking a thread read that is not the open one");
+            return;
+        };
+        tracing::debug!(root_event_id, "Marking the open thread read");
+        let public = self
+            .session()
+            .is_ok_and(|session| session.settings().public_read_receipts_enabled());
+        let receipt_type = if public {
+            ReceiptType::Read
+        } else {
+            ReceiptType::ReadPrivate
+        };
+
+        RUNTIME
+            .spawn(async move {
+                timeline
+                    .send_receipt_resolved(receipt_type, crate::session::ReceiptPosition::End)
+                    .await;
+            })
+            .await
+            .expect("task was not aborted");
+    }
+
+    /// Mark the thread rooted at the given event as read up to the given
+    /// event, as the given account, whichever one is active and whether
+    /// or not the thread is open: the Mark as Read button of a
+    /// notification that announced a reply in a thread. The room's own
+    /// receipt does not reach a thread's count.
+    pub async fn mark_thread_read_as(
+        &self,
+        user_id: String,
+        room_id: String,
+        root_event_id: String,
+        event_id: String,
+    ) -> Result<(), CoreError> {
+        use ruma::{
+            api::client::receipt::create_receipt::v3::ReceiptType, events::receipt::ReceiptThread,
+        };
+
+        let session = self.session_of(&user_id)?;
+        let room = self.room_of(&user_id, &room_id)?;
+        let root = parse_event_id(&root_event_id)?;
+        let event_id = parse_event_id(&event_id)?;
+        let receipt_type = if session.settings().public_read_receipts_enabled() {
+            ReceiptType::Read
+        } else {
+            ReceiptType::ReadPrivate
+        };
+        let matrix_room = room.matrix_room().clone();
+
+        RUNTIME
+            .spawn(async move {
+                matrix_room
+                    .send_single_receipt(receipt_type, ReceiptThread::Thread(root), event_id)
+                    .await
+            })
+            .await
+            .expect("task was not aborted")
+            .map_err(|error| CoreError::Failed {
+                msg: error.to_string(),
+            })
     }
 
     /// Send a message into the thread rooted at the given event — Markdown,
@@ -4176,6 +4517,10 @@ impl CoreApp {
                 let display_name = entry
                     .session()
                     .and_then(|session| session.profile().display_name);
+                let avatar_url = entry
+                    .session()
+                    .and_then(|session| session.profile().avatar_url)
+                    .map(|url| url.to_string());
                 let (user_id, homeserver) = match entry.session() {
                     Some(session) => (
                         session.user_id().to_string(),
@@ -4196,6 +4541,7 @@ impl CoreApp {
                     session_id: entry.session_id().to_owned(),
                     user_id,
                     display_name,
+                    avatar_url,
                     homeserver,
                     ready,
                     active: active.as_deref() == Some(entry.session_id()),
@@ -7278,15 +7624,25 @@ fn composer_chunks(
             continue;
         }
         let at_name = format!("@{}", mention.display_name);
-        for (start, _) in body.match_indices(&at_name) {
-            if !is_whole_mention(body, start, start + at_name.len()) {
-                continue;
+        // The name the completion wrote, and the user's whole ID for
+        // somebody who typed that instead: `@carol:example.org` written
+        // out by hand named nobody and was not even a link.
+        let written = if at_name == user_id.as_str() {
+            vec![at_name]
+        } else {
+            vec![at_name, user_id.to_string()]
+        };
+        for written in &written {
+            for (start, _) in body.match_indices(written.as_str()) {
+                if !is_whole_mention(body, start, start + written.len()) {
+                    continue;
+                }
+                pills.push((
+                    start,
+                    start + written.len(),
+                    ComposerChunk::user_mention(&user_id, Some(&mention.display_name)),
+                ));
             }
-            pills.push((
-                start,
-                start + at_name.len(),
-                ComposerChunk::user_mention(&user_id, Some(&mention.display_name)),
-            ));
         }
     }
 
@@ -7646,6 +8002,9 @@ pub struct FfiSessionInfo {
     /// With several accounts signed in, it is what a notification says
     /// the account is — the application passes the same name.
     pub display_name: Option<String>,
+    /// The user's avatar, as an `mxc:` URI, when the session is ready and
+    /// the user has one: the account switcher draws it beside the name.
+    pub avatar_url: Option<String>,
     /// The homeserver the session lives on (empty until it is ready).
     pub homeserver: String,
     /// Whether the session is restored and running.
@@ -9170,6 +9529,223 @@ async fn push_timeline_items(
     }
 }
 
+/// The text a pinned message was last edited to, as the homeserver has it.
+struct PinnedEdit {
+    /// The plain body of the edit.
+    body: String,
+    /// Its formatted body, if it has one.
+    formatted: Option<ruma::events::room::message::FormattedBody>,
+    /// Whether the edit is an emote, which opens with its sender's name.
+    is_emote: bool,
+}
+
+/// The newest edit of the given text message by its own sender, asked of
+/// the homeserver.
+async fn latest_edit_of(
+    room: &Room,
+    event_id: ruma::OwnedEventId,
+    sender: ruma::OwnedUserId,
+) -> Option<PinnedEdit> {
+    use matrix_sdk::room::{IncludeRelations, RelationsOptions};
+    use ruma::events::{
+        AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+        relation::RelationType,
+        room::message::{MessageType, Relation},
+    };
+
+    let relations = room
+        .matrix_room()
+        .relations(
+            event_id,
+            RelationsOptions {
+                include_relations: IncludeRelations::RelationsOfType(RelationType::Replacement),
+                ..Default::default()
+            },
+        )
+        .await
+        .ok()?;
+
+    relations
+        .chunk
+        .into_iter()
+        .filter_map(|event| {
+            let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+                SyncMessageLikeEvent::Original(message),
+            )) = event.raw().deserialize().ok()?
+            else {
+                return None;
+            };
+            // Only the sender of a message can edit it; a replacement by
+            // anybody else is noise a client must not show.
+            if message.sender != sender {
+                return None;
+            }
+            let Some(Relation::Replacement(replacement)) = message.content.relates_to else {
+                return None;
+            };
+            let (body, formatted, is_emote) = match replacement.new_content.msgtype {
+                MessageType::Text(content) => (content.body, content.formatted, false),
+                MessageType::Notice(content) => (content.body, content.formatted, false),
+                MessageType::Emote(content) => (content.body, content.formatted, true),
+                _ => return None,
+            };
+            Some((
+                message.origin_server_ts,
+                PinnedEdit {
+                    body,
+                    formatted,
+                    is_emote,
+                },
+            ))
+        })
+        .max_by_key(|(timestamp, _)| *timestamp)
+        .map(|(_, edit)| edit)
+}
+
+/// Feed the pinned events of a room to the given listener, with each text
+/// message as it was last edited.
+///
+/// The SDK loads a pinned event with its edits once, stores what it got,
+/// and afterwards only learns of an edit that a sync hands it while it is
+/// running: one that arrived in a sync it was not there for, or that the
+/// room's own timeline paginated back to, never reaches the pinned list,
+/// which then shows the words the message was first sent with next to a
+/// timeline that shows the edit. So every text message in the list that
+/// does not already read as edited is asked about once, and the answer is
+/// laid over the item.
+async fn push_pinned_items(
+    timeline: crate::session::Timeline,
+    session: Session,
+    room: Room,
+    listener: Arc<dyn TimelineListener>,
+) {
+    use matrix_sdk_ui::timeline::{MsgLikeKind, TimelineItemContent};
+
+    let Some((mut items, mut stream)) = timeline.subscribe_items().await else {
+        return;
+    };
+    let own_user_id = session.user_id().clone();
+    let mut asked_replies = std::collections::HashSet::new();
+    let mut asked_edits = std::collections::HashSet::new();
+    let edits = Arc::new(Mutex::new(
+        std::collections::HashMap::<String, PinnedEdit>::new(),
+    ));
+    let found = Arc::new(tokio::sync::Notify::new());
+
+    loop {
+        let outcomes = ffi_call_outcomes(&session);
+        let polls = timeline.stable_polls(&items).await;
+        let update = {
+            let edits = edits.lock().expect("mutex is not poisoned");
+            items
+                .iter()
+                .filter(|item| !polls.hides(&item.unique_id().0))
+                .map(|item| {
+                    let mut ffi = ffi_timeline_item(
+                        item,
+                        &session,
+                        &room,
+                        Some(&own_user_id),
+                        &outcomes,
+                        &polls,
+                    );
+                    if let FfiTimelineItem::Event {
+                        event_id: Some(event_id),
+                        sender,
+                        sender_display_name,
+                        body,
+                        rich,
+                        is_edited,
+                        ..
+                    } = &mut ffi
+                        && !*is_edited
+                        && let Some(edit) = edits.get(event_id)
+                    {
+                        let resolver = RoomMentionNames {
+                            session: &session,
+                            room: &room,
+                        };
+                        let sender_name = edit.is_emote.then(|| {
+                            sender_display_name.as_deref().unwrap_or_else(|| {
+                                sender
+                                    .strip_prefix('@')
+                                    .and_then(|rest| rest.split(':').next())
+                                    .unwrap_or(sender)
+                            })
+                        });
+                        *rich = crate::matrix::rich_text::message_blocks(
+                            edit.formatted.as_ref(),
+                            &edit.body,
+                            &resolver,
+                            false,
+                            sender_name,
+                        )
+                        .into_iter()
+                        .map(Into::into)
+                        .collect();
+                        body.clone_from(&edit.body);
+                        *is_edited = true;
+                    }
+                    ffi
+                })
+                .collect()
+        };
+        listener.on_update(update);
+
+        for event_id in replies_missing_details(&items) {
+            if asked_replies.insert(event_id.clone()) {
+                let timeline = timeline.clone();
+                RUNTIME.spawn(async move { timeline.fetch_reply_details(event_id).await });
+            }
+        }
+
+        for item in &items {
+            let Some(event) = item.as_event() else {
+                continue;
+            };
+            let Some(event_id) = event.event_id() else {
+                continue;
+            };
+            let TimelineItemContent::MsgLike(msg_like) = event.content() else {
+                continue;
+            };
+            let MsgLikeKind::Message(message) = &msg_like.kind else {
+                continue;
+            };
+            if message.is_edited() || !asked_edits.insert(event_id.to_owned()) {
+                continue;
+            }
+
+            let room = room.clone();
+            let event_id = event_id.to_owned();
+            let sender = event.sender().to_owned();
+            let edits = edits.clone();
+            let found = found.clone();
+            RUNTIME.spawn(async move {
+                if let Some(edit) = latest_edit_of(&room, event_id.clone(), sender).await {
+                    edits
+                        .lock()
+                        .expect("mutex is not poisoned")
+                        .insert(event_id.to_string(), edit);
+                    found.notify_one();
+                }
+            });
+        }
+
+        tokio::select! {
+            diffs = stream.next() => {
+                let Some(diffs) = diffs else {
+                    break;
+                };
+                for diff in diffs {
+                    diff.apply(&mut items);
+                }
+            }
+            () = found.notified() => {}
+        }
+    }
+}
+
 /// Map the SDK's send state to the FFI's.
 fn ffi_send_state(
     send_state: Option<&matrix_sdk_ui::timeline::EventSendState>,
@@ -10517,6 +11093,46 @@ mod update_tests {
 #[cfg(test)]
 mod edit_tests {
     use super::*;
+
+    /// A member's whole user ID typed by hand is a mention of them, as
+    /// their name picked from the completion is.
+    #[test]
+    fn a_user_id_typed_by_hand_is_a_mention() {
+        use ruma::events::room::message::MessageType;
+
+        let mentions = vec![FfiMention {
+            user_id: "@bob:example.org".to_owned(),
+            display_name: "Bob Fischer".to_owned(),
+        }];
+
+        let content = crate::session::compose_message(
+            &composer_chunks("ask @bob:example.org about it", &mentions, &[], false),
+            MARKDOWN_ENABLED,
+        )
+        .expect("the message is not empty");
+
+        let user_id = ruma::UserId::parse("@bob:example.org").expect("the ID is valid");
+        let sent = content.mentions.as_ref().expect("mentions are always sent");
+        assert!(sent.user_ids.contains(&user_id));
+
+        let MessageType::Text(text) = &content.msgtype else {
+            panic!("a text message");
+        };
+        assert_eq!(text.body, "ask Bob Fischer about it");
+
+        // Not in the middle of something else, an email address say.
+        let content = crate::session::compose_message(
+            &composer_chunks("mail x@bob:example.org", &mentions, &[], false),
+            MARKDOWN_ENABLED,
+        )
+        .expect("the message is not empty");
+        assert!(
+            content
+                .mentions
+                .as_ref()
+                .is_none_or(|sent| sent.user_ids.is_empty())
+        );
+    }
 
     /// The content `edit_message()` composes from an editor that still
     /// holds a mention: the mention keeps its place in `m.mentions` and its

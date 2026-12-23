@@ -32,14 +32,38 @@ class CommuneApplication : Application() {
         applyUpdateFeedOverride()
         // Before any window: the theme is read by the first frame.
         AppPrefs.load(this)
+        io.github.steeb_k.commune.ui.Clock.refresh(this)
         // Before the state reads the push mode: a distributor that has
         // gone changes it, and one that is there is asked to confirm the
         // registration, as its connector wants on every start.
         PushManager.onProcessStart(this)
         watchForeground()
+        sweepOutgoing()
         // Cheap: CommuneState's constructor seeds the core and hands the
         // session restore to a background thread of its own.
         state = CommuneState(this)
+    }
+
+    /// Delete the copies of sent files that are more than a day old.
+    ///
+    /// Everything that is sent is first copied to `cache/outgoing`, for the
+    /// core to read from, and nothing took the copy away once it was sent:
+    /// the system trims the cache only when it wants the room, and until
+    /// then a 25 MB video sat there for every one sent. A day is long
+    /// enough for a send that is waiting on a network — a message that
+    /// failed is retried from the same file — and for a draft's
+    /// attachments.
+    private fun sweepOutgoing() {
+        kotlin.concurrent.thread(name = "outgoing-sweep") {
+            try {
+                val before = System.currentTimeMillis() - OUTGOING_KEPT_MS
+                java.io.File(cacheDir, "outgoing").walkBottomUp().forEach { file ->
+                    if (file.isFile && file.lastModified() < before) file.delete()
+                }
+            } catch (_: Exception) {
+                // The cache is the system's to trim anyway.
+            }
+        }
     }
 
     /// Whether a window of the application is on screen, for the message
@@ -49,6 +73,9 @@ class CommuneApplication : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
                 AppForeground.started += 1
+                // The clock setting can have changed while no window was
+                // up; every time of day drawn from here on follows it.
+                io.github.steeb_k.commune.ui.Clock.refresh(activity)
             }
 
             override fun onActivityStopped(activity: Activity) {
@@ -87,3 +114,6 @@ class CommuneApplication : Application() {
         Log.i(TAG, "Update feed overridden by $file: $feed")
     }
 }
+
+/// How long a copy of a sent file is kept in `cache/outgoing`.
+private const val OUTGOING_KEPT_MS = 24L * 60 * 60 * 1000

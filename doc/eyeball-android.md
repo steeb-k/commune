@@ -2766,3 +2766,86 @@ poll for each line below, in both wire forms, and alice and bob are in it;
 * [ ] **Light theme and dark**: the bar is visible behind an answer in
       both, in your own bubble and in somebody else's, and the answer's
       text is readable over it.
+
+## Fixes from the second heavy-use pass — 23 December 2026
+
+`doc/android-notifications.md` "What a sync says notifies", `doc/threads.md`
+"A thread is read with a receipt of its own", and the sections of 23
+December 2026 in `doc/android-room-screen.md`, `doc/android-rooms.md`,
+`doc/android-settings.md`, `doc/pinned-messages.md` and
+`doc/media-saving.md`. Where a line says "seen on the emulator", that was
+the fixing session's own look on 23 December 2026 — a headless emulator
+against the throwaway Synapse — and not the owner's.
+
+* [ ] **Reading a thread clears it.** A room whose only unread messages are
+      replies in a thread loses its badge when the thread is opened and
+      read to its end, and does not get it back after a restart. Seen on
+      the emulator, with the receipt checked on the server.
+* [ ] **A reply in a thread is announced with its own words** in
+      background-sync mode, while the room's timeline is read and the
+      application is in the background. Seen on the emulator.
+* [ ] **Mark as read on that notification** clears the thread: the badge
+      does not come back. Seen on the emulator, on the server's count.
+* [ ] **Nothing is announced twice after a restart.** Kill the application
+      and open it: the shade gains nothing for messages already announced.
+      Seen on the emulator.
+* [ ] **The account label is the display name** — "For Bob Fischer ·" — in
+      the first seconds after a start too, not "For @bob:example.org ·".
+* [ ] **An invitation is announced**: "Carol Nguyen invited you", with Mark
+      as read and no Reply. Seen on the emulator for two accounts.
+* [ ] **A new account hears what arrives in its first minute** and still
+      nothing of its backlog. Seen on the emulator, fourteen seconds after
+      the login.
+* [ ] **A new account is offered Set Up Recovery**, and not asked for a
+      recovery key it does not have. Seen on the emulator.
+* [ ] **An unverified session with other sessions** reads "None of your
+      other sessions is verified…". Seen on the emulator.
+* [ ] **Sessions calls an unverified session "not verified"**, as Account
+      Settings does. Seen on the emulator.
+* [ ] **A pinned message that was edited** shows the edit and "(edited)" in
+      Pinned Messages. Seen on the emulator.
+* [ ] **Back after the process was killed.** In a room, leave the
+      application, let the system kill it (or kill it), open it: the room,
+      or the thread, is open. Seen on the emulator for a room.
+* [ ] **The location map has the pin at its middle**, in a room and in the
+      dialog before sending, which shows coordinates and "accurate to N m"
+      and no `geo:` text. Seen on the emulator.
+* [ ] **The room list keeps its place** after a room is left, and Account
+      Settings after one of its sub-pages. Seen on the emulator. After Back
+      out of the application and a new launch the list is also still where
+      it was, which may or may not be wanted.
+* [ ] **Back from a room reached by a link** returns to the room the link
+      was in. Seen on the emulator.
+* [ ] **Back from a search result** returns to the results, the query still
+      there and the list where it was; Back again leaves the search. Seen
+      on the emulator.
+* [ ] **Forward To** is ordered by recent activity, has a search field, and
+      puts the user ID under a name that two rooms share. Seen on the
+      emulator.
+* [ ] **The offline bar leaves within a few seconds** of the homeserver
+      being reachable again. Seen on the emulator, about four seconds.
+* [ ] **Save on something already saved** asks "Already Saved", and Save
+      Again writes the second copy. The dialog was seen on the emulator;
+      Save Again was not pressed.
+* [ ] **Room list previews** read "You: …", "carol: …" in a room and no
+      name in a direct chat; a sticker reads "Sticker: …". Seen on the
+      emulator.
+* [ ] **Stickers are not counted** in the viewer's "2 of 5". Not seen.
+* [ ] **Old copies of sent files are swept**: nothing in `cache/outgoing`
+      older than a day after a start. Seen on the emulator with a planted
+      file.
+* [ ] **A long press on a mention pill** opens the message's menu. Seen on
+      the emulator.
+* [ ] **`@carol:example.org` typed by hand** is sent as a mention of carol
+      and drawn as her pill. Seen on the emulator, and on the event.
+* [ ] **Remove from Room closes the profile sheet.** Not seen.
+* [ ] **The account switcher** shows names and pictures. Seen on the
+      emulator.
+* [ ] **On its side**, a room's bubbles use three quarters of the width.
+      Seen on the emulator.
+* [ ] **A failed logout** says "Could not log out — the homeserver did not
+      answer". Not seen.
+* [ ] **24-hour time**: with the system set to 24-hour, the timeline and the
+      room list read 23:40 and not 11:40 PM. Seen on the emulator.
+* [ ] **A long sender name in the room's search results** is cut short and
+      the date stays on one line. Not seen since the fix.

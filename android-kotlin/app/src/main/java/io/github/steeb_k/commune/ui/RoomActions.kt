@@ -76,7 +76,7 @@ internal fun shortTime(timestamp: ULong, now: Long = System.currentTimeMillis())
 
     return when {
         then.timeInMillis >= startOfToday ->
-            java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(date)
+            Clock.time(date.time)
         then.timeInMillis >= startOfToday - day -> "Yesterday"
         then.timeInMillis >= startOfToday - 6 * day ->
             java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(date)
@@ -95,12 +95,19 @@ internal fun MxcAvatar(
     name: String,
     avatarUrl: String?,
     size: Dp,
+    // The account to fetch the picture as, when it is not the one on
+    // screen: another account's avatar lives on that account's homeserver.
+    account: String? = null,
 ) {
     var bitmap by remember(avatarUrl) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(avatarUrl) {
         if (avatarUrl == null) return@LaunchedEffect
         val path = try {
-            state.app.getAvatar(avatarUrl, 96u)
+            if (account == null) {
+                state.app.getAvatar(avatarUrl, 96u)
+            } else {
+                state.app.getAvatarAs(account, avatarUrl, 96u)
+            }
         } catch (_: Exception) {
             null
         }

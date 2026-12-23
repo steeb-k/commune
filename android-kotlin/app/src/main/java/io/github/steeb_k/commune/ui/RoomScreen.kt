@@ -119,7 +119,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val TIME = SimpleDateFormat("HH:mm", Locale.getDefault())
 private val DATE = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault())
 private val DATE_WITH_YEAR = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault())
 
@@ -151,7 +150,7 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
             RoomHeader(
                 state,
                 room,
-                onBack = { if (!state.leaveFocus()) state.closeRoom() },
+                onBack = { state.roomBack() },
             )
             OfflineBanner(state)
         }
@@ -516,7 +515,19 @@ internal fun LocationPreviewDialog(state: CommuneState) {
             if (pending.isBlank()) {
                 Text("Finding your location…")
             } else {
-                Text(pending, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                // The place as it will be seen in the room, and its
+                // coordinates as a person reads them: the dialog used to
+                // show the raw `geo:` URI and nothing else, which says
+                // where to nobody.
+                Column {
+                    LocationMap(pending)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        describeGeoUri(pending) ?: pending,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
@@ -928,48 +939,6 @@ internal fun RemoveDialog(
     )
 }
 
-/// Pick one joined room — the forward target.
-@Composable
-internal fun RoomPickerDialog(
-    state: CommuneState,
-    title: String,
-    onPick: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            androidx.compose.foundation.lazy.LazyColumn {
-                val rooms = state.rooms.filter {
-                    it.category == io.github.steeb_k.commune.core.FfiRoomCategory.NORMAL ||
-                        it.category ==
-                        io.github.steeb_k.commune.core.FfiRoomCategory.FAVORITE ||
-                        it.category ==
-                        io.github.steeb_k.commune.core.FfiRoomCategory.LOW_PRIORITY
-                }
-                items(rooms.size) { index ->
-                    val room = rooms[index]
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPick(room.roomId) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RoomAvatar(state, room, size = 32.dp)
-                        Spacer(Modifier.size(12.dp))
-                        Text(roomName(room), style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
-}
-
 /// Ask for an optional reason and report.
 @Composable
 private fun ReportDialog(onReport: (String) -> Unit, onDismiss: () -> Unit) {
@@ -1354,6 +1323,10 @@ internal fun Timeline(
     // A thread opened to show one of its replies scrolls to it as the
     // room's timelines do.
     jumps: Boolean = false,
+    // Called when the newest item is on the display, and again when a
+    // newer one arrives while it still is: what a thread sends its read
+    // receipt on.
+    onReadToEnd: (() -> Unit)? = null,
 ) {
     val roomId = room.roomId
     // The room's own timeline keeps its place in the state, so that it is
@@ -1505,6 +1478,24 @@ internal fun Timeline(
                 positioned && !loading && canLoad && state.jumpTarget == null &&
                     lastVisible != null && lastVisible >= currentItems.size - 3
             }.collect { wanted -> if (wanted) load?.invoke() }
+        }
+    }
+
+    if (onReadToEnd != null) {
+        val read by androidx.compose.runtime.rememberUpdatedState(onReadToEnd)
+        LaunchedEffect(roomId) {
+            androidx.compose.runtime.snapshotFlow {
+                // The newest item's key, once the list has been placed and
+                // its last item is laid out on the display; null until
+                // then. A new reply changes the key and says it again.
+                val newest = currentItems.lastOrNull()
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                if (positioned && newest != null && lastVisible == currentItems.size - 1) {
+                    timelineKey(newest)
+                } else {
+                    null
+                }
+            }.collect { key -> if (key != null) read() }
         }
     }
 
@@ -2030,7 +2021,15 @@ internal fun MessageBubble(
         // thread chip follow below it on the same side, as the GTK row
         // places them outside the bubble.
         Column(
-            modifier = Modifier.widthIn(max = 320.dp),
+            // As wide as reads well on a phone held upright, and three
+            // quarters of the window where that is more: on its side the
+            // cap left every message wrapped into the left third.
+            modifier = Modifier.widthIn(
+                max = maxOf(
+                    320,
+                    androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * 3 / 4,
+                ).dp,
+            ),
             horizontalAlignment = if (own) Alignment.End else Alignment.Start,
         ) {
             Column(
@@ -2055,7 +2054,7 @@ internal fun MessageBubble(
             ) {
                 if (showHeader) {
                     val name = event.senderDisplayName ?: event.sender
-                    val time = TIME.format(Date(event.timestamp.toLong()))
+                    val time = Clock.time(event.timestamp.toLong())
                     Row {
                         // One's own bubbles are on one's own side of the
                         // screen, in one's own color: the name on them said
@@ -2189,6 +2188,7 @@ internal fun MessageBubble(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f, fill = false),
+                            onLongPress = onBubbleLongPress,
                         )
                     } else if (body.isNotEmpty()) {
                         Text(

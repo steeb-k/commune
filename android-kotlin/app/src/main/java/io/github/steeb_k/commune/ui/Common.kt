@@ -389,3 +389,28 @@ fun SaveProgressBar(state: CommuneState) {
         }
     }
 }
+
+/// The time of day the way the system is set to show it: twelve hours or
+/// twenty-four. The timeline wrote "22:19" whatever the setting while the
+/// room list and the viewer followed the locale's habit, "10:16 PM", so one
+/// screen away from each other the same minute was written two ways.
+/// `is24Hour` is read from the system when a window starts.
+internal object Clock {
+    @Volatile
+    var is24Hour: Boolean = true
+
+    fun refresh(context: android.content.Context) {
+        is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+    }
+
+    /// The pattern for a time of day, for composing into a longer one.
+    val pattern: String get() = if (is24Hour) "HH:mm" else "h:mm a"
+
+    fun time(millis: Long): String =
+        java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(millis))
+
+    /// A date pattern followed by the time of day.
+    fun dated(datePattern: String, millis: Long): String =
+        java.text.SimpleDateFormat("$datePattern, $pattern", java.util.Locale.getDefault())
+            .format(java.util.Date(millis))
+}

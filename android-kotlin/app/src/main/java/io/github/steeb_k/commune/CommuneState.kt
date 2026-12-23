@@ -256,7 +256,49 @@ class CommuneState(context: Context) {
 
     private val connectionListener = object : io.github.steeb_k.commune.core.ConnectionListener {
         override fun onConnectionState(state: io.github.steeb_k.commune.core.FfiConnectionState) {
-            main.post { connection = state }
+            main.post {
+                connection = state
+                if (state == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE) retryConnection()
+            }
+        }
+    }
+
+    private var retryingConnection = false
+
+    /// While the homeserver cannot be reached, ask it every few seconds
+    /// whether it can be now. The core retries a failed sync on a backoff
+    /// that reaches half a minute, and the bar that says "retrying" stayed
+    /// up for that long after the link was back; the first answer to this
+    /// starts the sync again and takes the bar down. Only while a window
+    /// is up: in the background the backoff is the right pace.
+    private fun retryConnection() {
+        if (retryingConnection) return
+        retryingConnection = true
+        thread {
+            try {
+                while (uiVisible &&
+                    connection == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE
+                ) {
+                    Thread.sleep(CONNECTION_RETRY_MS)
+                    val back = try {
+                        runBlocking { app.retryConnection() }
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (back) break
+                }
+            } finally {
+                main.post {
+                    retryingConnection = false
+                    // Still offline with a window up: the answer raced a
+                    // new failure, or the window came back meanwhile.
+                    if (uiVisible &&
+                        connection == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE
+                    ) {
+                        main.postDelayed({ if (connection == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE) retryConnection() }, CONNECTION_RETRY_MS)
+                    }
+                }
+            }
         }
     }
 
@@ -330,6 +372,10 @@ class CommuneState(context: Context) {
                 // homeserver now. One read when there is nothing to do.
                 PushManager.reconcile(appContext)
             }
+        }
+
+        override fun onNotification(notification: io.github.steeb_k.commune.core.FfiSyncNotification) {
+            main.post { notifier.announce(notification) }
         }
 
         override fun onGone(sessionId: String, userId: String) {
@@ -489,7 +535,7 @@ class CommuneState(context: Context) {
     /// the application's session_setup_view: verified plus recovery
     /// enabled needs nothing, and an unknown state waits rather than
     /// nagging.
-    fun checkSessionSetup() {
+    fun checkSessionSetup(confirmation: Int = 0) {
         thread {
             runBlocking {
                 val security = try {
@@ -506,11 +552,46 @@ class CommuneState(context: Context) {
                     val unknown = security == null ||
                         security.verification ==
                         io.github.steeb_k.commune.core.FfiVerificationState.UNKNOWN
-                    setupNeeded = !(verified && recovered) && !unknown && !setupDismissed
+                    val wanted = !(verified && recovered) && !unknown && !setupDismissed
+                    // A login a moment old reads "not verified" while the
+                    // SDK is still making the account's identity: a
+                    // brand-new account, which has no cross-signing on the
+                    // server, is given one and comes out verified a second
+                    // or two later. Deciding on the first answer asked
+                    // somebody who had registered a minute before for a
+                    // recovery key that does not exist. So after a login,
+                    // and only then, "not verified" is asked a few more
+                    // times before the page says so. A launch decides at
+                    // once, as it always has.
+                    if (wanted && !verified && !setupNeeded && settlingLogin &&
+                        confirmation < SETUP_CONFIRMATIONS
+                    ) {
+                        main.postDelayed({ checkSessionSetup(confirmation + 1) }, SETUP_CONFIRM_MS)
+                        return@post
+                    }
+                    settlingLogin = false
+                    setupNeeded = wanted
+                    // What the page says is read again while it is up, so
+                    // that it follows a state that settles under it — it
+                    // then offers to set up recovery, or goes away — instead
+                    // of holding on to the first answer for good.
+                    if (wanted && !setupWatching) {
+                        setupWatching = true
+                        main.postDelayed({
+                            setupWatching = false
+                            if (setupNeeded && !setupBusy && !recoveryBusy) {
+                                checkSessionSetup(SETUP_CONFIRMATIONS)
+                            }
+                        }, SETUP_WATCH_MS)
+                    }
                 }
             }
         }
     }
+
+    /// Set by a login until its first decision about the setup page.
+    private var settlingLogin = false
+    private var setupWatching = false
 
     fun skipSessionSetup() {
         setupDismissed = true
@@ -559,6 +640,7 @@ class CommuneState(context: Context) {
         profileAvatarPath = null
         settings = null
         savedScroll.clear()
+        sidebarList = androidx.compose.foundation.lazy.LazyListState()
         thread { AppPrefs.changeActiveSession(appContext, activeSessionId()) }
         // The new account's backlog is not news (see `settling`).
         try {
@@ -580,6 +662,7 @@ class CommuneState(context: Context) {
         // A new login is asked how it wants its notifications, whatever an
         // earlier one answered.
         AppPrefs.changePushOnboardingDeferred(appContext, false)
+        settlingLogin = true
         checkSessionSetup()
     }
 
@@ -640,6 +723,7 @@ class CommuneState(context: Context) {
         profileAvatarPath = null
         settings = null
         savedScroll.clear()
+        sidebarList = androidx.compose.foundation.lazy.LazyListState()
         app.setRoomListListener(roomListListener())
         watchConnection()
         watchVerifications()
@@ -950,11 +1034,64 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun openRoom(room: FfiRoom) {
+    /// One step of the way back from a room that a link led to: the room
+    /// that was open, and the thread over it when there was one.
+    private class Place(val roomId: String, val threadRoot: String?)
+
+    /// The rooms links were followed out of, oldest first. Following a
+    /// link from one room into another used to forget the first: Back went
+    /// to the linked room and then to the room list, and the conversation
+    /// the link was read in had to be found again. Short on purpose — it
+    /// is a way back, not a history.
+    private val roomBackStack = ArrayDeque<Place>()
+
+    /// What Back does on the room screen: back to the search results a
+    /// message was gone to from, then out of the history around a message,
+    /// then to the room a link was followed out of, then to the room list.
+    fun roomBack() {
+        if (returnToSearch()) return
+        if (leaveFocus()) return
+        val previous = roomBackStack.removeLastOrNull()
+        val room = previous?.let { place -> rooms.find { it.roomId == place.roomId } }
+        if (room == null) {
+            closeRoom()
+            return
+        }
+        openRoom(room, keepBackStack = true)
+        previous.threadRoot?.let { openThread(it) }
+    }
+
+    /// What Back does on the thread screen: the thread closes, onto the
+    /// search results when it was opened from one of them.
+    fun threadBack() {
+        if (returnToSearch()) return
+        closeThread()
+    }
+
+    /// The place the application was in when its process was last ended
+    /// under it, handed back by the window that was rebuilt: the room, and
+    /// the thread over it. Opened once the room list has the room.
+    private var restoreThread: Place? = null
+
+    fun restorePlace(account: String?, roomId: String, threadRoot: String?) {
+        if (openRoom != null) return
+        restoreThread = threadRoot?.let { Place(roomId, it) }
+        openRoomById(roomId, account)
+    }
+
+    /// The account, room and thread on screen, for the window to save.
+    fun currentPlace(): Triple<String?, String, String?>? {
+        val room = openRoom ?: return null
+        return Triple(ownUserId, room.roomId, openThreadRoot)
+    }
+
+    fun openRoom(room: FfiRoom, keepBackStack: Boolean = false) {
         if (room.category == FfiRoomCategory.SPACE) {
             openSpace(room)
             return
         }
+        if (!keepBackStack) roomBackStack.clear()
+        if (openRoom?.roomId != room.roomId) forgetSearchReturn()
         // A room opened from inside a space must replace the space view,
         // which outranks the room in the routing chain.
         closeSpace()
@@ -1072,6 +1209,11 @@ class CommuneState(context: Context) {
         // Pull a first page of history in behind the cached events.
         paginateOlder()
         loadComposerEmoticons()
+
+        restoreThread?.let { place ->
+            restoreThread = null
+            if (place.roomId == room.roomId) place.threadRoot?.let { openThread(it) }
+        }
     }
 
     fun closeRoom() {
@@ -1079,6 +1221,8 @@ class CommuneState(context: Context) {
             app.sendTyping(room.roomId, false)
         }
         openRoom = null
+        roomBackStack.clear()
+        forgetSearchReturn()
         roomVisit++
         paginatingOlder = false
         olderBackingOff = false
@@ -1156,19 +1300,64 @@ class CommuneState(context: Context) {
     var roomSearchError by mutableStateOf<String?>(null)
         private set
 
+    /// What is typed in the search field, and where the results are
+    /// scrolled to: the state's, so that the page comes back as it was
+    /// left when a result has been looked at.
+    var roomSearchQuery by mutableStateOf("")
+    var roomSearchList by mutableStateOf(androidx.compose.foundation.lazy.LazyListState())
+        private set
+
+    /// Whether the room is showing a message that was gone to from the
+    /// search results, which Back then returns to.
+    private var searchReturn = false
+
     fun openRoomSearch() {
         roomSearchOpen = true
+        searchReturn = false
         roomSearchResults = emptyList()
         roomSearchTerm = null
         roomSearchError = null
+        roomSearchQuery = ""
+        roomSearchList = androidx.compose.foundation.lazy.LazyListState()
     }
 
     fun closeRoomSearch() {
         roomSearchOpen = false
+        searchReturn = false
         roomSearchResults = emptyList()
         roomSearchTerm = null
         roomSearchError = null
         roomSearchBusy = false
+        roomSearchQuery = ""
+    }
+
+    /// Go to a search result's message, keeping the results for the way
+    /// back. They used to be thrown away by the tap, so that looking at a
+    /// second hit meant searching again.
+    fun openSearchResult(eventId: String) {
+        roomSearchOpen = false
+        searchReturn = true
+        jumpToEvent(eventId)
+    }
+
+    /// Back to the search results from the message one of them led to.
+    /// False when the room was not reached that way.
+    private fun returnToSearch(): Boolean {
+        if (!searchReturn || openRoom == null) return false
+        searchReturn = false
+        if (openThreadRoot != null) closeThread()
+        closeFocus()
+        cancelJump()
+        roomSearchOpen = true
+        return true
+    }
+
+    private fun forgetSearchReturn() {
+        if (!searchReturn) return
+        searchReturn = false
+        roomSearchResults = emptyList()
+        roomSearchTerm = null
+        roomSearchQuery = ""
     }
 
     fun searchRoom(query: String) {
@@ -1188,6 +1377,7 @@ class CommuneState(context: Context) {
                 main.post {
                     if (roomSearchOpen) {
                         roomSearchResults = results
+                        roomSearchList = androidx.compose.foundation.lazy.LazyListState()
                         roomSearchTerm = query
                         roomSearchError = failure
                         roomSearchBusy = false
@@ -1770,7 +1960,37 @@ class CommuneState(context: Context) {
     fun mediaFileName(event: FfiTimelineItem.Event): String =
         (event.kind as? FfiEventKind.Media)?.filename?.takeIf { it.isNotBlank() } ?: event.body
 
-    fun saveEventMedia(event: FfiTimelineItem.Event) {
+    /// A save that was asked for of something already saved, waiting on
+    /// the answer to "again?". The save folder got a second copy, named
+    /// "… (1)", for every press of Save and said "Saved" each time as
+    /// though it were the first.
+    var saveAgain by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    fun confirmSaveAgain() {
+        val save = saveAgain ?: return
+        saveAgain = null
+        save()
+    }
+
+    fun cancelSaveAgain() {
+        saveAgain = null
+    }
+
+    /// Run a save, or ask first when the event's file was saved before.
+    private fun saveOnce(eventId: String?, save: () -> Unit) {
+        if (eventId != null && mediaSaver.wasSaved(eventId)) {
+            saveAgain = save
+        } else {
+            save()
+        }
+    }
+
+    fun saveEventMedia(event: FfiTimelineItem.Event) = saveOnce(event.eventId) {
+        saveEventMediaNow(event)
+    }
+
+    private fun saveEventMediaNow(event: FfiTimelineItem.Event) {
         val room = openRoom ?: return
         thread {
             runBlocking {
@@ -2581,10 +2801,19 @@ class CommuneState(context: Context) {
                     // Welcome page regardless left it syncing and
                     // notifying behind a page that said nobody was signed
                     // in, and signed in again at the next start.
-                    val why = failure.message?.removePrefix("msg=") ?: "no answer from the homeserver"
+                    val why = failure.message?.removePrefix("msg=")
                     main.post {
                         leaving = false
-                        toast("Could not log out: $why")
+                        // The core's own sentence for this is "Could not
+                        // log the session out", and the toast used to put
+                        // "Could not log out: " in front of it.
+                        toast(
+                            if (why == null || why.startsWith("Could not log")) {
+                                "Could not log out — the homeserver did not answer"
+                            } else {
+                                "Could not log out: $why"
+                            }
+                        )
                     }
                     PushManager.reconcile(appContext, force = true)
                     return@runBlocking
@@ -3405,6 +3634,43 @@ class CommuneState(context: Context) {
         }
     }
 
+    private var markingThreadRead = false
+    private var threadReadAgain = false
+
+    /// The open thread's newest reply is on the display: send the
+    /// thread's read receipt, which is its own — the room's receipt is for
+    /// the room's timeline, and without this one the server went on
+    /// counting a thread's replies as unread however often it was read.
+    /// Not while the application is in the background, as the room's is
+    /// not. Bursts are coalesced, and a reply that arrives while a receipt
+    /// is on its way gets one of its own after it.
+    fun threadReadToEnd() {
+        val room = openRoom ?: return
+        val root = openThreadRoot ?: return
+        if (!uiVisible) return
+        if (markingThreadRead) {
+            threadReadAgain = true
+            return
+        }
+        markingThreadRead = true
+        thread {
+            runBlocking {
+                try {
+                    app.markThreadRead(room.roomId, root)
+                } catch (_: Exception) {
+                    // The next reply, or the next visit, tries again.
+                }
+            }
+            main.post {
+                markingThreadRead = false
+                if (threadReadAgain) {
+                    threadReadAgain = false
+                    threadReadToEnd()
+                }
+            }
+        }
+    }
+
     /// Drop what a composer was in the middle of — files on the preview
     /// page, a location being confirmed, a recording, the sticker picker
     /// — when the page it belongs to is left: the room's composer and a
@@ -3788,7 +4054,7 @@ class CommuneState(context: Context) {
                 io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName)
             }
             )
-            .filter { body.contains("@" + it.displayName) }
+            .filter { body.contains("@" + it.displayName) || body.contains(it.userId) }
             .distinctBy { it.userId }
         val emoticons = composerEmoticons
             .filter { body.contains(":" + it.shortcode + ":") }
@@ -4029,13 +4295,20 @@ class CommuneState(context: Context) {
                 closeAccountSwitcher()
                 pendingLink = null
                 val eventId = link.eventId
+                // A link followed out of one room into another: Back
+                // returns to the room, and the thread, it was read in.
+                val from = openRoom?.takeIf { it.roomId != room.roomId }
+                if (from != null) {
+                    roomBackStack.addLast(Place(from.roomId, openThreadRoot))
+                    while (roomBackStack.size > ROOM_BACK_STACK) roomBackStack.removeFirst()
+                }
                 if (eventId == null) {
-                    openRoom(room)
+                    if (openRoom?.roomId != room.roomId) openRoom(room, keepBackStack = true)
                 } else {
                     // A link to a message: the room it is in, at the
                     // message. The room that is already open is not opened
                     // again, which would put its timeline back at the end.
-                    if (openRoom?.roomId != room.roomId) openRoom(room)
+                    if (openRoom?.roomId != room.roomId) openRoom(room, keepBackStack = true)
                     jumpToEvent(eventId)
                 }
                 return true
@@ -4513,7 +4786,7 @@ class CommuneState(context: Context) {
         val room = openRoom ?: return
         val root = openThreadRoot ?: return
         val mentions = composerMembers
-            .filter { body.contains("@" + it.displayName) }
+            .filter { body.contains("@" + it.displayName) || body.contains(it.userId) }
             .map { io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName) }
         val emoticons = composerEmoticons
             .filter { body.contains(":" + it.shortcode + ":") }
@@ -4773,8 +5046,20 @@ class CommuneState(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < 33) toast("Recovery key copied")
     }
 
+    /// Where Account Settings is scrolled to, kept while a page opened
+    /// from it is in front; a fresh visit starts at the top.
+    var settingsScroll by mutableStateOf(androidx.compose.foundation.ScrollState(0))
+        private set
+
+    /// Where the room list is scrolled to. Kept here because the list is
+    /// not composed while a room is open; a different account's list
+    /// starts at its top.
+    var sidebarList by mutableStateOf(androidx.compose.foundation.lazy.LazyListState())
+        private set
+
     /// Account Settings, for the selected account.
     fun openSettings() {
+        settingsScroll = androidx.compose.foundation.ScrollState(0)
         settings = app.sessionSettings()
         settingsOpen = true
         refreshRecoveryState()
@@ -4879,7 +5164,12 @@ class CommuneState(context: Context) {
         val roomId = openRoom?.roomId ?: return
         val pages = items
             .filterIsInstance<FfiTimelineItem.Event>()
-            .filter { (it.kind as? FfiEventKind.Media)?.kind == FfiMediaKind.IMAGE }
+            // A sticker is drawn like a picture and is not one of the
+            // room's pictures: it made "1 of 5" of a room with two.
+            .filter {
+                val media = it.kind as? FfiEventKind.Media
+                media?.kind == FfiMediaKind.IMAGE && !media.isSticker
+            }
             .map { timelinePage(roomId, it) }
         val index = pages.indexOfFirst { it.key == event.uniqueId }
         if (index >= 0) {
@@ -5030,9 +5320,7 @@ class CommuneState(context: Context) {
         } else {
             sender
         }
-        val time = java.text.DateFormat
-            .getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
-            .format(java.util.Date(timestamp))
+        val time = io.github.steeb_k.commune.ui.Clock.dated("MMM d, yyyy", timestamp)
         return "$name · $time"
     }
 
@@ -5109,7 +5397,7 @@ class CommuneState(context: Context) {
     }
 
     /// Save the file of a viewer page to the save folder.
-    fun saveViewerPage(page: ViewerPage, path: String) {
+    fun saveViewerPage(page: ViewerPage, path: String) = saveOnce(page.eventId) {
         thread {
             val saved = mediaSaver.save(
                 path,
@@ -5977,7 +6265,7 @@ class CommuneState(context: Context) {
     fun send(body: String) {
         val room = openRoom ?: return
         val mentions = composerMembers
-            .filter { body.contains("@" + it.displayName) }
+            .filter { body.contains("@" + it.displayName) || body.contains(it.userId) }
             .map { io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName) }
         // A completed emoticon reads `:shortcode:` in the draft; the core
         // turns each one into the application's image tag.
@@ -6172,3 +6460,19 @@ class CommuneState(context: Context) {
         pendingLocation = null
     }
 }
+
+/// How many more times a login asks whether its session is verified
+/// before believing that it is not, and how long it waits between them.
+private const val SETUP_CONFIRMATIONS = 3
+private const val SETUP_CONFIRM_MS = 1_500L
+
+/// How often the setup page reads the encryption state again while it is
+/// on screen.
+private const val SETUP_WATCH_MS = 4_000L
+
+/// How many rooms the way back from followed links remembers.
+private const val ROOM_BACK_STACK = 8
+
+/// How often the homeserver is asked whether it is back while the offline
+/// bar is up.
+private const val CONNECTION_RETRY_MS = 4_000L
