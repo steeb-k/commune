@@ -1732,6 +1732,17 @@ impl From<crate::session::Poll> for FfiPoll {
     }
 }
 
+/// Who voted for one answer of a poll — `poll_voters()`.
+#[derive(uniffi::Record, Clone)]
+pub struct FfiPollAnswerVoters {
+    /// The ID of the answer, an `FfiPollAnswer::id`.
+    pub answer_id: String,
+    /// The user IDs of those whose vote counts for it, each once: in the
+    /// order they voted for a stable poll, and by user ID for an unstable
+    /// one. Empty while the results may not be shown.
+    pub user_ids: Vec<String>,
+}
+
 /// What our own user's selections in the given poll become when the given
 /// answer is pressed, or `None` when the press changes nothing: the poll
 /// has ended, or it takes no more answers than are chosen.
@@ -10653,6 +10664,44 @@ impl CoreApp {
             })
             .await
             .expect("task was not aborted")
+    }
+
+    /// Who voted for each answer of the given poll, in the order of the
+    /// answers.
+    ///
+    /// Asked for when somebody opens the list rather than carried in
+    /// `FfiPoll`: a timeline item is handed over whole each time anything
+    /// about it changes, and a poll in a large room would carry a user ID
+    /// a vote across the boundary on every one of those. The lists are
+    /// empty exactly when the counts are withheld — an undisclosed poll
+    /// that has not ended — and there are none when the event is not a
+    /// poll that an open timeline holds.
+    pub async fn poll_voters(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> Result<Vec<FfiPollAnswerVoters>, CoreError> {
+        let room = self.room(&room_id)?;
+        let event_id = parse_event_id(&event_id)?;
+        let shown = self.shown_timelines(&room_id);
+
+        Ok(RUNTIME
+            .spawn(async move {
+                let timeline = timeline_holding(&room, shown, &event_id).await;
+                let Some((poll, _sender)) = timeline.poll(&event_id).await else {
+                    return Vec::new();
+                };
+
+                poll.answers
+                    .into_iter()
+                    .map(|answer| FfiPollAnswerVoters {
+                        answer_id: answer.id,
+                        user_ids: answer.voters.into_iter().map(Into::into).collect(),
+                    })
+                    .collect()
+            })
+            .await
+            .expect("task was not aborted"))
     }
 
     /// End the given poll.

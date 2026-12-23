@@ -19,7 +19,7 @@
 //! Nothing in this module draws. `doc/polls.md` is the ledger.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -124,6 +124,13 @@ pub struct PollAnswer {
     /// How many users voted for it; zero while the results may not be
     /// shown.
     pub votes: u64,
+    /// Who voted for it, each user once; empty while the results may not
+    /// be shown, exactly as `votes` is zero then.
+    ///
+    /// In the order the votes that count were cast for a stable poll. For
+    /// an unstable one the order is the SDK's, which is by user ID: it
+    /// keeps the time of each response to itself.
+    pub voters: Vec<OwnedUserId>,
     /// Whether our own user's vote counts for it.
     pub is_own_vote: bool,
     /// Whether the poll has ended and no answer has more votes.
@@ -188,7 +195,9 @@ pub struct PollVote {
 }
 
 /// Count the given responses to the given poll: for each answer, the users
-/// whose vote counts for it.
+/// whose vote counts for it, each once, in the order those votes were cast
+/// — by the time of the response that counts, and by user ID where two
+/// have one time.
 ///
 /// The specification's rules, which are also `ruma`'s: a response after
 /// the end is ignored; of several responses from one user the latest
@@ -201,7 +210,7 @@ pub fn tally(
     definition: &PollDefinition,
     votes: &[PollVote],
     end_time: Option<u64>,
-) -> HashMap<String, BTreeSet<OwnedUserId>> {
+) -> HashMap<String, Vec<OwnedUserId>> {
     let known = definition
         .answers
         .iter()
@@ -225,8 +234,10 @@ pub fn tally(
     let mut results = definition
         .answers
         .iter()
-        .map(|(id, _)| (id.clone(), BTreeSet::new()))
+        .map(|(id, _)| (id.clone(), Vec::<OwnedUserId>::new()))
         .collect::<HashMap<_, _>>();
+    let mut latest = latest.into_iter().collect::<Vec<_>>();
+    latest.sort_unstable_by_key(|(sender, vote)| (vote.timestamp, *sender));
     for (sender, vote) in latest {
         if vote
             .selections
@@ -237,7 +248,13 @@ pub fn tally(
         }
         for selection in vote.selections.iter().take(max) {
             if let Some(voters) = results.get_mut(selection) {
-                voters.insert(sender.to_owned());
+                // A response may name one answer twice; it is one vote.
+                if voters
+                    .last()
+                    .is_none_or(|last| last.as_str() != sender.as_str())
+                {
+                    voters.push(sender.to_owned());
+                }
             }
         }
     }
@@ -247,11 +264,12 @@ pub fn tally(
 
 impl Poll {
     /// The poll with the given definition and the given voters of each
-    /// answer, as our own user sees it.
+    /// answer — each user once an answer, in the order they are to be
+    /// listed — as our own user sees it.
     #[must_use]
     pub fn new(
         definition: PollDefinition,
-        voters: &HashMap<String, BTreeSet<OwnedUserId>>,
+        voters: &HashMap<String, Vec<OwnedUserId>>,
         end_time: Option<u64>,
         is_edited: bool,
         form: PollForm,
@@ -264,7 +282,7 @@ impl Poll {
             .flat_map(|users| users.iter())
             .collect::<HashSet<_>>()
             .len() as u64;
-        let most = voters.values().map(BTreeSet::len).max().unwrap_or(0);
+        let most = voters.values().map(Vec::len).max().unwrap_or(0);
 
         let answers = definition
             .answers
@@ -272,12 +290,17 @@ impl Poll {
             .take(MAX_POLL_ANSWERS)
             .map(|(id, text)| {
                 let users = voters.get(&id);
-                let count = users.map_or(0, BTreeSet::len);
+                let count = users.map_or(0, Vec::len);
                 PollAnswer {
                     votes: if results_visible { count as u64 } else { 0 },
+                    // Withheld with the counts: a name is a count of one.
+                    voters: users
+                        .filter(|_| results_visible)
+                        .cloned()
+                        .unwrap_or_default(),
                     is_own_vote: own_user_id
                         .zip(users)
-                        .is_some_and(|(own, users)| users.contains(own)),
+                        .is_some_and(|(own, users)| users.iter().any(|user| user == own)),
                     is_winner: is_ended && count > 0 && count == most,
                     id,
                     text,
@@ -1033,6 +1056,83 @@ mod tests {
 
     fn counts(poll: &Poll) -> Vec<u64> {
         poll.answers.iter().map(|answer| answer.votes).collect()
+    }
+
+    fn voters(poll: &Poll) -> Vec<Vec<&str>> {
+        poll.answers
+            .iter()
+            .map(|answer| answer.voters.iter().map(|user| user.as_str()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_voters_of_an_answer_are_in_the_order_they_voted() {
+        let poll = poll(
+            PollKind::Disclosed,
+            2,
+            &[
+                // Zoe voted first and Bob changed his mind last, so the
+                // order is not the one the user IDs sort in.
+                vote("@zoe:example.org", 10, &["a", "b"]),
+                vote("@bob:example.org", 11, &["b"]),
+                vote("@me:example.org", 12, &["a"]),
+                vote("@bob:example.org", 13, &["a", "a"]),
+                // A spoiled vote and one taken back name nobody.
+                vote("@carol:example.org", 14, &["a", "nope"]),
+                vote("@dave:example.org", 15, &["c"]),
+                vote("@dave:example.org", 16, &[]),
+            ],
+            None,
+        );
+
+        assert_eq!(
+            voters(&poll),
+            [
+                vec!["@zoe:example.org", "@me:example.org", "@bob:example.org"],
+                vec!["@zoe:example.org"],
+                vec![],
+            ]
+        );
+        assert_eq!(counts(&poll), [3, 1, 0]);
+        assert_eq!(poll.total_voters, 3);
+    }
+
+    #[test]
+    fn two_votes_at_one_time_are_listed_by_user_id() {
+        let poll = poll(
+            PollKind::Disclosed,
+            1,
+            &[
+                vote("@zoe:example.org", 10, &["a"]),
+                vote("@bob:example.org", 10, &["a"]),
+            ],
+            None,
+        );
+
+        assert_eq!(voters(&poll)[0], ["@bob:example.org", "@zoe:example.org"]);
+    }
+
+    #[test]
+    fn an_undisclosed_poll_keeps_its_voters_back_until_it_ends() {
+        let votes = [
+            vote("@me:example.org", 10, &["a"]),
+            vote("@bob:example.org", 11, &["b"]),
+            vote("@carol:example.org", 40, &["b"]),
+        ];
+
+        let open = poll(PollKind::Undisclosed, 1, &votes, None);
+        assert!(!open.results_visible);
+        assert!(open.answers.iter().all(|answer| answer.voters.is_empty()));
+        // Our own vote is still marked, as it was before.
+        assert_eq!(open.own_selections(), ["a"]);
+
+        // Nobody who voted after the end is named.
+        let ended = poll(PollKind::Undisclosed, 1, &votes, Some(30));
+        assert!(ended.results_visible);
+        assert_eq!(
+            voters(&ended),
+            [vec!["@me:example.org"], vec!["@bob:example.org"], vec![]]
+        );
     }
 
     #[test]

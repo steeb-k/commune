@@ -365,7 +365,7 @@ private fun roleLabel(role: FfiMemberRole): String? = when (role) {
 
 /// A member avatar: the picture when there is one, initials otherwise.
 @Composable
-private fun MemberAvatar(state: CommuneState, member: FfiMember, size: androidx.compose.ui.unit.Dp) {
+internal fun MemberAvatar(state: CommuneState, member: FfiMember, size: androidx.compose.ui.unit.Dp) {
     val avatarUrl = member.avatarUrl
 
     if (avatarUrl == null) {

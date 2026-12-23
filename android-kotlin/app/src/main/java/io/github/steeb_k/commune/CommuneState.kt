@@ -3790,6 +3790,18 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// Who voted for each answer of the given poll of the open room, by the
+    /// ID of the answer; null when the core could not say. The lists are
+    /// empty while the poll's results are kept back.
+    suspend fun pollVoters(eventId: String): Map<String, List<String>>? {
+        val room = openRoom ?: return null
+        return try {
+            app.pollVoters(room.roomId, eventId).associate { it.answerId to it.userIds }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /// Our own votes that are on their way, by the event ID of the poll:
     /// the answers chosen, shown as chosen before the server has counted
     /// them. An entry goes when the count catches up, when the send fails,

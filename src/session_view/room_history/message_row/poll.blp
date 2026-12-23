@@ -75,15 +75,26 @@ template $ContentMessagePoll: Gtk.Box {
     spacing: 2;
   }
 
-  Gtk.Label footer {
-    xalign: 0;
-    wrap: true;
-    wrap-mode: word_char;
-    max-width-chars: 40;
+  // The line under the answers. It is a button for as long as there are
+  // voters to name, and looks and behaves like a label otherwise.
+  Gtk.Button footer_button {
+    halign: start;
+    clicked => $show_voters() swapped;
 
     styles [
-      "caption",
-      "dimmed",
+      "flat",
     ]
+
+    child: Gtk.Label footer {
+      xalign: 0;
+      wrap: true;
+      wrap-mode: word_char;
+      max-width-chars: 40;
+
+      styles [
+        "caption",
+        "dimmed",
+      ]
+    };
   }
 }

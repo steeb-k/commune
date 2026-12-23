@@ -1153,6 +1153,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_pin_event(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_place_call(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_poll_voters(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_quick_reactions(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_recheck_connectivity(
@@ -1676,6 +1678,8 @@ external fun uniffi_commune_core_fn_method_coreapp_peek_room(`ptr`: Long,`roomId
 external fun uniffi_commune_core_fn_method_coreapp_pin_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_place_call(`ptr`: Long,`roomId`: RustBuffer.ByValue,`invitee`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_poll_voters(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_quick_reactions(`ptr`: Long,
 ): Long
@@ -2488,6 +2492,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_place_call() != 24301.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_poll_voters() != 54973.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_quick_reactions() != 54913.toShort()) {
@@ -5346,6 +5353,20 @@ public interface CoreAppInterface {
      * WebRTC produced, and return the call ID everything else uses.
      */
     suspend fun `placeCall`(`roomId`: kotlin.String, `invitee`: kotlin.String, `sdp`: kotlin.String): kotlin.String
+    
+    /**
+     * Who voted for each answer of the given poll, in the order of the
+     * answers.
+     *
+     * Asked for when somebody opens the list rather than carried in
+     * `FfiPoll`: a timeline item is handed over whole each time anything
+     * about it changes, and a poll in a large room would carry a user ID
+     * a vote across the boundary on every one of those. The lists are
+     * empty exactly when the counts are withheld — an undisclosed poll
+     * that has not ended — and there are none when the event is not a
+     * poll that an open timeline holds.
+     */
+    suspend fun `pollVoters`(`roomId`: kotlin.String, `eventId`: kotlin.String): List<FfiPollAnswerVoters>
     
     /**
      * The emoji to offer as quick reactions, most used first and filled
@@ -8655,6 +8676,39 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Who voted for each answer of the given poll, in the order of the
+     * answers.
+     *
+     * Asked for when somebody opens the list rather than carried in
+     * `FfiPoll`: a timeline item is handed over whole each time anything
+     * about it changes, and a poll in a large room would carry a user ID
+     * a vote across the boundary on every one of those. The lists are
+     * empty exactly when the counts are withheld — an undisclosed poll
+     * that has not ended — and there are none when the event is not a
+     * poll that an open timeline holds.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `pollVoters`(`roomId`: kotlin.String, `eventId`: kotlin.String) : List<FfiPollAnswerVoters> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_poll_voters(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeFfiPollAnswerVoters.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -15588,6 +15642,55 @@ public object FfiConverterTypeFfiPollAnswer: FfiConverterRustBuffer<FfiPollAnswe
             FfiConverterULong.write(value.`votes`, buf)
             FfiConverterBoolean.write(value.`isOwnVote`, buf)
             FfiConverterBoolean.write(value.`isWinner`, buf)
+    }
+}
+
+
+
+/**
+ * Who voted for one answer of a poll — `poll_voters()`.
+ */
+data class FfiPollAnswerVoters (
+    /**
+     * The ID of the answer, an `FfiPollAnswer::id`.
+     */
+    var `answerId`: kotlin.String
+    , 
+    /**
+     * The user IDs of those whose vote counts for it, each once: in the
+     * order they voted for a stable poll, and by user ID for an unstable
+     * one. Empty while the results may not be shown.
+     */
+    var `userIds`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPollAnswerVoters: FfiConverterRustBuffer<FfiPollAnswerVoters> {
+    override fun read(buf: ByteBuffer): FfiPollAnswerVoters {
+        return FfiPollAnswerVoters(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPollAnswerVoters) = (
+            FfiConverterString.allocationSize(value.`answerId`) +
+            FfiConverterSequenceString.allocationSize(value.`userIds`)
+    )
+
+    override fun write(value: FfiPollAnswerVoters, buf: ByteBuffer) {
+            FfiConverterString.write(value.`answerId`, buf)
+            FfiConverterSequenceString.write(value.`userIds`, buf)
     }
 }
 
@@ -22736,6 +22839,34 @@ public object FfiConverterSequenceTypeFfiPollAnswer: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiPollAnswer.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiPollAnswerVoters: FfiConverterRustBuffer<List<FfiPollAnswerVoters>> {
+    override fun read(buf: ByteBuffer): List<FfiPollAnswerVoters> {
+        val len = buf.getInt()
+        return List<FfiPollAnswerVoters>(len) {
+            FfiConverterTypeFfiPollAnswerVoters.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiPollAnswerVoters>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiPollAnswerVoters.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiPollAnswerVoters>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiPollAnswerVoters.write(it, buf)
         }
     }
 }

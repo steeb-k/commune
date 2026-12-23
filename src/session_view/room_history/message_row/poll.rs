@@ -1,13 +1,19 @@
 use std::time::Duration;
 
+use adw::prelude::*;
 use commune_core::session::{Poll, PollError};
 use gettextrs::gettext;
-use gtk::{glib, glib::clone, pango, prelude::*, subclass::prelude::*};
+use gtk::{glib, glib::clone, pango, subclass::prelude::*};
 use ruma::OwnedEventId;
 use tracing::error;
 
 use crate::{
-    gettext_f, ngettext_f, prelude::*, session::Event, spawn, toast,
+    components::UserProfileDialog,
+    gettext_f, ngettext_f,
+    prelude::*,
+    session::{Event, Room},
+    session_view::room_history::member_timestamp::{MemberTimestamp, row::MemberTimestampRow},
+    spawn, toast,
     utils::matrix::poll_error_message,
 };
 
@@ -53,6 +59,8 @@ mod imp {
         #[template_child]
         answers: TemplateChild<gtk::Box>,
         #[template_child]
+        footer_button: TemplateChild<gtk::Button>,
+        #[template_child]
         footer: TemplateChild<gtk::Label>,
         /// The event of the poll that is presented.
         event: glib::WeakRef<Event>,
@@ -83,6 +91,7 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             Self::bind_template(klass);
+            Self::bind_template_callbacks(klass);
         }
 
         fn instance_init(obj: &InitializingObject<Self>) {
@@ -94,7 +103,35 @@ mod imp {
     impl WidgetImpl for MessagePoll {}
     impl BoxImpl for MessagePoll {}
 
+    #[gtk::template_callbacks]
     impl MessagePoll {
+        /// Show who voted for each answer, in a popover on the line under
+        /// the answers.
+        ///
+        /// What is listed is what the timeline counted: a vote of our own
+        /// that is still on its way is not in it. Nothing is listed while
+        /// the results are kept back, because the core hands over no
+        /// voters then.
+        #[template_callback]
+        fn show_voters(&self) {
+            let Some(room) = self.event.upgrade().map(|event| event.room()) else {
+                return;
+            };
+            let Some(poll) = self.poll.borrow().clone() else {
+                return;
+            };
+            if !has_voters(&poll) {
+                return;
+            }
+
+            let popover = voters_popover(&room, &poll);
+            popover.set_parent(&*self.footer_button);
+            popover.connect_closed(|popover| {
+                popover.unparent();
+            });
+            popover.popup();
+        }
+
         /// Present the poll of the given event.
         pub(super) fn set_event(&self, event: &Event) {
             let event_id = event.event_id();
@@ -151,7 +188,7 @@ mod imp {
                 self.question.set_label(&gettext("Poll"));
                 self.hint.set_visible(false);
                 self.edited.set_visible(false);
-                self.footer.set_visible(false);
+                self.footer_button.set_visible(false);
                 self.build_rows(&[], false);
                 return;
             };
@@ -177,8 +214,23 @@ mod imp {
             ));
             self.edited.set_visible(poll.is_edited);
 
-            self.footer.set_visible(true);
+            self.footer_button.set_visible(true);
             self.footer.set_label(&footer_text(&poll));
+
+            // A button's label is bold, and this is the line it always was.
+            let attributes = pango::AttrList::new();
+            attributes.insert(pango::AttrInt::new_weight(pango::Weight::Normal));
+            self.footer.set_attributes(Some(&attributes));
+
+            // The line names the voters when it is pressed, once there are
+            // any the core lets be named; until then it is only a line.
+            let can_show_voters = self.poll.borrow().as_ref().is_some_and(has_voters);
+            self.footer_button.set_can_target(can_show_voters);
+            self.footer_button.set_focusable(can_show_voters);
+            self.footer_button
+                .set_tooltip_text(can_show_voters.then(|| gettext("View Votes")).as_deref());
+            self.footer_button
+                .update_state(&[gtk::accessible::State::Disabled(!can_show_voters)]);
 
             let answers = poll
                 .answers
@@ -504,6 +556,107 @@ fn footer_text(poll: &Poll) -> String {
     } else {
         votes_text(poll.total_voters)
     }
+}
+
+/// Whether the given poll has a voter that may be named.
+fn has_voters(poll: &Poll) -> bool {
+    poll.results_visible && poll.answers.iter().any(|answer| !answer.voters.is_empty())
+}
+
+/// A popover that lists who voted for each answer of the given poll of the
+/// given room, in the style of the one that lists who sent a reaction.
+///
+/// An answer nobody voted for is listed with its count and no names, so
+/// that the popover reads as the whole result. A press on a voter opens
+/// their profile.
+fn voters_popover(room: &Room, poll: &Poll) -> gtk::Popover {
+    MemberTimestampRow::ensure_type();
+    let members = room.get_or_create_members();
+
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    let popover = gtk::Popover::builder()
+        .autohide(true)
+        .width_request(260)
+        .css_classes(["avatar-row-list"])
+        .build();
+
+    for answer in &poll.answers {
+        let heading = gtk::Label::builder()
+            .label(gettext_f(
+                // Translators: Do NOT translate the content between '{' and
+                // '}', these are variable names. This is the heading over
+                // the people who voted for one answer of a poll; `votes` is
+                // a count of votes that is already translated, like
+                // "3 votes".
+                "{answer} · {votes}",
+                &[
+                    ("answer", &answer.text),
+                    ("votes", &votes_text(answer.votes)),
+                ],
+            ))
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .max_width_chars(30)
+            .css_classes(["heading"])
+            .build();
+        content.append(&heading);
+
+        if answer.voters.is_empty() {
+            continue;
+        }
+
+        // The rows hold their data weakly, so the list keeps it.
+        let voters = answer
+            .voters
+            .iter()
+            .map(|user_id| MemberTimestamp::new(&members.get_or_create(user_id.clone()), None))
+            .collect::<Vec<_>>();
+
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .build();
+        list.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
+            heading.upcast_ref()
+        ])]);
+        for voter in &voters {
+            let row = MemberTimestampRow::new();
+            row.set_data(Some(voter));
+            list.append(&row);
+        }
+        list.connect_row_activated(clone!(
+            #[weak]
+            popover,
+            move |_, row| {
+                let Some(voter) = usize::try_from(row.index())
+                    .ok()
+                    .and_then(|index| voters.get(index))
+                else {
+                    return;
+                };
+
+                let dialog = UserProfileDialog::new();
+                dialog.set_room_member(voter.member());
+                dialog.present(Some(&popover));
+
+                popover.popdown();
+            }
+        ));
+        content.append(&list);
+    }
+
+    let scrolled_window = gtk::ScrolledWindow::builder()
+        .propagate_natural_height(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .max_content_height(320)
+        .child(&content)
+        .build();
+    popover.set_child(Some(&scrolled_window));
+
+    popover
 }
 
 /// Whether the two lists name the same answers.

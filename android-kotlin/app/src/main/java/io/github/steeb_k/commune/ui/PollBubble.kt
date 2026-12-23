@@ -32,10 +32,12 @@ import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -46,11 +48,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -273,12 +277,148 @@ internal fun PollBody(
             }
         }
 
+        // The line names the voters when it is tapped, once there are any
+        // the core lets be named: never while the results are kept back,
+        // and never for a poll the server has not seen.
+        val canShowVoters = eventId != null && sent.resultsVisible && sent.totalVoters > 0uL
+        var votersOpen by remember(eventId) { mutableStateOf(false) }
         Text(
             pollFooter(poll),
             style = MaterialTheme.typography.labelSmall,
             color = dim,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .then(
+                    if (canShowVoters) {
+                        Modifier.combinedClickable(
+                            onClickLabel = "View votes",
+                            role = Role.Button,
+                            onClick = {
+                                if (state.selectMode) {
+                                    state.toggleSelected(event.uniqueId)
+                                } else {
+                                    votersOpen = true
+                                }
+                            },
+                            onLongClick = onLongPress,
+                        ).padding(vertical = 4.dp)
+                    } else {
+                        Modifier
+                    },
+                ),
         )
+        if (votersOpen && canShowVoters && eventId != null) {
+            PollVotersSheet(state, eventId, sent) { votersOpen = false }
+        }
+    }
+}
+
+/// Who voted for each answer of a poll: a sheet with the answers in their
+/// order, each with its count and under it the people whose vote counts
+/// for it, drawn as the readers of a message are.
+///
+/// The names are asked of the core when the sheet opens and again whenever
+/// the poll changes under it, rather than carried in every timeline item
+/// (`pollVoters`, doc/polls.md). What is listed is what the server
+/// counted, so a vote of our own that is still on its way is not in it.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PollVotersSheet(
+    state: CommuneState,
+    eventId: String,
+    poll: FfiPoll,
+    onDismiss: () -> Unit,
+) {
+    // Null while the first answer is on its way.
+    val voters by produceState<Map<String, List<String>>?>(null, eventId, poll) {
+        val loaded = state.pollVoters(eventId)
+        // A failed refresh keeps what was shown; a failed first load shows
+        // the answers with nobody under them.
+        if (loaded != null || value == null) value = loaded ?: emptyMap()
+    }
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                poll.question,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                pollFooter(poll),
+                style = MaterialTheme.typography.bodySmall,
+                color = dim,
+            )
+
+            for (answer in poll.answers) {
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        answer.text,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (answer.isWinner) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        voteCount(answer.votes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = dim,
+                    )
+                }
+
+                val userIds = voters?.get(answer.id)
+                if (userIds == null) {
+                    if (answer.votes > 0uL) {
+                        Text(
+                            "Loading…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = dim,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    continue
+                }
+                for (userId in userIds) {
+                    val member = state.composerMembers.find { it.userId == userId }
+                    val name = member?.displayName ?: localpart(userId)
+                    Row(
+                        modifier = Modifier.padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (member != null) {
+                            MemberAvatar(state, member, size = 32.dp)
+                        } else {
+                            InitialsAvatar(identifier = userId, name = name, size = 32.dp)
+                        }
+                        Spacer(Modifier.size(12.dp))
+                        Column {
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                userId,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = dim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

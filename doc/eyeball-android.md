@@ -2766,6 +2766,23 @@ poll for each line below, in both wire forms, and alice and bob are in it;
 * [ ] **Light theme and dark**: the bar is visible behind an answer in
       both, in your own bubble and in somebody else's, and the answer's
       text is readable over it.
+* [ ] **Who voted** (23 December 2026, built and not seen). In "Polls", tap
+      the "N votes" line under a disclosed poll with votes: a sheet rises
+      with the question, the same line, and each answer with its count and
+      under it the people who chose it — avatar, name, user ID. An answer
+      nobody chose has its count and nobody under it. The names match what
+      another client shows for the poll. "Tabs or spaces?", which has
+      ended: the "Final results" line opens the same sheet, the winner in
+      bold. A "Stable: …" poll: the same, with the voters in the order they
+      voted.
+* [ ] **Who voted is kept back with the counts.** The undisclosed poll that
+      is still open: a tap on "Results are shown when the poll ends" does
+      nothing. A poll with "No votes yet": nothing either. After _End Poll_
+      on the undisclosed one, the line opens the sheet with the names.
+* [ ] **The sheet follows the poll.** With the sheet open as alice, vote as
+      bob from somewhere else: bob appears under his answer without the
+      sheet being closed. A long press on the votes line still opens the
+      message's sheet, and in Select mode a tap on it selects the message.
 
 ## Fixes from the second heavy-use pass — 23 December 2026
 

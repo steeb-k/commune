@@ -1743,6 +1743,31 @@ none of it on a real desktop.
       menu, not a Cut/Copy one.
 * [ ] **A notification for a poll** reads "Poll: " and the question.
 
+## Who voted in a poll, on the desktop — `doc/polls.md` — 23 December 2026
+
+Built and not seen anywhere, the hidden rig included.
+
+* [ ] **The votes line is a button when there are names to show.** Under a
+      disclosed poll with votes, the "3 votes" line highlights under the
+      pointer, has the tooltip _View Votes_ and takes Tab focus. Under a
+      poll with "No votes yet" and under a secret poll that is still open it
+      is a plain line: no highlight, no tooltip, no focus.
+* [ ] **The line is where it was.** It sits under the answers, lined up
+      with the answers' text or near it, not pushed out of the row; a poll
+      does not look taller or wider for it in a way that reads as wrong.
+* [ ] **The popover.** A click on the line: a popover pointing at it, a
+      heading an answer with its count ("Tea · 3 votes"), under each the
+      people who chose it with avatar and name, as in the popover of who
+      sent a reaction. An answer nobody chose has its heading and no rows.
+      With many voters it scrolls rather than growing off the window. The
+      names match what Element shows for the poll.
+* [ ] **A voter opens their profile.** A click on one: the popover closes
+      and the user's profile dialog opens.
+* [ ] **An ended poll**, and a secret one once it has ended: "Final
+      results · N votes" opens the popover with the names.
+* [ ] **Keyboard.** Tab to the line, Enter opens the popover, the rows can
+      be walked with the arrow keys, Escape closes it.
+
 ## A reply's quote, a search result at the bottom, and a caption — 22 December 2026
 
 `doc/search.md`, "A jump in place has to switch off the stick to the bottom"

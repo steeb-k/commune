@@ -19,19 +19,22 @@ What exists:
   the votes show while it runs, how many answers one user may choose, the
   answers with their counts and whether our own vote is on each, how many
   users voted, whether it has ended and which answers won, whether the counts
-  may be shown at all, and whether it was edited.
+  may be shown at all, and whether it was edited. Since 23 December 2026 an
+  answer also carries who voted for it ("Who voted").
 * Three operations on a timeline: `send_poll`, `vote_poll` and `end_poll`.
 * The UniFFI facade carries all of it: `FfiPoll` inside
   `FfiEventKind::Poll`, and `create_poll`, `create_thread_poll`, `vote_poll`,
-  `end_poll` and `poll_selections_after_press`.
+  `end_poll`, `poll_voters` and `poll_selections_after_press`.
 * On Android: a poll bubble in the room, the thread page, the pinned list and
   the focused timeline; a tap votes; _End Poll_ in the long-press sheet; a
   _Poll_ entry in the attach menu that opens a page to write one, in the room
-  and in a thread.
+  and in a thread; a tap on the line under the answers opens a sheet of who
+  voted for what.
 * On the desktop: a poll row in the room, the thread view and a focused
   timeline; a click votes; _End Poll_ in the message menu; a _Poll_ entry in
   the composer's menu that opens a dialog to write one, in the room and in a
-  thread.
+  thread; a click on the line under the answers opens a popover of who voted
+  for what.
 * The Android room list and a notification say "Poll: " and the question.
 
 ## Where polls were being dropped
@@ -81,7 +84,8 @@ votes once the poll has ended, and none if nobody voted;
 while it is false every answer's `votes` is zero and none is a winner.** The
 counts are withheld in the model, not left for a view to remember to hide.
 `total_voters` and `is_own_vote` are not withheld: how many people voted and
-what one chose oneself are not the result.
+what one chose oneself are not the result. `PollAnswer::voters` is withheld
+with the counts ("Who voted").
 
 `Poll::form` says which events the poll is made of. A vote and an end are
 sent in the same form as the poll, because a client that counts one form does
@@ -119,6 +123,51 @@ newer than its poll, so it is loaded once the poll is. In the pinned list and
 in a thread, where a vote is not part of what the timeline holds, **a stable
 poll shows no votes**; the unstable form is the SDK's there and was seen
 counted in a thread.
+
+## Who voted
+
+Added on 23 December 2026. `PollAnswer::voters` is the user IDs of those
+whose vote counts for the answer, each once.
+
+* **It is withheld exactly when the count is.** `Poll::new` fills `voters`
+  under the same `results_visible` test that zeroes `votes`, in the same
+  expression, so there is no poll whose counts are hidden and whose names are
+  not. A name is a count of one; an embedder that listed voters from anything
+  but this field would be showing what the poll's author asked to keep back.
+  Both applications also offer the list only when `results_visible`, but that
+  is a courtesy — an empty list is what makes it safe.
+* **The order.** For the stable form, the order the votes that count were
+  cast in: `tally` now returns a `Vec` an answer where it returned a
+  `BTreeSet`, sorted by the timestamp of each user's counting response and by
+  user ID where two share one. A response that names one answer twice is one
+  voter. **For the unstable form the order is by user ID**, because that is
+  what the SDK hands over: `PollState::results()` goes through `ruma`'s
+  `compile_unstable_poll_results`, which returns a `BTreeSet` of users, and
+  the responses with their timestamps are private to `matrix-sdk-ui`. Vote
+  order for the unstable form — which is the form nearly every poll is in —
+  needs an accessor in the SDK or a second aggregation here, and neither was
+  done.
+* **Not in `FfiPoll`.** The facade has `poll_voters(room_id, event_id)`,
+  which returns an `FfiPollAnswerVoters { answer_id, user_ids }` an answer, in
+  the order of the answers, found with `timeline_holding()` as a vote is. It
+  is a call rather than a field of `FfiPollAnswer` because a timeline item
+  crosses the boundary whole every time anything about it changes — a
+  reaction, a receipt, one more vote — and a poll in a room of thousands
+  would carry a string a voter on each of those, for a list that is opened
+  rarely. The cost is that the list is fetched: Android asks when the sheet
+  opens and again whenever the `FfiPoll` under it changes. The call returns
+  nothing for an event that is not a poll in an open timeline, and empty
+  lists while the results are kept back.
+* **The desktop reads the field directly**, since its `Poll` is the core's.
+  A `Poll` is cloned for each redraw of a row, and now clones its voters
+  with it; that is a few thousand small allocations for the largest poll
+  anybody has seen and was left alone.
+* **A pending vote is not in the list.** Both applications draw their own
+  vote before the server has it by adjusting the counts; the names are what
+  the timeline counted, so for the moment between a press and its echo the
+  count on the row can be one off from the names under it.
+* **A stable poll in a thread or in the pinned list** has no voters, for the
+  reason it has no votes there.
 
 ## The operations
 
@@ -217,6 +266,18 @@ additions to `ui/RoomScreen.kt`, `ui/ThreadScreen.kt` and `CommuneState.kt`.
   its share of the voters. A winner is bold with a stronger bar. The line
   under them is "N votes", "No votes yet", "Results are shown when the poll
   ends", or "Final results · N votes".
+* **Who voted.** The line under the answers is tappable ("View votes" to a
+  screen reader) when the poll has an event ID, `results_visible` and at
+  least one voter. It opens `PollVotersSheet`, a `ModalBottomSheet`: the
+  question, the same line, then each answer with its count and under it its
+  voters — avatar, display name and user ID, the way the _Read By_ dialog
+  lists readers, with the name and avatar from `composerMembers` and the
+  localpart and initials for somebody who is not in that list. The sheet
+  asks `CommuneState.pollVoters(eventId)` when it opens and again when the
+  poll changes; "Loading…" stands under an answer that has votes until the
+  first answer comes. The sheet belongs to the bubble, as the _Read By_
+  dialog does, so it closes if the bubble is scrolled out of the list
+  behind it. Built on 23 December 2026 and seen on no screen.
 * **Voting.** A tap on an answer calls `CommuneState.pressPollAnswer`, which
   asks the core what the selections become and sends them. The new selection
   is put in `pendingPollVotes` first and `pollWithPending()` draws the poll
@@ -296,6 +357,24 @@ desktop rig" at the end); the checks for a real screen are in
   libadwaita classes are used; there is no stylesheet entry for a poll.
   The question is not selectable: a selectable label takes the right click
   and shows GTK's own menu in place of the message's.
+* **Who voted.** The line under the answers is a flat `GtkButton`
+  (`footer_button`) around the label it always was. `has_voters()` — the
+  results are visible and some answer has a voter — decides whether it takes
+  input; when it does not, it cannot be targeted or focused and is disabled
+  to a screen reader, so it is the plain line it was. A press calls
+  `show_voters()`, which builds `voters_popover()`: a `GtkPopover` with the
+  `avatar-row-list` class the reaction-senders popover has, a heading an
+  answer ("Tea · 3 votes") and under it a `GtkListBox` of
+  `MemberTimestampRow`s with no timestamp — the row the reaction and
+  read-receipt popovers use. An answer nobody chose keeps its heading. A
+  press on a voter opens their `UserProfileDialog`, as in the reaction
+  popover. It is built in code in `poll.rs`, with no template of its own, and
+  is made anew for each press from the poll the timeline counted, so it does
+  not update while it is open. There is no _View Votes_ entry in the message
+  menu: the popover needs something to point at, and the line is it. Built
+  on 23 December 2026 and **not seen, not even in the hidden rig**; in
+  particular the flat button's padding moves the line a few pixels from
+  where the screenshots of 22 December had it.
 * **Voting.** A press asks `poll.toggled(answer_id)` and sends the result
   with `Timeline::vote_poll()`. The new selection is drawn at once
   (`poll_with_pending`, as on Android: marks moved, counts adjusted where
@@ -339,8 +418,9 @@ desktop rig" at the end); the checks for a real screen are in
 
 ## Testing
 
-`cargo test --features ffi --lib` runs seventeen tests in `poll.rs` — the
-counting, the undisclosed rule, winners, the press rule, the checks before a
+`cargo test --features ffi --lib` runs twenty tests in `poll.rs` — the
+counting, the undisclosed rule, winners, the voters of an answer in the order
+they voted and kept back with the counts, the press rule, the checks before a
 vote is sent, a new poll's validation, the stable parser, who may end a
 stable poll, stable edits, the room-list line — and one in
 `notifications/body.rs`.
@@ -386,16 +466,18 @@ is not there on the next one.
 * `commune-core/src/session/notifications/body.rs` — the notification line.
 * `commune-core/src/matrix/ext_traits.rs` — a poll counts as unread.
 * `commune-core/src/facade.rs` — `FfiPoll`, `FfiPollAnswer`,
-  `FfiEventKind::Poll`, the five exports, the room-list line, the reply
-  quote, the hidden items.
+  `FfiEventKind::Poll`, `FfiPollAnswerVoters`, the six exports, the room-list
+  line, the reply quote, the hidden items.
 * `commune-core/examples/poll_probe.rs`.
 * `android-kotlin/…/ui/PollBubble.kt` — `PollBody`, `pollWithPending`,
-  `EndPollDialog`, `PollCreatePage`.
+  `PollVotersSheet`, `EndPollDialog`, `PollCreatePage`.
+* `android-kotlin/…/ui/MembersScreen.kt` — `MemberAvatar` is `internal` for
+  the sheet.
 * `android-kotlin/…/ui/RoomScreen.kt` — the bubble's poll arm, the sheet's
   _End Poll_ and _Copy Text_, the attach menu's _Poll_.
 * `android-kotlin/…/ui/ThreadScreen.kt` — the same entry and page.
 * `android-kotlin/…/CommuneState.kt` — `pressPollAnswer`, `pendingPollVotes`,
-  `canEndPoll`, `endPoll`, the poll page's state, `sendPoll`.
+  `canEndPoll`, `endPoll`, `pollVoters`, the poll page's state, `sendPoll`.
 * `android-kotlin/…/core/commune_core.kt` — regenerated.
 * `src/lib.rs` — the switch.
 * `src/session/room/timeline/mod.rs` — `StablePolls`, the count, the hidden
@@ -403,7 +485,8 @@ is not there on the next one.
   `vote_poll()`, `end_poll()`.
 * `src/session/room/timeline/event/mod.rs` — `is_poll()`, `poll()`,
   `is_stable_poll_part()`, the header override.
-* `src/session_view/room_history/message_row/poll.rs`, `poll.blp` — the row.
+* `src/session_view/room_history/message_row/poll.rs`, `poll.blp` — the row,
+  and `voters_popover()`.
   `content.rs` beside them builds it, and the quote of a poll.
 * `src/session_view/room_history/message_toolbar/poll_dialog.rs`,
   `poll_dialog.blp` — the dialog; `mod.rs` and `mod.blp` there, the menu
@@ -432,7 +515,12 @@ is not there on the next one.
   properly, delete `StablePolls` and the filter's first block.
 * `PollState::results()` is the only way into the SDK's poll state — its
   fields are private — and `PollResult::votes` is a map of answer ID to user
-  ID strings. A change to either fails the build in `Poll::from_state`.
+  ID strings. A change to either fails the build in `Poll::from_state`. If a
+  bump makes the responses or their timestamps readable, order the unstable
+  form's voters by them there and correct "Who voted".
+* The voters popover leans on two of upstream's pieces: `MemberTimestampRow`
+  and the `avatar-row-list` class in `_common.scss`. If upstream reshapes the
+  reaction-senders popover, this one follows it.
 * The poll types in `ruma` are behind `unstable-msc3381`, which `commune-core`
   does not name: `matrix-sdk-ui` turns it on, and features unify. If the SDK
   ever drops it the build fails on `ruma::events::poll`; add the feature to
@@ -445,11 +533,13 @@ is not there on the next one.
 
 * On the desktop: a poll in the search results and in the threads list is
   whatever those made of an unknown event; a draft's reply to a poll is
-  dropped; there is no "who voted".
+  dropped.
 * **Editing a poll.** An edit made elsewhere is shown, with "(edited)"; one
   cannot be made here.
 * **A stable poll's votes in a thread or in the pinned list**, as above.
-* **Who voted for what.** The model carries counts, not voters.
+* **Vote order for the unstable form's voters**, and when each voted, as
+  under "Who voted". The voters list does not update on the desktop while it
+  is open.
 * **The SDK's missing check on who ends an unstable poll**, as above.
 * A read receipt that sits on a hidden stable response is not drawn, and a
   day whose only events are stable votes still gets its date divider.
