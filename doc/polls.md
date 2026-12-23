@@ -372,3 +372,15 @@ is not there on the next one.
   event they do not know before, which is nothing.
 * `MSC3930`'s push rules for polls are the homeserver's and the SDK's; whether
   a poll notifies at all in an unencrypted room depends on them.
+
+## Seen on the emulator
+
+22 December 2026, build `6136d199`, as alice in the seeded room "Polls".
+Both forms draw, with bars, counts, "Choose up to 2", "(edited)" and
+"Final results". The room list says "Poll: question". A tap on "Wait" in
+alice's own poll counted at once and sent an unstable response; End Poll in
+the long-press sheet asked, sent the end, and the bubble went to "Final
+results · 4 votes" with both answers as winners. The create page from the
+attach menu sent "Made on Android?" as an unstable start with its text
+fallback. Not looked at: the thread page, an encrypted room, an undisclosed
+poll's footer, multiple choice from the device, the light theme.
