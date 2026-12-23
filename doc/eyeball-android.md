@@ -2553,5 +2553,6 @@ accounts are needed for most of it — one an admin of a room, one not.
       the emulator on 22 December 2026.
 * [ ] **The account in use comes back after a restart.** Seen on the
       emulator on 22 December 2026.
-* [ ] **Adding an account posts nothing for its backlog.** Not seen cleanly:
-      the one run had a notification left over from before the logout.
+* [ ] **Adding an account posts nothing for its backlog.** Seen on the
+      emulator on 22 December 2026: the shade was empty before and half a
+      minute after the login, where the first run had posted a count.
