@@ -988,10 +988,68 @@ results' sender name gives way to the date, which a long name had squeezed
 into a column one letter wide. The toast for a logout the homeserver did not
 answer no longer says "Could not log out: Could not log the session out".
 
-**Not done.** HTML tables still render run together; that is the core's
-`rich_text`, which the desktop shares. A caption for each file of a
+**Not done.** HTML tables rendered run together when this was written;
+"Tables in a message" below is what was done about it. A caption for each file of a
 multi-file send is not there: the send page holds one caption and
 `send_attachments` puts it on the first file. It would take a caption per
 queued attachment in `CommuneState`, a field under each picture on the
 preview page rather than one under the strip, and nothing in the core, which
 already takes a caption with each file.
+
+## Tables in a message — 23 December 2026
+
+A `formatted_body` with a `<table>` in it read "col acol b12" in both
+applications. Neither renderer had ever heard of a table: both sanitizers
+listed the elements they draw and overrode the default list with them, so
+`table`, `tr` and `td` were unwrapped and their text ran together. The
+desktop does **not** draw from the core's `rich_text` — it has the
+widget-building original in `src/session_view/room_history/message_row/text/`
+that `rich_text` was transcribed from — so this is two renderers and one
+shared piece.
+
+**The shared piece** is in `commune-core/src/matrix/rich_text.rs`.
+`SUPPORTED_TABLE_ELEMENTS` is the six elements a table is made of besides
+`table`, and both sanitizer configurations now allow them; they are on the
+specification's list, the SDK already let them through, and nothing else
+about the sanitizing changed — no attribute was added, so `colspan` and
+`rowspan` still do not arrive. `table_nodes()` sorts a table's children into
+a caption, rows and cells: a row is found directly in the table or in its
+`thead` or `tbody`, never inside a cell, a row is a header row when it sits
+in `thead` or all of its cells are `th`, and anything else that says
+something is returned as `stray` so that no text can go missing.
+
+**Android** gets `BlockKind::Table { caption, rows }`, which crosses the
+facade as `FfiRichBlockKind.Table` with `FfiRichTableRow` and
+`FfiRichTableCell`. A cell is one line of runs, so bold, code, links and
+pills survive. Blocks inside a cell are built as a document of their own and
+flattened by `flatten_blocks()`, one block to a line: a list item keeps its
+marker, a quote a `>`, and a table inside a cell becomes rows of text with
+` │ ` between the cells. `TableBlock` in `ui/RichText.kt` is a custom
+`Layout`: every cell is measured at up to 220 dp wide, a column is as wide
+as its widest cell, and the whole is inside a `horizontalScroll`, the way a
+code block is, so a wide table scrolls within the bubble instead of widening
+it. The lines and the header tint are drawn behind the cells from the text
+color at a quarter and a twelfth strength, so they read in both bubbles.
+Rows of different lengths are filled up with empty cells.
+
+**The desktop** builds a `GtkGrid` in `widget_for_table()` in `widgets.rs`.
+Each cell is `widget_for_html_nodes()` over the cell's children, so a cell
+is drawn by the same code as the rest of the message and may hold anything
+a message may, another table included. The table is not in a scrolled
+window, deliberately: a `GtkScrolledWindow` that scrolls one way asks for
+its child's height at the child's natural width, and a cell that then
+wrapped would be cut off. The labels wrap by character if they must, so the
+grid can always be made as narrow as the bubble. The lines are CSS
+(`.message-table` in `_room_history.scss`). Where a single line is wanted —
+a reply's quote — `table_line_text()` gives the caption, or else the first
+row with ` │ ` between its cells.
+
+**What did not need changing.** The room list's preview, the notification
+and Copy Text all read the plain `body` in both applications, which is
+whatever the sender's client wrote there.
+
+**Rebase guide.** `text/mod.rs` and `widgets.rs` are Fractal's files: keep
+`"table"` in `SUPPORTED_BLOCK_ELEMENTS`, the extra `.chain()` in the
+sanitizer configuration, and the `MatrixElement::Table` arm in
+`widget_for_html_block()`. Everything else is appended at the end of
+`widgets.rs` and `tests.rs`.

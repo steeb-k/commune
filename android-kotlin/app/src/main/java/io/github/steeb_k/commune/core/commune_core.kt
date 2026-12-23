@@ -16324,6 +16324,101 @@ public object FfiConverterTypeFfiRichBlock: FfiConverterRustBuffer<FfiRichBlock>
 
 
 /**
+ * One cell of a table in a message.
+ */
+data class FfiRichTableCell (
+    /**
+     * Whether this is a header cell.
+     */
+    var `isHeader`: kotlin.Boolean
+    , 
+    /**
+     * The runs of the cell; blocks inside it arrive as lines separated by
+     * newlines.
+     */
+    var `inlines`: List<FfiRichInline>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRichTableCell: FfiConverterRustBuffer<FfiRichTableCell> {
+    override fun read(buf: ByteBuffer): FfiRichTableCell {
+        return FfiRichTableCell(
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeFfiRichInline.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiRichTableCell) = (
+            FfiConverterBoolean.allocationSize(value.`isHeader`) +
+            FfiConverterSequenceTypeFfiRichInline.allocationSize(value.`inlines`)
+    )
+
+    override fun write(value: FfiRichTableCell, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`isHeader`, buf)
+            FfiConverterSequenceTypeFfiRichInline.write(value.`inlines`, buf)
+    }
+}
+
+
+
+/**
+ * One row of a table in a message.
+ */
+data class FfiRichTableRow (
+    /**
+     * Whether this is a header row.
+     */
+    var `isHeader`: kotlin.Boolean
+    , 
+    /**
+     * The cells, in reading order.
+     */
+    var `cells`: List<FfiRichTableCell>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRichTableRow: FfiConverterRustBuffer<FfiRichTableRow> {
+    override fun read(buf: ByteBuffer): FfiRichTableRow {
+        return FfiRichTableRow(
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeFfiRichTableCell.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiRichTableRow) = (
+            FfiConverterBoolean.allocationSize(value.`isHeader`) +
+            FfiConverterSequenceTypeFfiRichTableCell.allocationSize(value.`cells`)
+    )
+
+    override fun write(value: FfiRichTableRow, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`isHeader`, buf)
+            FfiConverterSequenceTypeFfiRichTableCell.write(value.`cells`, buf)
+    }
+}
+
+
+
+/**
  * A room, as the sidebar needs it.
  */
 data class FfiRoom (
@@ -20114,6 +20209,25 @@ sealed class FfiRichBlockKind {
     object Summary : FfiRichBlockKind()
     
     
+    /**
+     * A table. Its rows need not have the same number of cells.
+     */
+    data class Table(
+        /**
+         * The caption, shown above the table; empty when there is none.
+         */
+        val `caption`: List<io.github.steeb_k.commune.core.FfiRichInline>, 
+        /**
+         * The rows, top to bottom.
+         */
+        val `rows`: List<io.github.steeb_k.commune.core.FfiRichTableRow>) : FfiRichBlockKind()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -20140,6 +20254,10 @@ public object FfiConverterTypeFfiRichBlockKind : FfiConverterRustBuffer<FfiRichB
                 )
             4 -> FfiRichBlockKind.Rule
             5 -> FfiRichBlockKind.Summary
+            6 -> FfiRichBlockKind.Table(
+                FfiConverterSequenceTypeFfiRichInline.read(buf),
+                FfiConverterSequenceTypeFfiRichTableRow.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -20178,6 +20296,14 @@ public object FfiConverterTypeFfiRichBlockKind : FfiConverterRustBuffer<FfiRichB
                 4UL
             )
         }
+        is FfiRichBlockKind.Table -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceTypeFfiRichInline.allocationSize(value.`caption`)
+                + FfiConverterSequenceTypeFfiRichTableRow.allocationSize(value.`rows`)
+            )
+        }
     }
 
     override fun write(value: FfiRichBlockKind, buf: ByteBuffer) {
@@ -20203,6 +20329,12 @@ public object FfiConverterTypeFfiRichBlockKind : FfiConverterRustBuffer<FfiRichB
             }
             is FfiRichBlockKind.Summary -> {
                 buf.putInt(5)
+                Unit
+            }
+            is FfiRichBlockKind.Table -> {
+                buf.putInt(6)
+                FfiConverterSequenceTypeFfiRichInline.write(value.`caption`, buf)
+                FfiConverterSequenceTypeFfiRichTableRow.write(value.`rows`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -22688,6 +22820,62 @@ public object FfiConverterSequenceTypeFfiRichBlock: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiRichBlock.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiRichTableCell: FfiConverterRustBuffer<List<FfiRichTableCell>> {
+    override fun read(buf: ByteBuffer): List<FfiRichTableCell> {
+        val len = buf.getInt()
+        return List<FfiRichTableCell>(len) {
+            FfiConverterTypeFfiRichTableCell.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiRichTableCell>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiRichTableCell.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiRichTableCell>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiRichTableCell.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiRichTableRow: FfiConverterRustBuffer<List<FfiRichTableRow>> {
+    override fun read(buf: ByteBuffer): List<FfiRichTableRow> {
+        val len = buf.getInt()
+        return List<FfiRichTableRow>(len) {
+            FfiConverterTypeFfiRichTableRow.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiRichTableRow>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiRichTableRow.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiRichTableRow>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiRichTableRow.write(it, buf)
         }
     }
 }

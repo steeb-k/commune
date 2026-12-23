@@ -1,9 +1,12 @@
 //! Build HTML messages.
 
+use commune_core::matrix::rich_text::{
+    TABLE_CELL_SEPARATOR, TableNodes, TableRowNodes, table_nodes,
+};
 use gettextrs::gettext;
 use gtk::{pango, prelude::*};
 use ruma::html::{
-    Children, NodeRef,
+    Children, NodeData, NodeRef,
     matrix::{MatrixElement, OrderedListData},
 };
 use sourceview::prelude::*;
@@ -314,6 +317,7 @@ fn widget_for_html_block(
             widget_for_preformatted_text(node.children(), config, add_ellipsis, sender_name)?
         }
         MatrixElement::Details => widget_for_details(node.children(), config, add_ellipsis)?,
+        MatrixElement::Table => widget_for_table(node, config, add_ellipsis)?,
         element => {
             debug!("Unexpected HTML block element: {element:?}");
             return None;
@@ -562,4 +566,186 @@ fn widget_for_details_summary(
     }
 
     label_for_inline_html(children, config, add_ellipsis, &mut None)
+}
+
+/// Create a widget for a table.
+///
+/// The table is a grid whose cells are built like any other content, so a
+/// cell keeps its formatting, its links and its pills, and may hold blocks
+/// or another table. The text of a cell wraps, which is what keeps a wide
+/// table inside its message: the columns narrow instead of the row growing.
+fn widget_for_table(
+    node: &NodeRef,
+    config: HtmlWidgetConfig<'_>,
+    add_ellipsis: bool,
+) -> Option<gtk::Widget> {
+    let nodes = table_nodes(node);
+
+    if config.ellipsize {
+        // A single line is wanted: the caption, or else the first row.
+        let (mut text, more) = table_line_text(&nodes)?;
+
+        let label = new_message_label();
+        label.set_ellipsize(pango::EllipsizeMode::End);
+        if more || add_ellipsis {
+            text.push('…');
+        }
+        label.set_label(&text.escape_markup());
+
+        return Some(label.upcast());
+    }
+
+    let TableNodes {
+        caption,
+        rows,
+        stray,
+    } = nodes;
+
+    let mut children = Vec::new();
+
+    if let Some(caption) = caption
+        .and_then(|caption| widget_for_html_nodes(caption.children(), config, false, &mut None))
+    {
+        caption.add_css_class("table-caption");
+        children.push(caption);
+    }
+
+    if !rows.is_empty() {
+        children.push(grid_for_table_rows(rows, config));
+    }
+
+    // Content that is in the table without being in a cell is still shown.
+    if let Some(stray) = widget_for_html_nodes(stray, config, false, &mut None) {
+        children.push(stray);
+    }
+
+    if children.len() <= 1 {
+        return children.into_iter().next();
+    }
+
+    let container = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .accessible_role(gtk::AccessibleRole::Group)
+        .build();
+    for child in children {
+        container.append(&child);
+    }
+
+    Some(container.upcast())
+}
+
+/// Build the grid for the given rows of a table.
+fn grid_for_table_rows(rows: Vec<TableRowNodes>, config: HtmlWidgetConfig<'_>) -> gtk::Widget {
+    let grid = gtk::Grid::builder()
+        .halign(gtk::Align::Start)
+        .css_classes(["message-table"])
+        .build();
+
+    // The rows need not be of the same length: `colspan` and `rowspan` are
+    // not kept. A short row is filled up with empty cells, so the lines of
+    // the table are whole.
+    let columns = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+
+    for (row_pos, row) in rows.into_iter().enumerate() {
+        let row_is_header = row.is_header;
+        let mut cells = row.cells.into_iter();
+
+        for column_pos in 0..columns {
+            let cell = cells.next();
+            let is_header = cell
+                .as_ref()
+                .map_or(row_is_header, |(_, is_header)| *is_header);
+
+            let content = cell
+                .and_then(|(cell, _)| {
+                    widget_for_html_nodes(cell.children(), config, false, &mut None)
+                })
+                .unwrap_or_else(|| new_message_label().upcast());
+            content.set_valign(gtk::Align::Start);
+
+            let bin = adw::Bin::builder()
+                .child(&content)
+                .css_classes(["cell"])
+                .build();
+            if is_header {
+                bin.add_css_class("header");
+            }
+
+            grid.attach(
+                &bin,
+                column_pos.try_into().unwrap_or(i32::MAX),
+                row_pos.try_into().unwrap_or(i32::MAX),
+                1,
+                1,
+            );
+        }
+    }
+
+    grid.upcast()
+}
+
+/// The single line that stands for a table where only one line is shown:
+/// its caption, or else the cells of its first row.
+///
+/// Returns the text, not escaped, and whether the table says more than it.
+/// Returns `None` if the table says nothing.
+pub(super) fn table_line_text(nodes: &TableNodes) -> Option<(String, bool)> {
+    if let Some(caption) = &nodes.caption {
+        let text = collapsed_node_text(caption);
+
+        if !text.is_empty() {
+            return Some((text, !nodes.rows.is_empty() || !nodes.stray.is_empty()));
+        }
+    }
+
+    let mut lines = nodes
+        .rows
+        .iter()
+        .map(|row| {
+            row.cells
+                .iter()
+                .map(|(cell, _)| collapsed_node_text(cell))
+                .collect::<Vec<_>>()
+                .join(TABLE_CELL_SEPARATOR)
+        })
+        .chain(nodes.stray.iter().map(collapsed_node_text))
+        .filter(|line| !line.trim_matches([' ', '│']).is_empty());
+
+    let first = lines.next()?;
+    Some((first, lines.next().is_some()))
+}
+
+/// The text inside the given node, with every run of whitespace collapsed
+/// to one space.
+fn collapsed_node_text(node: &NodeRef) -> String {
+    fn append(text: &mut String, node: &NodeRef) {
+        match node.data() {
+            NodeData::Text(t) => text.push_str(t.borrow().as_ref()),
+            NodeData::Element(data) => {
+                let name = data.name.local.as_ref();
+                // What separates lines or cells separates words here.
+                let breaks = SUPPORTED_BLOCK_ELEMENTS.contains(&name)
+                    || matches!(name, "br" | "tr" | "td" | "th" | "caption");
+
+                if breaks {
+                    text.push(' ');
+                }
+                for child in node.children() {
+                    append(text, &child);
+                }
+                if breaks {
+                    text.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut text = String::new();
+    for child in node.children() {
+        append(&mut text, &child);
+    }
+
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

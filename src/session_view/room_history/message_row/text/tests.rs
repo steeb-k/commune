@@ -1,6 +1,8 @@
 use ruma::html::Html;
 
-use super::{HTML_MESSAGE_SANITIZER_CONFIG, inline_html::InlineHtmlBuilder};
+use super::{
+    HTML_MESSAGE_SANITIZER_CONFIG, inline_html::InlineHtmlBuilder, widgets::table_line_text,
+};
 
 #[test]
 fn text_with_no_markup() {
@@ -267,4 +269,54 @@ fn custom_emoticon_keeps_its_attributes() {
             .any(|attr| attr.name.local.as_ref() == super::CUSTOM_EMOTICON_ATTRIBUTE),
         "the attribute marking a custom emoticon should be kept"
     );
+}
+
+/// The sorted nodes of the first table in the given HTML, once sanitized.
+fn sanitized_table(html: &str) -> commune_core::matrix::rich_text::TableNodes {
+    let html = Html::parse(html);
+    html.sanitize_with(&HTML_MESSAGE_SANITIZER_CONFIG);
+
+    let table = html
+        .children()
+        .find(|node| {
+            node.as_element()
+                .is_some_and(|element| element.name.local.as_ref() == "table")
+        })
+        .expect("the sanitizer keeps the table");
+    commune_core::matrix::rich_text::table_nodes(&table)
+}
+
+#[test]
+fn table_is_kept_and_sorted() {
+    let nodes = sanitized_table(
+        "<table><thead><tr><th>col a</th><th>col b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+    );
+
+    assert!(nodes.caption.is_none());
+    assert!(nodes.stray.is_empty());
+    assert_eq!(nodes.rows.len(), 2);
+    assert!(nodes.rows[0].is_header);
+    assert!(!nodes.rows[1].is_header);
+    assert_eq!(nodes.rows[0].cells.len(), 2);
+    assert_eq!(nodes.rows[1].cells.len(), 2);
+}
+
+#[test]
+fn table_single_line() {
+    let nodes = sanitized_table(
+        "<table><thead><tr><th>col a</th><th>col <b>b</b></th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+    );
+    assert_eq!(
+        table_line_text(&nodes),
+        Some(("col a │ col b".to_owned(), true))
+    );
+
+    let nodes = sanitized_table("<table><tr><td><p>one</p><p>two</p></td></tr></table>");
+    assert_eq!(table_line_text(&nodes), Some(("one two".to_owned(), false)));
+
+    let nodes = sanitized_table("<table><caption>Totals</caption><tr><td>1</td></tr></table>");
+    assert_eq!(table_line_text(&nodes), Some(("Totals".to_owned(), true)));
+
+    let nodes = sanitized_table("<table></table>");
+    assert_eq!(table_line_text(&nodes), None);
 }

@@ -30,6 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
@@ -107,19 +112,23 @@ private fun RichBlock(state: CommuneState, block: FfiRichBlock, style: TextStyle
 
         Box(modifier = Modifier.weight(1f, fill = false)) {
             when (val kind = block.kind) {
-                is FfiRichBlockKind.Paragraph -> RichLine(state, block, style, color)
+                is FfiRichBlockKind.Paragraph ->
+                    RichLine(state, block.inlines, block.isEmoticonsOnly, style, color)
                 is FfiRichBlockKind.Heading -> RichLine(
                     state,
-                    block,
+                    block.inlines,
+                    block.isEmoticonsOnly,
                     headingStyle(kind.level.toInt(), style),
                     color,
                 )
                 is FfiRichBlockKind.Summary -> RichLine(
                     state,
-                    block,
+                    block.inlines,
+                    block.isEmoticonsOnly,
                     style.copy(fontWeight = FontWeight.Bold),
                     color,
                 )
+                is FfiRichBlockKind.Table -> TableBlock(state, kind, style, color)
                 is FfiRichBlockKind.Code -> CodeBlock(kind.text, style)
                 is FfiRichBlockKind.Rule -> HorizontalDivider(
                     modifier = Modifier.padding(vertical = 4.dp),
@@ -196,6 +205,133 @@ private fun CodeBlock(text: String, style: TextStyle) {
     }
 }
 
+/// Where the lines of a table fall, once it is measured: the left edge of
+/// each column and the top edge of each row, and after the last of each the
+/// edge that closes the table.
+private data class TableGrid(val columnEdges: List<Int>, val rowEdges: List<Int>)
+
+/// A table: a grid whose columns are as wide as their widest cell, each
+/// cell a line of runs with its formatting, links and pills. A cell wraps
+/// past a fixed width, and a table wider than the message scrolls sideways
+/// inside it, the way a code block does, so the bubble never grows past
+/// the screen.
+///
+/// The rows may be of different lengths — `colspan` and `rowspan` do not
+/// reach the app — and a short row is filled up with empty cells.
+@Composable
+private fun TableBlock(
+    state: CommuneState,
+    table: FfiRichBlockKind.Table,
+    style: TextStyle,
+    color: Color,
+) {
+    val columns = table.rows.maxOfOrNull { it.cells.size } ?: 0
+    // The lines and the header tint come from the text color, so they read
+    // in either bubble and in both themes.
+    val base = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurface else color
+    val lineColor = base.copy(alpha = 0.25f)
+    val headerColor = base.copy(alpha = 0.08f)
+    val headerRows = table.rows.map { row ->
+        List(columns) { column -> row.cells.getOrNull(column)?.isHeader ?: row.isHeader }
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val maxCellWidth = with(density) { 220.dp.roundToPx() }
+    val line = with(density) { 1.dp.roundToPx().coerceAtLeast(1) }
+    var grid by remember { mutableStateOf(TableGrid(emptyList(), emptyList())) }
+
+    Column {
+        if (table.caption.isNotEmpty()) {
+            RichLine(state, table.caption, false, style.copy(fontStyle = FontStyle.Italic), color)
+            Spacer(Modifier.height(4.dp))
+        }
+        if (columns == 0) return@Column
+
+        Layout(
+            content = {
+                table.rows.forEachIndexed { rowIndex, row ->
+                    repeat(columns) { column ->
+                        val cell = row.cells.getOrNull(column)
+                        Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            if (cell != null && cell.inlines.isNotEmpty()) {
+                                RichLine(
+                                    state,
+                                    cell.inlines,
+                                    false,
+                                    if (headerRows[rowIndex][column]) {
+                                        style.copy(fontWeight = FontWeight.Bold)
+                                    } else {
+                                        style
+                                    },
+                                    color,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .drawBehind {
+                    val columnEdges = grid.columnEdges
+                    val rowEdges = grid.rowEdges
+                    if (columnEdges.size != columns + 1 || rowEdges.size != table.rows.size + 1) {
+                        return@drawBehind
+                    }
+                    val thickness = line.toFloat()
+                    headerRows.forEachIndexed { rowIndex, headers ->
+                        headers.forEachIndexed { column, isHeader ->
+                            if (isHeader) {
+                                drawRect(
+                                    headerColor,
+                                    topLeft = Offset(
+                                        columnEdges[column].toFloat(),
+                                        rowEdges[rowIndex].toFloat(),
+                                    ),
+                                    size = Size(
+                                        (columnEdges[column + 1] - columnEdges[column]).toFloat(),
+                                        (rowEdges[rowIndex + 1] - rowEdges[rowIndex]).toFloat(),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    columnEdges.forEach { x ->
+                        drawRect(lineColor, Offset(x.toFloat(), 0f), Size(thickness, size.height))
+                    }
+                    rowEdges.forEach { y ->
+                        drawRect(lineColor, Offset(0f, y.toFloat()), Size(size.width, thickness))
+                    }
+                },
+        ) { measurables, _ ->
+            val cellConstraints = Constraints(maxWidth = maxCellWidth)
+            val placeables = measurables.map { it.measure(cellConstraints) }
+            val rowCount = placeables.size / columns
+            val columnWidths = IntArray(columns)
+            val rowHeights = IntArray(rowCount)
+            placeables.forEachIndexed { index, placeable ->
+                val row = index / columns
+                val column = index % columns
+                columnWidths[column] = maxOf(columnWidths[column], placeable.width)
+                rowHeights[row] = maxOf(rowHeights[row], placeable.height)
+            }
+
+            // Each edge is where a line is drawn; the cell starts after it.
+            val columnEdges = columnWidths.runningFold(0) { edge, width -> edge + line + width }
+            val rowEdges = rowHeights.runningFold(0) { edge, height -> edge + line + height }
+            grid = TableGrid(columnEdges, rowEdges)
+
+            layout(columnEdges.last() + line, rowEdges.last() + line) {
+                placeables.forEachIndexed { index, placeable ->
+                    placeable.place(
+                        columnEdges[index % columns] + line,
+                        rowEdges[index / columns] + line,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /// What a long press on the message this text belongs to does. A link or
 /// a mention pill takes the press for itself and calls it a tap when the
 /// finger lifts, however long it was down — so a long press that happened
@@ -208,12 +344,18 @@ private val LocalBodyLongPress =
 /// A line of runs, as one annotated string with the emoticons placed
 /// among the words.
 @Composable
-private fun RichLine(state: CommuneState, block: FfiRichBlock, style: TextStyle, color: Color) {
+private fun RichLine(
+    state: CommuneState,
+    inlines: List<FfiRichInline>,
+    isEmoticonsOnly: Boolean,
+    style: TextStyle,
+    color: Color,
+) {
     // A message that is nothing but custom emoticons is presented like a
     // sticker: the emoticons large, as pictures of their own.
-    if (block.isEmoticonsOnly) {
+    if (isEmoticonsOnly) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            block.inlines.filterIsInstance<FfiRichInline.Emoticon>().forEach { emoticon ->
+            inlines.filterIsInstance<FfiRichInline.Emoticon>().forEach { emoticon ->
                 EmoticonImage(state, emoticon.uri, emoticon.body, 64.dp)
                 Spacer(Modifier.width(6.dp))
             }
@@ -248,7 +390,7 @@ private fun RichLine(state: CommuneState, block: FfiRichBlock, style: TextStyle,
 
     val inlineContent = mutableMapOf<String, InlineTextContent>()
     val annotated = buildAnnotatedString {
-        block.inlines.forEachIndexed { index, inline ->
+        inlines.forEachIndexed { index, inline ->
             when (inline) {
                 is FfiRichInline.Text -> {
                     val span = spanStyle(inline, codeBackground)

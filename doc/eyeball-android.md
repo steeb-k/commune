@@ -2902,3 +2902,27 @@ puts it.
       `commune-keys.txt` to Downloads, dated today.
 * [ ] **A save of a room that an earlier build left half done** carries on
       and finishes; its remaining files are dated today.
+
+## Tables in a message — 23 December 2026
+
+`doc/android-room-screen.md`, "Tables in a message". Built and unit-tested
+only: nobody has seen one drawn.
+
+* [ ] **A small table is a grid.** Two columns, a header row and a body
+      row: each row on its own line, the columns lined up, lines between
+      the cells, the header bold on a faint tint. Not seen.
+* [ ] **Formatting inside a cell.** Bold, inline code, a link and a mention
+      pill in cells look as they do outside a table; the link opens and the
+      pill opens the profile; a long press on either opens the message's
+      menu. Not seen.
+* [ ] **A wide table scrolls sideways inside its bubble**, the bubble no
+      wider than any other, and the timeline still scrolls up and down when
+      the finger starts on the table. Not seen.
+* [ ] **A long cell wraps** at about 220 dp instead of making one very wide
+      column. Not seen.
+* [ ] **A caption** is a line in italics above the grid. Not seen.
+* [ ] **Rows of different lengths** — what a `colspan` table arrives as —
+      are filled up with empty cells, and no text is missing. Not seen.
+* [ ] **A table in a quote, in a list item and in your own bubble** keeps
+      the quote bar or the marker, and its lines are legible on the own
+      bubble's color in both themes. Not seen.

@@ -1296,6 +1296,32 @@ pub enum FfiRichBlockKind {
     /// The summary of a details disclosure; the blocks that follow at one
     /// more level of indentation are its content.
     Summary,
+    /// A table. Its rows need not have the same number of cells.
+    Table {
+        /// The caption, shown above the table; empty when there is none.
+        caption: Vec<FfiRichInline>,
+        /// The rows, top to bottom.
+        rows: Vec<FfiRichTableRow>,
+    },
+}
+
+/// One row of a table in a message.
+#[derive(uniffi::Record)]
+pub struct FfiRichTableRow {
+    /// Whether this is a header row.
+    pub is_header: bool,
+    /// The cells, in reading order.
+    pub cells: Vec<FfiRichTableCell>,
+}
+
+/// One cell of a table in a message.
+#[derive(uniffi::Record)]
+pub struct FfiRichTableCell {
+    /// Whether this is a header cell.
+    pub is_header: bool,
+    /// The runs of the cell; blocks inside it arrive as lines separated by
+    /// newlines.
+    pub inlines: Vec<FfiRichInline>,
 }
 
 /// One run of a line of a message.
@@ -1420,9 +1446,48 @@ pub enum FfiRichMention {
     AtRoom,
 }
 
+impl From<crate::matrix::rich_text::Inline> for FfiRichInline {
+    fn from(inline: crate::matrix::rich_text::Inline) -> Self {
+        use crate::matrix::rich_text::{Inline, Mention};
+
+        match inline {
+            Inline::Text { text, style, link } => Self::Text {
+                text,
+                bold: style.bold,
+                italic: style.italic,
+                underline: style.underline,
+                strikethrough: style.strikethrough,
+                code: style.code,
+                superscript: style.superscript,
+                subscript: style.subscript,
+                color: style.color,
+                bg_color: style.bg_color,
+                link,
+            },
+            Inline::Mention { mention, name } => Self::Mention {
+                kind: match mention {
+                    Mention::User { user_id } => FfiRichMention::User {
+                        user_id: user_id.to_string(),
+                    },
+                    Mention::Room { uri } => FfiRichMention::Room {
+                        room_id_or_alias: uri.id.to_string(),
+                        via: uri.via.iter().map(ToString::to_string).collect(),
+                    },
+                    Mention::AtRoom => FfiRichMention::AtRoom,
+                },
+                name,
+            },
+            Inline::Emoticon { uri, body } => Self::Emoticon {
+                uri: uri.to_string(),
+                body,
+            },
+        }
+    }
+}
+
 impl From<crate::matrix::rich_text::Block> for FfiRichBlock {
     fn from(block: crate::matrix::rich_text::Block) -> Self {
-        use crate::matrix::rich_text::{BlockKind, Inline, Mention};
+        use crate::matrix::rich_text::BlockKind;
 
         let is_emoticons_only = block.is_emoticons_only();
         let kind = match block.kind {
@@ -1431,50 +1496,31 @@ impl From<crate::matrix::rich_text::Block> for FfiRichBlock {
             BlockKind::Code { language, text } => FfiRichBlockKind::Code { language, text },
             BlockKind::Rule => FfiRichBlockKind::Rule,
             BlockKind::Summary => FfiRichBlockKind::Summary,
+            BlockKind::Table { caption, rows } => FfiRichBlockKind::Table {
+                caption: caption.into_iter().map(Into::into).collect(),
+                rows: rows
+                    .into_iter()
+                    .map(|row| FfiRichTableRow {
+                        is_header: row.is_header,
+                        cells: row
+                            .cells
+                            .into_iter()
+                            .map(|cell| FfiRichTableCell {
+                                is_header: cell.is_header,
+                                inlines: cell.inlines.into_iter().map(Into::into).collect(),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            },
         };
-        let inlines = block
-            .inlines
-            .into_iter()
-            .map(|inline| match inline {
-                Inline::Text { text, style, link } => FfiRichInline::Text {
-                    text,
-                    bold: style.bold,
-                    italic: style.italic,
-                    underline: style.underline,
-                    strikethrough: style.strikethrough,
-                    code: style.code,
-                    superscript: style.superscript,
-                    subscript: style.subscript,
-                    color: style.color,
-                    bg_color: style.bg_color,
-                    link,
-                },
-                Inline::Mention { mention, name } => FfiRichInline::Mention {
-                    kind: match mention {
-                        Mention::User { user_id } => FfiRichMention::User {
-                            user_id: user_id.to_string(),
-                        },
-                        Mention::Room { uri } => FfiRichMention::Room {
-                            room_id_or_alias: uri.id.to_string(),
-                            via: uri.via.iter().map(ToString::to_string).collect(),
-                        },
-                        Mention::AtRoom => FfiRichMention::AtRoom,
-                    },
-                    name,
-                },
-                Inline::Emoticon { uri, body } => FfiRichInline::Emoticon {
-                    uri: uri.to_string(),
-                    body,
-                },
-            })
-            .collect();
 
         Self {
             kind,
             quote_depth: block.quote_depth,
             indent: block.indent,
             marker: block.marker,
-            inlines,
+            inlines: block.inlines.into_iter().map(Into::into).collect(),
             is_emoticons_only,
         }
     }

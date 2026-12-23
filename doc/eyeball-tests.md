@@ -1791,3 +1791,26 @@ modification time, in a file manager's list view or with `ls -l`.
 * [ ] **In the Flatpak**, a save through the file chooser: dated as the
       message, or — if the portal refuses — dated now, with the file whole
       either way.
+
+## Tables in a message — 23 December 2026
+
+`doc/android-room-screen.md`, "Tables in a message". Built and unit-tested
+only: the grid has never been drawn, not even in the hidden rig.
+
+* [ ] **A small table is a grid.** Two columns, a header row and a body
+      row: the columns line up, there is a line around every cell, and the
+      header is bold on a faint tint.
+* [ ] **Formatting inside a cell.** Bold, inline code, a link, a mention
+      pill and a list inside cells look as they do outside a table, and the
+      link and the pill can be clicked.
+* [ ] **A wide table stays inside its message.** Eight columns, or a cell
+      with a long sentence: the cells wrap, nothing is cut off at the
+      bottom of a row, and the bubble is no wider than any other. Narrow
+      the window and the table narrows with it.
+* [ ] **A caption** is a line in italics above the grid.
+* [ ] **Rows of different lengths** are filled up with empty cells, with
+      whole lines, and a table inside a cell is a smaller grid inside it.
+* [ ] **A reply to a table message** quotes one line: the caption, or the
+      first row with ` │ ` between its cells.
+* [ ] **Both layouts and both color schemes**: the lines are visible in a
+      bubble of one's own, in somebody else's, and with bubbles off.
