@@ -5,6 +5,7 @@
 package io.github.steeb_k.commune.ui
 
 import androidx.compose.foundation.background
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -146,9 +147,37 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
         if (state.selectMode) {
             SelectionBar(state)
         } else {
-            RoomHeader(state, room, onBack = { state.closeRoom() })
+            RoomHeader(
+                state,
+                room,
+                onBack = { if (!state.leaveFocus()) state.closeRoom() },
+            )
+            OfflineBanner(state)
         }
-        if (state.timelineLoading && state.timeline.isEmpty()) {
+        if (state.focusedEventId != null) {
+            // A message was gone to that the room's own timeline had not
+            // loaded: the history around it, in a timeline of its own. It
+            // loads further both ways as it is scrolled, and receives
+            // nothing new — "Jump to latest" is the way back to the room.
+            androidx.compose.runtime.key(state.focusScroll) {
+                Timeline(
+                    state,
+                    room,
+                    items = state.focusItems,
+                    modifier = Modifier.weight(1f),
+                    onOpenThread = { state.openThread(it) },
+                    onSwipeReply = { state.startReply(it) },
+                    focused = true,
+                    loadingOlder = state.paginatingFocusOlder,
+                    canLoadOlder = !state.focusOlderExhausted,
+                    onLoadOlder = { state.paginateFocus(newer = false) },
+                    loadingNewer = state.paginatingFocusNewer,
+                    canLoadNewer = !state.focusNewerExhausted,
+                    onLoadNewer = { state.paginateFocus(newer = true) },
+                    onJumpToLatest = { state.jumpToLatest() },
+                )
+            }
+        } else if (state.timelineLoading && state.timeline.isEmpty()) {
             LoadingFace(modifier = Modifier.weight(1f))
         } else {
             Timeline(
@@ -169,8 +198,8 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
         }
         TypingLine(state.typingUsers)
         if (state.jumpSeeking) {
-            // Going to a message that is further back than what is loaded:
-            // history is being pulled in until it turns up.
+            // Going to a message that is not among what is loaded: the
+            // history around it is being fetched.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -248,6 +277,12 @@ private fun AttachmentPreviewPage(state: CommuneState) {
         onDismissRequest = { state.cancelPendingAttachments() },
         properties = androidx.compose.ui.window.DialogProperties(
             usePlatformDefaultWidth = false,
+            // The page pads itself for the bars and the keyboard. With the
+            // window fitting them too the keyboard was taken off the
+            // height three times over — by the window, by the safe
+            // drawing insets and by `imePadding` — and the page was
+            // blank for as long as a caption was being typed.
+            decorFitsSystemWindows = false,
         ),
     ) {
         androidx.compose.material3.Surface(
@@ -257,8 +292,7 @@ private fun AttachmentPreviewPage(state: CommuneState) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(WindowInsets.safeDrawing.asPaddingValues())
-                    .imePadding(),
+                    .padding(WindowInsets.safeDrawing.asPaddingValues()),
             ) {
                 Row(
                     modifier = Modifier
@@ -678,10 +712,9 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
                         state.dismissActionSheet()
                     }
                 }
-                // The facade fetches a timeline's media by the item's ID in
-                // the room's own timeline; an item of a thread or of the
-                // pinned list has another, so saving is the room's.
-                if (media != null && !media.isSticker && sent && place == SheetPlace.Room) {
+                // In a thread and in the pinned list too: the core takes an
+                // item's ID back to the timeline that drew it.
+                if (media != null && !media.isSticker && sent) {
                     SheetAction("Save to ${state.mediaSaver.folderLabel}", Icons.Outlined.SaveAlt) {
                         state.saveEventMedia(event)
                         state.dismissActionSheet()
@@ -1282,6 +1315,14 @@ internal fun Timeline(
     loadingOlder: Boolean = false,
     canLoadOlder: Boolean = false,
     onLoadOlder: (() -> Unit)? = null,
+    // A timeline focused on a message, which is the only one with newer
+    // history to load: the same three for its other end, and the way back
+    // to the room's own timeline.
+    focused: Boolean = false,
+    loadingNewer: Boolean = false,
+    canLoadNewer: Boolean = false,
+    onLoadNewer: (() -> Unit)? = null,
+    onJumpToLatest: (() -> Unit)? = null,
 ) {
     val roomId = room.roomId
     // The room's own timeline keeps its place in the state, so that it is
@@ -1289,6 +1330,8 @@ internal fun Timeline(
     // the room goes away. A thread's has nothing to come back to.
     val scroll = if (live) {
         state.timelineScroll
+    } else if (focused) {
+        state.focusScroll
     } else {
         remember(roomId) { CommuneState.TimelineScroll() }
     }
@@ -1327,7 +1370,12 @@ internal fun Timeline(
         var wasScrolling = false
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }
             .collect { scrolling ->
-                if (wasScrolling && !scrolling && positioned && !listState.canScrollForward) {
+                // Not in a timeline focused on a message: its bottom is not
+                // the newest message, and holding it would chase every
+                // page of newer history as it landed.
+                if (!focused && wasScrolling && !scrolling && positioned &&
+                    !listState.canScrollForward
+                ) {
                     stickToBottom = true
                 }
                 wasScrolling = scrolling
@@ -1355,17 +1403,32 @@ internal fun Timeline(
     // names the event once the list holds it; the list scrolls it to a
     // third of the way down, lets go of the bottom, and says it has landed,
     // which is what highlights it.
-    if (live) {
+    if (live || focused) {
         val target = state.jumpTarget
         LaunchedEffect(target, items) {
             if (target == null) return@LaunchedEffect
             val index = items.indexOfFirst {
                 it is FfiTimelineItem.Event && it.eventId == target
             }
-            if (index < 0) return@LaunchedEffect
+            if (index < 0) {
+                // The timeline was built around the message and does not
+                // show it: an event the timeline filters out. Give up on
+                // the scroll rather than hold the list waiting, which also
+                // holds its loading of more history.
+                if (focused && items.isNotEmpty()) {
+                    kotlinx.coroutines.delay(1_500)
+                    state.jumpMissed(target)
+                }
+                return@LaunchedEffect
+            }
             stickToBottom = false
             positioned = true
-            val viewport = listState.layoutInfo.viewportSize.height
+            // A list that was only just composed — the focused timeline's
+            // always is — has no height until it is laid out, and a third
+            // of nothing would put the message at the very top.
+            val viewport = androidx.compose.runtime.snapshotFlow {
+                listState.layoutInfo.viewportSize.height
+            }.first { it > 0 }
             listState.scrollToItem(index, -(viewport / 3))
             state.jumpLanded(target)
         }
@@ -1389,8 +1452,27 @@ internal fun Timeline(
         LaunchedEffect(roomId) {
             androidx.compose.runtime.snapshotFlow {
                 (positioned || currentItems.isEmpty()) && !loading && canLoad &&
+                    // A focused timeline opens with the list at its top
+                    // for an instant, before it is scrolled to its
+                    // message; that is not the reader nearing the top.
+                    !(focused && state.jumpTarget != null) &&
                     listState.firstVisibleItemIndex <= 2 &&
                     currentItems.firstOrNull() !is FfiTimelineItem.TimelineStart
+            }.collect { wanted -> if (wanted) load?.invoke() }
+        }
+    }
+
+    if (onLoadNewer != null) {
+        // The other end of a timeline focused on a message: newer history
+        // is pulled in as the bottom nears, on the same terms.
+        val loading by androidx.compose.runtime.rememberUpdatedState(loadingNewer)
+        val canLoad by androidx.compose.runtime.rememberUpdatedState(canLoadNewer)
+        val load by androidx.compose.runtime.rememberUpdatedState(onLoadNewer)
+        LaunchedEffect(roomId) {
+            androidx.compose.runtime.snapshotFlow {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                positioned && !loading && canLoad && state.jumpTarget == null &&
+                    lastVisible != null && lastVisible >= currentItems.size - 3
             }.collect { wanted -> if (wanted) load?.invoke() }
         }
     }
@@ -1408,7 +1490,7 @@ internal fun Timeline(
     LaunchedEffect(sendingEcho) {
         if (sendingEcho != seenEcho) {
             seenEcho = sendingEcho
-            if (sendingEcho != null) stickToBottom = true
+            if (sendingEcho != null && !focused) stickToBottom = true
         }
     }
 
@@ -1498,11 +1580,44 @@ internal fun Timeline(
         }
     }
 
+    if (loadingNewer) {
+        androidx.compose.material3.Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shadowElevation = 2.dp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                modifier = Modifier.padding(6.dp).size(18.dp),
+            )
+        }
+    }
+
+    if (focused && onJumpToLatest != null) {
+        // Out of the window into the history and back to the room's own
+        // timeline, at its newest message. Always offered: however far
+        // down this list is scrolled, it is not the room as it is now.
+        androidx.compose.material3.ExtendedFloatingActionButton(
+            onClick = onJumpToLatest,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            icon = {
+                Icon(
+                    androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                )
+            },
+            text = { Text("Jump to latest") },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+        )
+    }
+
     // The way back to the newest message from anywhere above it.
     val awayFromLatest by remember {
         androidx.compose.runtime.derivedStateOf { listState.canScrollForward }
     }
-    if (positioned && !stickToBottom && awayFromLatest) {
+    if (!focused && positioned && !stickToBottom && awayFromLatest) {
         androidx.compose.material3.SmallFloatingActionButton(
             // Holding the bottom is what scrolls: the effect above goes to
             // the last item, and stays on it as pictures measure in.
@@ -1962,6 +2077,19 @@ internal fun MessageBubble(
                             .padding(bottom = 4.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                            // A tap on the quote goes to the message
+                            // quoted — in the room's own lists, which are the ones a swipe replies
+                            // in; a thread and the pinned list have the room
+                            // under them and going there would close them.
+                            // Not while messages are being selected, when a
+                            // tap picks.
+                            .then(
+                                if (state.selectMode || onSwipeReply == null) {
+                                    Modifier
+                                } else {
+                                    Modifier.clickable { state.jumpToEvent(replyTo.eventId) }
+                                }
+                            )
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text(

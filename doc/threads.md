@@ -290,15 +290,21 @@ are in `doc/eyeball-android.md` under the section of that date.
   sheet shows over the thread's composer and is sent as an edit;
   `closeThread()` drops it with the sheet.
 
-Not done on Android: media inside a thread cannot be fetched reliably or
-saved, and _Properties_ finds no source for a threaded reply — the facade
-looks both up in the room's live timeline, which hides the thread's replies
-(`doc/android-room-screen.md`, "The action sheet offers what will work").
-The thread's composer has no mention or emoticon completion and no draft, a
-message in a thread cannot be replied to individually, _Cancel_ and
-_Discard_ on a local echo inside a thread go through the room's timeline and
-do not find it, and read receipts sent while reading a thread are not the
-thread's own. The threads list is not drawn.
+Media inside a thread is fetched, opened and saved, _Properties_ finds the
+source of a threaded reply, and _Discard_ finds a local echo inside a
+thread: the facade used to look all three up in the room's live timeline,
+which hides the thread's replies, and now takes an item back to the timeline
+that drew it. The thread timeline's unique IDs carry a prefix for that —
+`doc/android-room-screen.md`, "An item belongs to its timeline", has the
+mechanism, and the core half of it applies to the GTK application's thread
+timelines too, harmlessly.
+
+Not done on Android: the thread's composer has no mention or emoticon
+completion and no draft, a message in a thread cannot be replied to
+individually, and read receipts sent while reading a thread are not the
+thread's own. The threads list is not drawn. Going to a message that is a
+reply inside a thread — from a search result, say — opens the thread's
+events in the room screen's focused view, not in this one.
 
 ## Rebase guide
 

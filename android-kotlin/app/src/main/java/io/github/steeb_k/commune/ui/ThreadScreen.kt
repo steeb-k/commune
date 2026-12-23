@@ -29,6 +29,7 @@ import io.github.steeb_k.commune.core.FfiRoom
 fun ThreadScreen(state: CommuneState, room: FfiRoom) {
     Column(modifier = Modifier.fillMaxSize().imePadding()) {
         ThreadHeader(room, onBack = { state.closeThread() })
+        OfflineBanner(state)
         if (state.threadLoading && state.threadItems.isEmpty()) {
             // The thread is fetched when it is opened; until its first
             // page lands there is nothing to draw but that it is coming.

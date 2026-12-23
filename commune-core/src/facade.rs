@@ -1501,6 +1501,71 @@ struct OpenThread {
     timeline: crate::session::Timeline,
 }
 
+/// The pinned events the foreign side has open.
+struct OpenPinned {
+    /// The room whose pinned events these are.
+    room_id: String,
+    /// The timeline they are displayed in.
+    timeline: crate::session::Timeline,
+}
+
+/// The timeline focused on an event the foreign side has open.
+struct OpenFocus {
+    /// The room of the event.
+    room_id: String,
+    /// The event the timeline is centered on.
+    event_id: String,
+    /// The timeline itself.
+    timeline: crate::session::Timeline,
+}
+
+/// The first of the given timelines that holds the given event among its
+/// loaded items, and the room's own when none does — which is also where
+/// an event nobody has loaded is best asked after.
+async fn timeline_holding(
+    room: &Room,
+    shown: Vec<crate::session::Timeline>,
+    event_id: &ruma::EventId,
+) -> crate::session::Timeline {
+    let live = room.live_timeline();
+    if live.holds_event(event_id).await {
+        return live;
+    }
+    for timeline in shown {
+        if timeline.holds_event(event_id).await {
+            return timeline;
+        }
+    }
+    live
+}
+
+/// Load one batch of newer events into the given timeline, and say where
+/// that leaves it. Only a timeline focused on an event has anything newer
+/// to load; any other is at its end already.
+async fn paginate_one_batch_forwards(timeline: crate::session::Timeline) -> FfiPagination {
+    use crate::utils::LoadingState;
+
+    RUNTIME
+        .spawn(async move {
+            if timeline.matrix_timeline().await.is_none() {
+                return FfiPagination::Failed;
+            }
+
+            let was_loading = timeline.is_loading_end();
+            timeline.paginate_forwards().await;
+
+            if timeline.has_reached_end() {
+                FfiPagination::ReachedStart
+            } else if !was_loading && timeline.state() == LoadingState::Error {
+                FfiPagination::Failed
+            } else {
+                FfiPagination::More
+            }
+        })
+        .await
+        .expect("task was not aborted")
+}
+
 /// Load one batch of older events into the given timeline, and say where
 /// that leaves it.
 async fn paginate_one_batch(timeline: crate::session::Timeline) -> FfiPagination {
@@ -1585,6 +1650,12 @@ pub struct CoreApp {
     open_thread: Mutex<Option<OpenThread>>,
     /// The task feeding the pinned-events listener.
     pinned_listener_handle: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The pinned events the pinned listener follows, with their timeline.
+    open_pinned: Mutex<Option<OpenPinned>>,
+    /// The task feeding the focused-timeline listener.
+    focus_listener_handle: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The timeline focused on an event the focus listener follows.
+    open_focus: Mutex<Option<OpenFocus>>,
     /// The verification listener and the flows in progress.
     verification: Arc<VerificationBridge>,
     /// The task feeding the member-list listener.
@@ -1610,6 +1681,9 @@ impl CoreApp {
             thread_listener_handle: Mutex::new(None),
             open_thread: Mutex::new(None),
             pinned_listener_handle: Mutex::new(None),
+            open_pinned: Mutex::new(None),
+            focus_listener_handle: Mutex::new(None),
+            open_focus: Mutex::new(None),
             verification: Arc::new(VerificationBridge::default()),
             member_list_listener_handle: Mutex::new(None),
             pending_login: Mutex::new(None),
@@ -2106,20 +2180,27 @@ impl CoreApp {
     ///
     /// Replaces any previous pinned listener.
     pub fn set_pinned_listener(&self, room_id: String, listener: Arc<dyn TimelineListener>) {
-        let session = self.first_ready_session();
+        self.clear_pinned_listener();
+
+        let Some(session) = self.first_ready_session() else {
+            return;
+        };
+        let Ok(room) = self.room(&room_id) else {
+            return;
+        };
+
+        // Kept for as long as the listener is, as the thread's is: what
+        // the list shows is looked up in this timeline by its unique ID —
+        // a picture to fetch, say — and one made for the lookup would not
+        // hold the same items under the same IDs.
+        let timeline = room.pinned_timeline();
+        *self.open_pinned.lock().expect("mutex is not poisoned") = Some(OpenPinned {
+            room_id,
+            timeline: timeline.clone(),
+        });
 
         let handle = RUNTIME
-            .spawn(async move {
-                let Some(session) = session else { return };
-                let Ok(room_id) = ruma::RoomId::parse(&room_id) else {
-                    return;
-                };
-                let Some(room) = session.room_list().get(&room_id) else {
-                    return;
-                };
-
-                push_timeline_items(room.pinned_timeline(), session, room, listener).await;
-            })
+            .spawn(push_timeline_items(timeline, session, room, listener))
             .abort_handle();
 
         if let Some(previous) = self
@@ -2134,6 +2215,11 @@ impl CoreApp {
 
     /// Stop feeding the pinned-events listener.
     pub fn clear_pinned_listener(&self) {
+        self.open_pinned
+            .lock()
+            .expect("mutex is not poisoned")
+            .take();
+
         if let Some(previous) = self
             .pinned_listener_handle
             .lock()
@@ -2489,12 +2575,13 @@ impl CoreApp {
         // stickers.
         let session = self.first_ready_session()?;
         let room = self.room(&room_id).ok()?;
+        let timeline = self.timeline_of_item(&room, &room_id, &unique_id);
 
         // The timeline may still have to be built, which spawns onto the
         // runtime and so has to run on it.
         RUNTIME
             .spawn(async move {
-                room.live_timeline()
+                timeline
                     .media_message(&unique_id)
                     .await?
                     .into_file(&session.client())
@@ -2519,10 +2606,11 @@ impl CoreApp {
     ) -> Option<String> {
         let session = self.first_ready_session()?;
         let room = self.room(&room_id).ok()?;
+        let timeline = self.timeline_of_item(&room, &room_id, &unique_id);
 
         RUNTIME
             .spawn(async move {
-                room.live_timeline()
+                timeline
                     .media_message(&unique_id)
                     .await?
                     .into_thumbnail_file(&session.client(), size)
@@ -2550,10 +2638,11 @@ impl CoreApp {
     ) -> Option<String> {
         let session = self.first_ready_session()?;
         let room = self.room(&room_id).ok()?;
+        let timeline = self.timeline_of_item(&room, &room_id, &unique_id);
 
         RUNTIME
             .spawn(async move {
-                room.live_timeline()
+                timeline
                     .media_message(&unique_id)
                     .await?
                     .into_preview_file(&session.client(), size)
@@ -2584,8 +2673,9 @@ impl CoreApp {
             return gone("The room is not known");
         };
 
+        let timeline = self.timeline_of_item(&room, &room_id, &unique_id);
         let task = AbortOnDrop(RUNTIME.spawn(async move {
-            let Some(media) = room.live_timeline().media_message(&unique_id).await else {
+            let Some(media) = timeline.media_message(&unique_id).await else {
                 return Err(crate::matrix::media::MediaExportError::Gone(
                     "The message carries no file".to_owned(),
                 ));
@@ -2851,10 +2941,15 @@ impl CoreApp {
     ) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
         let event_id = parse_event_id(&event_id)?;
+        let shown = self.shown_timelines(&room_id);
 
         RUNTIME
             .spawn(async move {
-                room.live_timeline()
+                // The SDK reacts through a timeline that holds the event,
+                // and the one on screen may be focused on an event the
+                // room's own timeline has not loaded.
+                timeline_holding(&room, shown, &event_id)
+                    .await
                     .toggle_reaction(event_id, &key)
                     .await
                     .map_err(|error| timeline_failure(error, "Could not toggle the reaction"))
@@ -5469,16 +5564,29 @@ impl CoreApp {
         let event_id = parse_event_id(&event_id)?;
 
         // Read from the loaded timeline item, as the properties dialog
-        // reads it; the application offers the view only for an event it
-        // has the source of.
+        // reads it — in whichever timeline holds it: a reply in a thread
+        // is hidden from the room's own, and a pinned message or one gone
+        // to from a search may be older than anything the room's has
+        // loaded. An event none of them holds is asked for by its ID, from
+        // the event cache or else the homeserver.
+        let shown = self.shown_timelines(&room_id);
         RUNTIME
             .spawn(async move {
-                room.live_timeline()
-                    .event_source(&event_id)
+                let timeline = timeline_holding(&room, shown, &event_id).await;
+                if let Some(source) = timeline.event_source(&event_id).await {
+                    return Ok(source);
+                }
+
+                let unavailable = || CoreError::Failed {
+                    msg: "The source of the event is not available".to_owned(),
+                };
+                let event = room
+                    .matrix_room()
+                    .event(&event_id, None)
                     .await
-                    .ok_or_else(|| CoreError::Failed {
-                        msg: "The source of the event is not available".to_owned(),
-                    })
+                    .map_err(|_fetch_error| unavailable())?;
+                let json = serde_json::to_value(event.raw()).map_err(|_error| unavailable())?;
+                serde_json::to_string_pretty(&json).map_err(|_error| unavailable())
             })
             .await
             .expect("task was not aborted")
@@ -5578,10 +5686,11 @@ impl CoreApp {
         unique_id: String,
     ) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
+        let timeline = self.timeline_of_item(&room, &room_id, &unique_id);
 
         RUNTIME
             .spawn(async move {
-                room.live_timeline()
+                timeline
                     .discard_local_echo(&unique_id)
                     .await
                     .map_err(|error| timeline_failure(error, "Could not discard the message"))
@@ -5813,9 +5922,11 @@ impl CoreApp {
 #[uniffi::export(with_foreign)]
 pub trait MediaProgressListener: Send + Sync {
     /// `received` bytes have arrived, out of `total` when the homeserver
-    /// said how many there would be. The first call says zero and the last
-    /// says the whole. Called on a thread of the core, about a hundred
-    /// times for a file of any size.
+    /// said how many there would be. The first call says where the fetch
+    /// begins — zero, or what an earlier fetch that stopped short had
+    /// already brought in when this one resumes it — and the last says the
+    /// whole. Called on a thread of the core, about a hundred times for a
+    /// file of any size.
     fn on_progress(&self, received: u64, total: Option<u64>);
 }
 
@@ -5902,9 +6013,12 @@ impl CoreApp {
     /// What `fetch_timeline_media` does, without holding the media in
     /// memory and telling `listener` how far it has got.
     ///
-    /// The file is read from the homeserver a piece at a time, decrypted on
-    /// the way, and only takes its place in the cache once it is whole.
-    /// Cancelling the call stops the fetch and removes what was written.
+    /// The file is read from the homeserver a piece at a time and only
+    /// takes its place in the cache once it is whole and, when it is
+    /// encrypted, decrypted and checked. Canceling the call stops the
+    /// fetch. What had arrived by then, or by the time a fetch failed, is
+    /// kept for a day where the homeserver serves ranges, and the next call
+    /// for the same media asks for the rest only.
     pub async fn fetch_timeline_media_streamed(
         &self,
         room_id: String,
@@ -5922,8 +6036,9 @@ impl CoreApp {
             return gone("The room is not known");
         };
 
+        let timeline = self.timeline_of_item(&room, &room_id, &unique_id);
         let task = AbortOnDrop(RUNTIME.spawn(async move {
-            let Some(media) = room.live_timeline().media_message(&unique_id).await else {
+            let Some(media) = timeline.media_message(&unique_id).await else {
                 return Err(crate::matrix::media::MediaExportError::Gone(
                     "The message carries no file".to_owned(),
                 ));
@@ -7639,6 +7754,71 @@ impl CoreApp {
         })
     }
 
+    /// The timelines the foreign side has open over the given room besides
+    /// the room's own: the thread, the pinned events and the one focused on
+    /// an event, whichever exist.
+    fn shown_timelines(&self, room_id: &str) -> Vec<crate::session::Timeline> {
+        let thread = self
+            .open_thread
+            .lock()
+            .expect("mutex is not poisoned")
+            .as_ref()
+            .filter(|open| open.room_id == room_id)
+            .map(|open| open.timeline.clone());
+        let pinned = self
+            .open_pinned
+            .lock()
+            .expect("mutex is not poisoned")
+            .as_ref()
+            .filter(|open| open.room_id == room_id)
+            .map(|open| open.timeline.clone());
+        let focus = self
+            .open_focus
+            .lock()
+            .expect("mutex is not poisoned")
+            .as_ref()
+            .filter(|open| open.room_id == room_id)
+            .map(|open| open.timeline.clone());
+
+        thread.into_iter().chain(focus).chain(pinned).collect()
+    }
+
+    /// The timeline that drew the item with the given unique ID.
+    ///
+    /// A unique ID is unique to its timeline and no further, and the
+    /// foreign side hands back nothing else for a message it shows: the
+    /// third item of a thread, looked up in the room's own timeline, was
+    /// the third message of the room, or nothing. The core's timelines
+    /// mark their IDs (`Timeline::owns_item()`), so the ID says which of
+    /// the open ones it came from; one that none of them claims is the
+    /// room's.
+    fn timeline_of_item(
+        &self,
+        room: &Room,
+        room_id: &str,
+        unique_id: &str,
+    ) -> crate::session::Timeline {
+        self.shown_timelines(room_id)
+            .into_iter()
+            .find(|timeline| timeline.owns_item(unique_id))
+            .unwrap_or_else(|| room.live_timeline())
+    }
+
+    /// The timeline focused on the given event, when it is the one the
+    /// focus listener follows.
+    fn open_focus_timeline(
+        &self,
+        room_id: &str,
+        event_id: &str,
+    ) -> Option<crate::session::Timeline> {
+        self.open_focus
+            .lock()
+            .expect("mutex is not poisoned")
+            .as_ref()
+            .filter(|open| open.room_id == room_id && open.event_id == event_id)
+            .map(|open| open.timeline.clone())
+    }
+
     /// The timeline of the given thread, when it is the one the thread
     /// listener follows.
     fn open_thread_timeline(
@@ -9029,6 +9209,133 @@ impl CoreApp {
             })
             .await
             .expect("task was not aborted")
+    }
+}
+
+/// A timeline focused on an event: where a search result, a pinned
+/// message, a reply's quote or a permalink goes when the room's own
+/// timeline has not loaded the message.
+#[uniffi::export]
+impl CoreApp {
+    /// Open a timeline of the given room centered on the given event, and
+    /// give it to the given listener, now and on every change. Replaces
+    /// any previous focused timeline.
+    ///
+    /// The call returns once the timeline is built — the event and the
+    /// messages around it fetched — or says why it could not be: the event
+    /// is not in the room, is not visible to us, or the homeserver could
+    /// not be reached. Canceling the call stops the build.
+    ///
+    /// Such a timeline can be paginated both ways, with
+    /// `paginate_focused_backwards()` and `paginate_focused_forwards()`,
+    /// but it never receives new events from sync: it is a window into the
+    /// history, and `clear_focused_listener()` is the way back to the
+    /// room's own timeline, which went on being fed meanwhile. When the
+    /// event is a reply inside a thread, the timeline holds that thread
+    /// and nothing else, as the SDK's automatic thread mode builds it.
+    ///
+    /// Items of this timeline are the same `FfiTimelineItem`s, and their
+    /// unique IDs are understood by everything that takes one — the media
+    /// fetches, `discard_local_echo()` — for as long as the timeline is
+    /// open.
+    pub async fn open_focused_timeline(
+        &self,
+        room_id: String,
+        event_id: String,
+        listener: Arc<dyn TimelineListener>,
+    ) -> Result<(), CoreError> {
+        self.clear_focused_listener();
+
+        let session = self.session()?;
+        let room = self.room(&room_id)?;
+        let target = parse_event_id(&event_id)?;
+        let timeline = room.focused_timeline(target);
+
+        // Built before it is announced: the build is what fetches the
+        // event, and a timeline that could not be built has nothing to
+        // show and would leave the foreign side waiting on a listener that
+        // never calls.
+        let build = AbortOnDrop(RUNTIME.spawn({
+            let timeline = timeline.clone();
+            async move { timeline.matrix_timeline().await.is_some() }
+        }));
+        if !build.join().await.unwrap_or(false) {
+            return Err(CoreError::Failed {
+                msg: "Could not load that message".to_owned(),
+            });
+        }
+
+        *self.open_focus.lock().expect("mutex is not poisoned") = Some(OpenFocus {
+            room_id,
+            event_id,
+            timeline: timeline.clone(),
+        });
+
+        let handle = RUNTIME
+            .spawn(push_timeline_items(timeline, session, room, listener))
+            .abort_handle();
+        if let Some(previous) = self
+            .focus_listener_handle
+            .lock()
+            .expect("mutex is not poisoned")
+            .replace(handle)
+        {
+            previous.abort();
+        }
+
+        Ok(())
+    }
+
+    /// Stop feeding the focused-timeline listener and let go of the
+    /// timeline.
+    pub fn clear_focused_listener(&self) {
+        self.open_focus
+            .lock()
+            .expect("mutex is not poisoned")
+            .take();
+
+        if let Some(handle) = self
+            .focus_listener_handle
+            .lock()
+            .expect("mutex is not poisoned")
+            .take()
+        {
+            handle.abort();
+        }
+    }
+
+    /// Load one batch of older events into the timeline given to
+    /// `open_focused_timeline()`. `Failed` when that timeline is not the
+    /// open one.
+    pub async fn paginate_focused_backwards(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> FfiPagination {
+        let Some(timeline) = self.open_focus_timeline(&room_id, &event_id) else {
+            return FfiPagination::Failed;
+        };
+
+        paginate_one_batch(timeline).await
+    }
+
+    /// Load one batch of newer events into the timeline given to
+    /// `open_focused_timeline()`.
+    ///
+    /// `ReachedStart` here means the other end: the newest event of the
+    /// room is loaded and there is nothing after it — though the timeline
+    /// still will not follow the room from there. `Failed` when that
+    /// timeline is not the open one.
+    pub async fn paginate_focused_forwards(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> FfiPagination {
+        let Some(timeline) = self.open_focus_timeline(&room_id, &event_id) else {
+            return FfiPagination::Failed;
+        };
+
+        paginate_one_batch_forwards(timeline).await
     }
 }
 

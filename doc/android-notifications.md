@@ -103,11 +103,15 @@ differ.
 **The shade shows the newest message only.** `postRoomMessage` still builds a
 `MessagingStyle` — the platform's conversation shape, with the avatar, the
 sender, the group title and the lock-screen stand-in exactly as before — but
-with one message in it. The rest is a count in the conversation title, "3
-more" in a direct chat (the platform names the sender on the message line,
+with one message in it. The rest is a count in the conversation title, "4
+unread" in a direct chat (the platform names the sender on the message line,
 and with the name in the title too the bundled row read "bob · 2 more: bob
-r2 m3"), "weekend plans · 3 more" in a room, and the plain name when there is
-no rest. The subtext was the first place the count went,
+r2 m3"), "weekend plans (4 unread)" in a room, and the plain name when there
+is no rest. The figure is the whole unread count, capped at "99+" like the
+room list's badge. Until 22 December 2026 it was the count less one, as
+"weekend plans · 3 more", and the collapsed row made "Dev Chat · 234 more:
+Bob Fischer" of that, which read as 234 more people of that name. The subtext
+was the first place the count went,
 and the emulator showed why it cannot be: once Android bundles two of the
 application's notifications into a group — two rooms notifying at once is
 enough — each child's header shows only its time and the subtext is gone,

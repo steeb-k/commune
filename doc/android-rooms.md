@@ -99,9 +99,10 @@ good.
 
 **New Room** starts with end-to-end encryption on for a private room, and
 the switch is hidden for a space and for a public room, where it is also
-forced off in what is sent. The GTK dialog's switch starts off
-(`create_room_dialog.blp` gives it no `active`); the two differ on purpose
-here, because encryption cannot be added to what was already said.
+forced off in what is sent, because encryption cannot be added to what was
+already said. The GTK dialog's switch starts on as well
+(`create_room_dialog.blp`); it started off until 22 December 2026, when the
+desktop was made to follow the phone.
 
 ## The invitation page
 

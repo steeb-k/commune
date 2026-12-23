@@ -146,9 +146,10 @@ anything on a real phone with the screen off for hours.
 
 Known limits:
 
-* **A file is held in memory whole while it is fetched** — the SDK's
-  `get_media_content` returns bytes — and three are in flight at once. A
-  room of long videos is three long videos of memory.
+* ~~**A file is held in memory whole while it is fetched**~~ — it was, until
+  the third round of 22 December 2026: see "Resuming a download, and a save
+  that streams" below. Three are still in flight at once, each a piece at a
+  time.
 * **Android stops a `dataSync` foreground service after six hours in a day**
   from Android 15 on. The job is not lost; it carries on at the next launch.
 * **Messages that cannot be decrypted are not listed**, so they are not in
@@ -369,10 +370,123 @@ viewer uses — `doc/android-room-screen.md`, "The download is streamed"). A
 truncated file an earlier build left is still there and still trusted;
 clearing the application's cache removes it.
 
-Not changed: a save of a room still fetches each file through the SDK into
-memory (`fetch_media_for_export`), not through the streamed fetch, and writes
-`media-export/` files directly — those are fetched afresh by every job and
-deleted once copied, so nothing ever trusts one that was cut short.
+That round left a save of a room fetching each file through the SDK into
+memory and writing `media-export/` files directly. The next section is what
+replaced it.
+
+## Resuming a download, and a save that streams — third round of 22 December 2026
+
+In the core, `commune-core/src/matrix/media.rs`, and so in both applications.
+`doc/android-room-screen.md`, "The download is streamed", is the round before
+this one and describes the request itself; this section is what changed
+underneath it.
+
+**A save of a room streams.** `fetch_media_for_export` now goes through the
+same streamed fetch the Android viewer uses (`fetch_streamed`, with
+`Destination::Export` for the directory), so a file passes through a 256 KiB
+buffer instead of being held whole — three long videos in flight are three
+buffers of memory, not three videos. The two halves of its answer are what
+they were: the viewers' cached copy when there is one, which is not the
+caller's to delete, or a file under `media-export/`, which is. It still runs
+on a task of its own (`spawn_tokio!`), because the desktop awaits it from
+GLib's main loop, so dropping it stops nothing, as before. A file already
+under `media-export/` is not trusted and is replaced by a rename, where it used
+to be overwritten in place. When the streamed request is answered with a
+failure status the fetch falls back to the SDK's in-memory one, as the
+viewer's does, written to `media-export/` without touching the SDK's media
+store.
+
+**A download that stops short is resumed** — where the homeserver allows it,
+which stock Synapse does not; see the end of this section. What the
+homeserver sends is written as it comes to `<key>.partial-resume` beside
+where the file will be, with `<key>.partial-resume.meta` (JSON: the total,
+the `ETag`, the `Last-Modified`) beside that. When the fetch fails, stalls,
+ends short or is dropped, the two stay. The next fetch of the same media
+finds them, sends `Range: bytes=<what is there>-`, appends, and reports
+progress from that offset on.
+
+Decisions:
+
+* **Canceling keeps the partial file too.** Canceling is dropping the
+  future, and the core cannot tell a user who pressed Cancel from one who
+  swiped to the next picture, left the room, or lost the screen to a phone
+  call; nor is "I pressed Cancel" a wish to lose 400 MB of a 500 MB video. So
+  every way of stopping is treated alike and the bounds below are what limits
+  the cost. The alternative considered — remove on cancel, keep on error —
+  would have needed the foreign side to say which it was, on a call whose
+  only way to cancel is to be dropped.
+* **The bounds: a day, and a gibibyte.** `tidy_partials` removes a partial
+  file last written more than 24 hours ago (`STALE_PARTIAL_AGE`, the age the
+  sweep of orphaned files already used), and removes the oldest resumable
+  ones until those of one directory take no more than 1 GiB together
+  (`PARTIAL_STORE_LIMIT`). The newest is never removed for its size, so one
+  video larger than the bound can still be resumed; it is the only way the
+  bound is exceeded. It runs once per directory per process and again
+  whenever a fetch leaves a partial file behind. A file a fetch is writing is
+  never touched: resumable ones are claimed in a registry (and, where the
+  standard library has one, by an advisory lock, which is what keeps a second
+  process away), and the per-fetch `.partial-<pid>-<n>` files are protected
+  by their age as before.
+* **An encrypted file is kept as ciphertext, and decrypted in a second
+  pass.** The SDK's `AttachmentDecryptor` cannot be started in the middle:
+  both its AES-CTR state and its running SHA-256 begin at byte zero. Rather
+  than carry cipher state across processes — a second implementation of the
+  attachment format — the partial file holds exactly what the homeserver
+  sent, and once it is whole `decrypt_file` reads it through the SDK's
+  decryptor into a `PartialFile`, which is renamed into place only when the
+  hash matched. The hash is therefore computed over every byte of the
+  ciphertext in one go, whichever fetch wrote it: a part that went bad on the
+  disk between two fetches fails it exactly as a bad download does, and what
+  fails it is removed, never resumed. The price is one more local pass over
+  the file (it is read and written again) and, for its duration, the file on
+  the disk twice. Plaintext that has not been checked no longer exists
+  outside that last pass. The key is checked before the download begins, so a
+  file that cannot be decrypted at all is not downloaded to find that out.
+* **Only an answer that adds up is appended.** The rest is taken only from a
+  `206` whose `Content-Range` starts at the byte asked for, whose total is
+  the total recorded before, and whose `ETag`, when both fetches saw one, is
+  the same. The request carries `If-Range` with the recorded strong `ETag`
+  (or the `Last-Modified`) so that a server whose file changed sends the
+  whole new one. A `200` is written from byte zero into a new file; a `416`
+  or a `206` that does not add up discards the partial file and asks again
+  for everything, within the same call. A plain file has no hash, so for one
+  these checks are all there is: a server that sent neither validator and
+  swapped the file for another of the same size would be stitched. Matrix
+  media is immutable under its `mxc:` URI, which is why that is accepted.
+* **Kept only where it can be used.** A partial file survives only when the
+  answer it came from said `Accept-Ranges: bytes` (or was itself a `206`).
+  Without that the file is removed when the fetch stops, as it always was —
+  keeping up to a gibibyte of bytes that the server will never let us
+  continue from would be all cost.
+* **A whole partial file asks for nothing.** A fetch dropped between the last
+  byte and the rename — in practice, during the decryption pass — leaves a
+  partial file as long as its recorded total. The next fetch sees that and
+  goes straight to the rename or the decryption, without a request.
+* **Two fetches of one media do not share.** The second gets a
+  `.partial-<pid>-<n>` file of its own that resumes nothing and is removed
+  when it stops, which is the behavior from before this round.
+* **`Accept-Encoding: identity`** goes on every streamed request, so that the
+  offsets of a range are offsets into the media and not into a compressed
+  copy of it.
+
+**Synapse does not serve ranges.** Checked against the test homeserver,
+Synapse 1.163.0, on 22 December 2026: `Range: bytes=100000-` on
+`/_matrix/client/v1/media/download/…` is answered `200` with the whole file,
+there is no `Accept-Ranges`, and the `ETag` is the literal `1` for every
+media. So against a stock Synapse nothing is kept and a download that stops
+starts again from zero — exactly the behavior before this round, reached
+through the same code. Resuming takes effect where something in front of or
+instead of Synapse's own media repository honors `Range`. It was exercised
+end to end through a small proxy that adds range support to the test
+homeserver (numbers in `doc/android-room-screen.md`), not against a real
+second server implementation.
+
+Not done: the bubbles' small copies (`get_media_file`) still come through the
+SDK into memory; they are thumbnails. A `206` that covers less than was asked
+for is appended and then reported as a download that ended short, to be
+continued by the next try, rather than followed by a second request in the
+same call. The `media-export/` directory gets the same partial files and the
+same bounds as the cache, counted separately.
 
 ## Rebase guide
 

@@ -452,9 +452,9 @@ internal fun refreshRoomCount(context: Context, roomId: String, count: Int) = sy
 }
 
 /// What the shade draws above the message: the room's name in a group
-/// room, "weekend plans · 3 more" when more is unread than the message
+/// room, "weekend plans (4 unread)" when more is unread than the message
 /// shown; in a direct chat nothing — the platform names the sender on its
-/// own — or just "3 more". The collapsed line of a bundled notification is
+/// own — or just "4 unread". The collapsed line of a bundled notification is
 /// the platform's "title: sender text", and with the sender's name in the
 /// title as well it read "bob · 2 more: bob r2 m3" on the emulator.
 ///
@@ -463,11 +463,19 @@ internal fun refreshRoomCount(context: Context, roomId: String, count: Int) = sy
 /// notifications into a group, which two rooms notifying is enough for, a
 /// child's header shows only its time and the subtext is gone. The
 /// conversation title is drawn in every state the shade has.
-private fun conversationTitle(roomName: String, isDirect: Boolean, more: Int): String? = when {
-    more > 0 && isDirect -> "$more more"
-    more > 0 -> "$roomName · $more more"
-    isDirect -> null
-    else -> roomName
+///
+/// The count is the room's unread total, capped the way the room list caps
+/// its badge, and in parentheses: "Dev Chat · 234 more: Bob Fischer" is
+/// what the collapsed line made of the earlier wording, which read as if
+/// 234 people were called Bob Fischer.
+private fun conversationTitle(roomName: String, isDirect: Boolean, more: Int): String? {
+    val unread = if (more >= 99) "99+" else "${more + 1}"
+    return when {
+        more > 0 && isDirect -> "$unread unread"
+        more > 0 -> "$roomName ($unread unread)"
+        isDirect -> null
+        else -> roomName
+    }
 }
 
 /// The Mark as Read button: the room is marked read on the server and its

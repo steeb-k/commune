@@ -158,6 +158,10 @@ template $CreateRoomDialog: $ToastableDialog {
               Adw.SwitchRow encryption {
                 title: _("End-to-End Encryption");
                 subtitle: _("Cannot be disabled later");
+                // On to begin with, as on Android: encryption cannot be added
+                // to what was already said, so leaving it off is the choice
+                // that should take a click.
+                active: true;
               }
             }
 

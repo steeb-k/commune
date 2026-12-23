@@ -69,7 +69,10 @@ sealed interface MediaLoad {
 
 /// How far the fetch of a viewer page has got: the bytes that have arrived,
 /// out of `total` when the homeserver said how many there would be.
-data class MediaProgress(val received: Long, val total: Long?)
+/// `resumedFrom` is how many of them an earlier fetch that stopped short had
+/// already brought in, which this one did not ask for again; zero for a
+/// fetch that began at the beginning.
+data class MediaProgress(val received: Long, val total: Long?, val resumedFrom: Long = 0)
 
 /// One page of the media viewer: what tells it apart, what its bar says
 /// about it, the small picture to show while the file is on its way, and
@@ -787,7 +790,12 @@ class CommuneState(context: Context) {
     }
 
     /// Whether looking at the open room counts as reading it right now.
-    private fun roomHistoryActive(): Boolean = uiVisible && roomScreenMapped
+    ///
+    /// Not while the screen shows a window into the history around a
+    /// message that was gone to: what arrives at the bottom of the room
+    /// meanwhile is not on the display.
+    private fun roomHistoryActive(): Boolean =
+        uiVisible && roomScreenMapped && focusedEventId == null
 
     private fun markReadIfActive() {
         val room = openRoom ?: return
@@ -867,6 +875,8 @@ class CommuneState(context: Context) {
         composerMembers = emptyList()
         messagePermissions = null
         loadMessagePermissions()
+        closeFocus()
+        pendingJump = null
         jumpTarget = null
         jumpSeeking = false
         highlightedEventId = null
@@ -886,8 +896,29 @@ class CommuneState(context: Context) {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
                     main.post {
                         if (openRoom?.roomId == room.roomId) {
+                            // Something of ours is on its way out — a
+                            // message, a file, a voice message — and it is
+                            // at the bottom of the room, which a window
+                            // into the history does not show.
+                            val newest = items.lastOrNull() as? FfiTimelineItem.Event
+                            if (focusedEventId != null && newest != null && newest.isOwn &&
+                                newest.sendState ==
+                                io.github.steeb_k.commune.core.FfiSendState.SENDING &&
+                                (timeline.lastOrNull() as? FfiTimelineItem.Event)?.uniqueId !=
+                                newest.uniqueId
+                            ) {
+                                jumpToLatest()
+                            }
                             timeline = items
                             timelineLoading = false
+                            // A message that was to be gone to as the room
+                            // opened — a link to it was followed — is
+                            // looked for now that there is a list to look
+                            // in.
+                            pendingJump?.let { eventId ->
+                                pendingJump = null
+                                goToEvent(eventId, room.roomId)
+                            }
                             // The SDK starts a timeline over after a gap
                             // it could not fill, and its start is unknown
                             // again; the start item is how it says so.
@@ -935,6 +966,8 @@ class CommuneState(context: Context) {
         notifier.visibleRoomId = null
         timeline = emptyList()
         typingUsers = emptyList()
+        pendingJump = null
+        closeFocus()
         closeThread()
         closeMembers()
         closePinned()
@@ -1039,19 +1072,21 @@ class CommuneState(context: Context) {
         }
     }
 
-    // Going to a message: from a search result, from the pinned list.
+    // Going to a message: from a search result, the pinned list, the quote
+    // of a reply, a link to the message.
     //
-    // The facade has no timeline focused on an event, so the message is
-    // looked for in the room's own timeline and older history is pulled in
-    // until it turns up. That reaches anything a reader could have scrolled
-    // to, and nothing else: a message very far back, or a reply inside a
-    // thread (hidden from the room's timeline), is not found, and says so.
+    // A message the room's own timeline has loaded is scrolled to there,
+    // which is the desktop's preference too (`doc/search.md`): that
+    // timeline is the one that goes on receiving. Any other is opened in a
+    // timeline of its own, focused on it — a window into the history with
+    // the message in the middle, which loads further in both directions as
+    // it is scrolled and is left by "Jump to latest".
 
-    /// The event the room's timeline is to scroll to, once it holds it.
+    /// The event the timeline on screen is to scroll to, once it holds it.
     var jumpTarget by mutableStateOf<String?>(null)
         private set
 
-    /// Whether older history is being pulled in to find a message.
+    /// Whether the timeline around a message is being fetched.
     var jumpSeeking by mutableStateOf(false)
         private set
 
@@ -1059,88 +1094,241 @@ class CommuneState(context: Context) {
     var highlightedEventId by mutableStateOf<String?>(null)
         private set
 
-    /// How many pages of history a jump may pull in before it gives up.
-    private val jumpPageLimit = 40
+    /// The message to go to once the room that was just opened has a
+    /// timeline to look for it in.
+    private var pendingJump: String? = null
+
+    /// The event the room screen's focused timeline is centered on; null
+    /// when the screen shows the room's own timeline.
+    var focusedEventId by mutableStateOf<String?>(null)
+        private set
+
+    /// The items of the focused timeline.
+    var focusItems by mutableStateOf<List<FfiTimelineItem>>(emptyList())
+        private set
+
+    /// Where the focused timeline is scrolled to; see `TimelineScroll`.
+    /// A new one with each focus, which never holds the bottom.
+    var focusScroll by mutableStateOf(TimelineScroll())
+        private set
+
+    /// The focused timeline's `paginatingOlder` and `olderExhausted`, and
+    /// the same two for its other end.
+    var paginatingFocusOlder by mutableStateOf(false)
+        private set
+    var focusOlderExhausted by mutableStateOf(false)
+        private set
+    var paginatingFocusNewer by mutableStateOf(false)
+        private set
+    var focusNewerExhausted by mutableStateOf(false)
+        private set
+
+    /// Which focus the request in flight belongs to.
+    private var focusVisit = 0
+
+    /// The call that is building the focused timeline, for Cancel.
+    private var focusJob: kotlinx.coroutines.Job? = null
+
+    /// What the room screen lists: the focused timeline while there is
+    /// one, the room's own otherwise.
+    val roomItems: List<FfiTimelineItem>
+        get() = if (focusedEventId != null) focusItems else timeline
 
     fun jumpToEvent(eventId: String) {
         val room = openRoom ?: return
         if (roomSearchOpen) closeRoomSearch()
         if (pinnedOpen) closePinned()
         if (openThreadRoot != null) closeThread()
-        seekEvent(eventId, room.roomId, roomVisit, 0)
+        if (timelineLoading) {
+            // The room has only just been opened. Its first items decide
+            // whether the message is among them.
+            pendingJump = eventId
+            return
+        }
+        goToEvent(eventId, room.roomId)
     }
 
     fun cancelJump() {
+        focusJob?.cancel()
+        focusJob = null
+        if (jumpSeeking) focusVisit++
         jumpSeeking = false
         jumpTarget = null
+        pendingJump = null
     }
 
-    private fun timelineHolds(eventId: String): Boolean =
-        timeline.any { it is FfiTimelineItem.Event && it.eventId == eventId }
+    private fun holds(items: List<FfiTimelineItem>, eventId: String): Boolean =
+        items.any { it is FfiTimelineItem.Event && it.eventId == eventId }
 
-    private fun seekEvent(eventId: String, roomId: String, visit: Int, page: Int) {
-        if (visit != roomVisit) return
-        if (timelineHolds(eventId)) {
-            jumpSeeking = false
+    private fun goToEvent(eventId: String, roomId: String) {
+        if (openRoom?.roomId != roomId) return
+        if (focusedEventId != null && holds(focusItems, eventId)) {
+            // Somewhere else in the window that is already open.
             jumpTarget = eventId
             return
         }
-        if (page > 0 && !jumpSeeking) return // Cancelled.
-        val atStart = timeline.firstOrNull() is FfiTimelineItem.TimelineStart
-        if (atStart || page >= jumpPageLimit) {
-            jumpSeeking = false
-            toast(
-                if (atStart) {
-                    "That message is not in this room's timeline. It may be in a thread."
-                } else {
-                    "That message is too far back to go to from here"
-                }
-            )
+        if (holds(timeline, eventId)) {
+            closeFocus()
+            // Let go of the bottom before the list is drawn again: a list
+            // that was holding it would go there first.
+            timelineScroll.stickToBottom = false
+            jumpTarget = eventId
             return
         }
+        openFocus(eventId, roomId)
+    }
+
+    /// Open the timeline focused on the given event in place of the
+    /// room's own. The bar over the composer says it is being fetched, and
+    /// its Cancel stops the fetch.
+    private fun openFocus(eventId: String, roomId: String) {
+        // The core keeps one focused timeline, and opening the next lets
+        // go of the last; so does this side, rather than show a list that
+        // nothing feeds while the next is fetched.
+        closeFocus()
+        focusVisit++
+        val visit = focusVisit
         jumpSeeking = true
-        // The timeline's own request for older history, if one is in
-        // flight, is waited out rather than raced.
-        if (paginatingOlder) {
-            main.postDelayed({ seekEvent(eventId, roomId, visit, page) }, 250)
-            return
+        // What the listener was given before the call returned: the first
+        // items can arrive either side of it.
+        var early: List<FfiTimelineItem>? = null
+        val listener = object : TimelineListener {
+            override fun onUpdate(items: List<FfiTimelineItem>) {
+                main.post {
+                    if (visit != focusVisit) return@post
+                    if (focusedEventId == eventId && !jumpSeeking) {
+                        focusItems = items
+                    } else {
+                        early = items
+                    }
+                }
+            }
         }
-        paginatingOlder = true
+        focusJob = viewerScope.launch {
+            val failure = try {
+                app.openFocusedTimeline(roomId, eventId, listener)
+                null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                coreMessage(e, "Could not load that message")
+            }
+            main.post {
+                if (visit != focusVisit) {
+                    // Canceled, or the room was left, while the call was
+                    // on its way back: a newer focus owns the core's slot
+                    // if there is one, and otherwise nothing should.
+                    if (focusedEventId == null && !jumpSeeking) app.clearFocusedListener()
+                    return@post
+                }
+                jumpSeeking = false
+                if (failure != null) {
+                    toast(failure)
+                    return@post
+                }
+                focusScroll = TimelineScroll().apply { stickToBottom = false }
+                paginatingFocusOlder = false
+                focusOlderExhausted = false
+                paginatingFocusNewer = false
+                focusNewerExhausted = false
+                focusItems = early ?: emptyList()
+                focusedEventId = eventId
+                jumpTarget = eventId
+                clearSelection()
+            }
+        }
+    }
+
+    /// Leave the focused timeline for the room's own: what "Jump to
+    /// latest" does from inside one, and what sending a message does,
+    /// since the message lands at the bottom of the room.
+    fun closeFocus() {
+        focusJob?.cancel()
+        focusJob = null
+        focusVisit++
+        jumpSeeking = false
+        if (focusedEventId == null) return
+        focusedEventId = null
+        focusItems = emptyList()
+        jumpTarget = null
+        paginatingFocusOlder = false
+        paginatingFocusNewer = false
+        app.clearFocusedListener()
+        clearSelection()
+    }
+
+    /// What Back does in the focused timeline: leave it for the room's own,
+    /// which is where it was before the message was gone to. False when
+    /// there was no focused timeline to leave.
+    fun leaveFocus(): Boolean {
+        if (focusedEventId == null) return false
+        closeFocus()
+        markReadIfActive()
+        return true
+    }
+
+    /// Back to the newest message of the room from the focused timeline.
+    fun jumpToLatest() {
+        closeFocus()
+        timelineScroll.stickToBottom = true
+        markReadIfActive()
+    }
+
+    /// Pull one more page into the focused timeline, at its start or at
+    /// its end.
+    fun paginateFocus(newer: Boolean) {
+        val room = openRoom ?: return
+        val eventId = focusedEventId ?: return
+        if (newer) {
+            if (paginatingFocusNewer || focusNewerExhausted) return
+            paginatingFocusNewer = true
+        } else {
+            if (paginatingFocusOlder || focusOlderExhausted) return
+            paginatingFocusOlder = true
+        }
+        val visit = focusVisit
         thread {
             val outcome = try {
-                runBlocking { app.paginateBackwards(roomId) }
+                runBlocking {
+                    if (newer) {
+                        app.paginateFocusedForwards(room.roomId, eventId)
+                    } else {
+                        app.paginateFocusedBackwards(room.roomId, eventId)
+                    }
+                }
             } catch (_: Exception) {
                 FfiPagination.FAILED
             }
-            // The page reaches the listener on its own path; a moment is
-            // given for it to land before the list is looked through again.
-            main.postDelayed({
-                if (visit != roomVisit) return@postDelayed
-                paginatingOlder = false
+            main.post {
+                if (visit != focusVisit) return@post
+                if (newer) paginatingFocusNewer = false else paginatingFocusOlder = false
                 when (outcome) {
+                    FfiPagination.MORE -> {}
+                    // The end of the history in the direction asked.
+                    FfiPagination.REACHED_START ->
+                        if (newer) focusNewerExhausted = true else focusOlderExhausted = true
                     FfiPagination.FAILED -> {
-                        if (jumpSeeking) {
-                            jumpSeeking = false
-                            toast("Could not load the history to find that message")
-                        }
+                        // Not again at once, as `paginateOlder()`.
+                        if (newer) focusNewerExhausted = true else focusOlderExhausted = true
+                        main.postDelayed({
+                            if (visit == focusVisit) {
+                                if (newer) {
+                                    focusNewerExhausted = false
+                                } else {
+                                    focusOlderExhausted = false
+                                }
+                            }
+                        }, 5_000)
                     }
-                    FfiPagination.REACHED_START -> {
-                        olderExhausted = true
-                        if (timelineHolds(eventId)) {
-                            jumpSeeking = false
-                            jumpTarget = eventId
-                        } else if (jumpSeeking) {
-                            jumpSeeking = false
-                            toast(
-                                "That message is not in this room's timeline. " +
-                                    "It may be in a thread."
-                            )
-                        }
-                    }
-                    FfiPagination.MORE -> seekEvent(eventId, roomId, visit, page + 1)
                 }
-            }, 200)
+            }
         }
+    }
+
+    /// The timeline on screen will not be showing the message it was
+    /// asked to scroll to.
+    fun jumpMissed(eventId: String) {
+        if (jumpTarget == eventId) jumpTarget = null
     }
 
     /// The timeline scrolled to the message it was asked to: highlight it
@@ -1453,7 +1641,7 @@ class CommuneState(context: Context) {
     }
 
     /// The selected events, in timeline order.
-    fun selectedEvents(): List<FfiTimelineItem.Event> = timeline
+    fun selectedEvents(): List<FfiTimelineItem.Event> = roomItems
         .filterIsInstance<FfiTimelineItem.Event>()
         .filter { it.uniqueId in selectedIds }
 
@@ -2986,7 +3174,7 @@ class CommuneState(context: Context) {
         val list = when {
             openThreadRoot != null -> threadItems
             pinnedOpen -> pinnedItems
-            else -> timeline
+            else -> roomItems
         }
         return list.firstOrNull {
             it is FfiTimelineItem.Event && it.uniqueId == event.uniqueId
@@ -3391,7 +3579,16 @@ class CommuneState(context: Context) {
                 closeExplore()
                 closeAccountSwitcher()
                 pendingLink = null
-                openRoom(room)
+                val eventId = link.eventId
+                if (eventId == null) {
+                    openRoom(room)
+                } else {
+                    // A link to a message: the room it is in, at the
+                    // message. The room that is already open is not opened
+                    // again, which would put its timeline back at the end.
+                    if (openRoom?.roomId != room.roomId) openRoom(room)
+                    jumpToEvent(eventId)
+                }
                 return true
             }
         }
@@ -4202,6 +4399,29 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// Fetch the file of a message some list shows, streamed to the cache.
+    ///
+    /// By its unique ID first, which the core takes back to the timeline
+    /// that drew it — the room's, a thread's, the pinned messages' or the
+    /// one focused on a message — and where an encrypted file comes with
+    /// its keys at no cost. That timeline can be gone by the time the file
+    /// is asked for: a viewer outlives the list it was opened from. The
+    /// message is then fetched by its event ID, from the event cache or
+    /// the homeserver.
+    private suspend fun fetchEventMedia(
+        roomId: String,
+        event: FfiTimelineItem.Event,
+        listener: io.github.steeb_k.commune.core.MediaProgressListener?,
+    ): io.github.steeb_k.commune.core.FfiMediaFetch {
+        val fetched = app.fetchTimelineMediaStreamed(roomId, event.uniqueId, listener)
+        val eventId = event.eventId
+        return if (fetched is io.github.steeb_k.commune.core.FfiMediaFetch.Gone && eventId != null) {
+            app.fetchHistoryMediaStreamed(roomId, eventId, listener)
+        } else {
+            fetched
+        }
+    }
+
     /// The viewer page of one media event of the timeline.
     private fun timelinePage(roomId: String, event: FfiTimelineItem.Event): ViewerPage {
         val media = event.kind as? FfiEventKind.Media
@@ -4228,7 +4448,7 @@ class CommuneState(context: Context) {
             },
         ) {
             mediaLoad {
-                app.fetchTimelineMediaStreamed(roomId, uniqueId, viewerProgressListener(uniqueId))
+                fetchEventMedia(roomId, event, viewerProgressListener(uniqueId))
             }
         }
     }
@@ -4286,15 +4506,27 @@ class CommuneState(context: Context) {
     /// got. It calls from a thread of its own, about a hundred times for a
     /// file of any size; a call that arrives after the page's fetch was
     /// stopped is dropped.
+    ///
+    /// The first call says where the fetch begins, which is not zero when
+    /// the core goes on from what an earlier fetch of the same file left
+    /// on the device (doc/media-saving.md, "Resuming a download").
     private fun viewerProgressListener(
         key: String,
     ) = object : io.github.steeb_k.commune.core.MediaProgressListener {
         private val generation = viewerGeneration
 
+        @Volatile
+        private var begin: Long? = null
+
         override fun onProgress(received: ULong, total: ULong?) {
+            val start = begin ?: received.toLong().also { begin = it }
+            // A file that was already whole on the device begins at its
+            // end, and resumed nothing anybody would wait for.
+            val resumedFrom = if (total != null && start >= total.toLong()) 0 else start
             main.post {
                 if (generation == viewerGeneration && viewerLoads[key] == MediaLoad.Loading) {
-                    viewerProgress[key] = MediaProgress(received.toLong(), total?.toLong())
+                    viewerProgress[key] =
+                        MediaProgress(received.toLong(), total?.toLong(), resumedFrom)
                 }
             }
         }
@@ -4418,7 +4650,7 @@ class CommuneState(context: Context) {
         viewerScope.launch {
             // Streamed to the cache rather than held in memory first; the
             // bubble shows a spinner, so nobody is told how far it has got.
-            val load = mediaLoad { app.fetchTimelineMediaStreamed(roomId, uniqueId, null) }
+            val load = mediaLoad { fetchEventMedia(roomId, event, null) }
             val problem = when (load) {
                 is MediaLoad.Ready -> MediaFiles.view(appContext, load.path, mediaFileName(event), mime)
                 is MediaLoad.Failed ->

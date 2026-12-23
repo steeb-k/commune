@@ -630,7 +630,9 @@ private fun CommuneApp(state: CommuneState) {
                 BackHandler { state.closeThread() }
                 ThreadScreen(state, room)
             } else {
-                BackHandler { state.closeRoom() }
+                // Out of the history around a message first, to where the
+                // room was before it was gone to; then out of the room.
+                BackHandler { if (!state.leaveFocus()) state.closeRoom() }
                 RoomScreen(state, room)
             }
         }

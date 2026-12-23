@@ -462,8 +462,9 @@ has left); every word of the term is marked in the body; "No messages found
 for …" is told apart from "nothing searched yet" and from a failure; and a
 result opens the room at its message through `CommuneState.jumpToEvent()`.
 
-That jump stays in the live timeline and pulls older history in until the
-message is there — the first half of `focus_on_event()` above, without the
-second: the facade exports no focused timeline, so a hit further back than
-forty pages, or inside a thread, is reported and not reached.
+That jump is both halves of `focus_on_event()` above: the live timeline
+when it holds the message, and otherwise a timeline focused on it, which the
+facade exports as `open_focused_timeline()` with pagination both ways. It
+used to be the first half alone, with forty pages of history pulled in to
+look for the message and a toast when that was not enough.
 `doc/android-room-screen.md`, "Going to a message", has the mechanism.

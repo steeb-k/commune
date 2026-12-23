@@ -467,11 +467,68 @@ Decisions:
   of the core, and `CommuneState` posts to the main thread and drops a report
   whose viewer has gone.
 
-Not done: a download that was cut off starts again from nothing. Resuming
-would need a `Range` request and, for an encrypted file, the cipher and the
-hash carried across — the SDK's decryptor cannot be started in the middle.
-Saving a room (`fetch_media_for_export`) and the bubbles' small copies
-(`get_media_file`) still fetch through the SDK into memory.
+**A download that stops short is resumed, where the homeserver serves
+ranges.** Third round, also 22 December 2026, also never seen on a screen.
+The design is in `doc/media-saving.md`, "Resuming a download, and a save that
+streams", because the save of a room moved onto the same fetch in the same
+round; what it changes in the list above:
+
+* The partial file is `<key>.partial-resume`, with a `.meta` beside it, and
+  holds what the homeserver sent as it came. **An encrypted file is no longer
+  decrypted as it streams**: it is decrypted from the partial file in a
+  second pass once that is whole, by the same `AttachmentDecryptor` through
+  the same `ChunkFeed`, and the hash is checked there over all of it.
+* **Dropping the call no longer leaves nothing.** A fetch that fails, stalls
+  or is canceled keeps its partial file for a day when the homeserver said
+  `Accept-Ranges: bytes`, and the next fetch asks for the rest with `Range`.
+  Against a homeserver that does not — stock Synapse — the file is removed as
+  before and the next fetch starts from zero.
+* **The first progress report is not always zero.** It is the offset the
+  fetch resumes from. `viewerProgressListener` remembers it as
+  `MediaProgress.resumedFrom`, and `LoadingNotice` then says "Resuming · 31.0
+  of 58.0 MB" over a bar that begins part full. Nothing else in the viewer
+  changed: Try Again on a failed page and Play after a Cancel were already
+  the same call, and it is that call that resumes.
+* After the last byte of an encrypted file there is a pause with the bar
+  full while the file is decrypted. It is not new work — the same bytes went
+  through the same decryptor before, during the download — but it is now all
+  at the end. For the 50 MiB file below it was about 3.4 s in an unoptimized
+  build on the development machine; a release build on a phone has not been
+  timed.
+
+Measured on 22 December 2026 with the ignored test
+`resumed_fetch_against_a_homeserver`, a 52,428,800-byte file, and a proxy in
+front of the test Synapse that throttles and adds range support (Synapse has
+none):
+
+* Plain, at 8 MB/s, the proxy killed after 3 s: the fetch failed with
+  22,000,000 bytes in `.partial-resume`. With the proxy back, the next fetch
+  sent `Range: bytes=22000000-` with `If-Range`, was answered `206`, reported
+  progress first at (22,000,000 of 52,428,800) and finished in 4.0 s instead
+  of 6.9 s. The SHA-256 of the file equals that of an unthrottled fetch
+  straight from Synapse and of the file that was uploaded.
+* Encrypted, the proxy killed twice (at 21,600,000 and 36,400,000 bytes): two
+  `206` answers, progress resuming at each offset, and the decrypted file's
+  SHA-256 equals the plaintext's.
+* The test process killed outright (`SIGKILL`) at 21,927,415 bytes: the next
+  process resumed from exactly there, same SHA-256.
+* The proxy restarted with another `ETag` for the same file: `If-Range` did
+  not match, the answer was `200`, the fetch began again at zero and the
+  file is right.
+* The proxy with range support off, which is Synapse: the failed fetch left
+  nothing in the directory and the next began at zero.
+* The same kill and resume through `fetch_media_for_export`, encrypted: one
+  `206`, the right SHA-256, the file under `media-export/`.
+* Peak resident memory of the test process fetching the 50 MiB file straight
+  from Synapse: 33 to 35 MiB, plain or encrypted, viewer or export — the
+  file is not in it.
+
+Not measured: anything on a device, a real homeserver that serves ranges, a
+file larger than 50 MiB, and the bounds on a directory that really holds a
+gibibyte of partial files (unit tests only).
+
+Not done: the bubbles' small copies (`get_media_file`) still fetch through
+the SDK into memory.
 
 **The viewer has a bar.** Back, the file name, "3 of 12 · alice · 22 Dec 2026,
 14:03", save and share. It is up when the viewer opens; a single tap puts it
@@ -538,17 +595,10 @@ What each entry asks before it is offered:
 * _Reply_, _Reply in Thread_, _Select_ — the room only. A thread's composer
   sends into the thread and has no reply of its own; selection is the room's
   bar.
-* _Save_ — the room only. `get_timeline_media()` finds an item by its unique
-  ID in the room's live timeline, and an item of a thread or of the pinned
-  list has a different one there. By the same reading, **pictures, videos,
-  files and voice messages inside a thread or the pinned list cannot be
-  fetched reliably** — the ID is not found, or is some other message's.
-  Found by reading the code while wiring the sheet, not seen on a device and
-  not fixed here: it wants the media calls to take the timeline they are
-  asked about, which is the facade's media half and somebody else's change
-  in flight. _Properties_ has the same
-  root (`event_source()` reads the live timeline) and says "not available"
-  for a threaded reply.
+* _Save_ — any media message that is not a sticker, in all three places. It
+  was the room's alone while the facade looked every item up in the room's
+  live timeline; "An item belongs to its timeline" below is what changed.
+  _Properties_ had the same root and now finds a threaded reply.
 * _Show in Room_ — the pinned list only; the same jump a tap makes.
 * _Try Sending Again_ and _Discard_ — a local echo; the first once it has
   failed (`doc/failed-sends.md`).
@@ -659,18 +709,119 @@ code block has a copy button in its corner (`RichText.kt`).
 
 ### Going to a message
 
-A search result, a tap on a pinned message and _Show in Room_ all call
-`CommuneState.jumpToEvent()`. **The facade has no timeline focused on an
-event** — `Room::focused_timeline()` exists in the core and nothing exports
-it — so the message is looked for in the room's own timeline and older
-history is pulled in, up to forty pages, until it turns up; a bar over the
-composer says "Looking for the message…" with a Cancel. The timeline then
-scrolls it a third of the way down, lets go of the bottom, and tints it for
-three seconds. This is the desktop's preference for the live timeline
-(`doc/search.md`) without its fallback: a message further back than forty
-pages, or a reply inside a thread — hidden from the room's timeline — is not
-reached, and a toast says which. The fallback wants a focused-timeline
-listener on the facade with pagination both ways.
+A search result, a tap on a pinned message, _Show in Room_, a tap on the
+quote of a reply and a link to a message all call
+`CommuneState.jumpToEvent()`. It does what the desktop's `focus_on_event()`
+does (`doc/search.md`, "A focused timeline is the last resort, not the
+first"):
+
+* A message the room's own timeline has loaded is scrolled to there — a
+  third of the way down, the bottom let go of, tinted for three seconds.
+  That timeline is the one that goes on receiving.
+* Any other message opens **a timeline focused on it**, in place of the
+  room's own list: `open_focused_timeline()` on the facade, which is
+  `Room::focused_timeline()` in the core and `TimelineFocus::Event` in the
+  SDK. While it is fetched a bar over the composer says "Looking for the
+  message…" with a Cancel, which cancels the call. The list then shows the
+  message and some ten either side of it, scrolls to it and tints it, loads
+  further back as the top nears and further forward as the bottom does
+  (`paginate_focused_backwards()`, `paginate_focused_forwards()`), and keeps
+  a "Jump to latest" button in its corner, which is `jumpToLatest()`: the
+  focused timeline is let go of and the room's own comes back, at its newest
+  message.
+
+It used to stay in the room's timeline and pull history in, forty pages of
+twenty at the most, so anything more than eight hundred events back was
+"too far back to go to from here", and a reply inside a thread — hidden from
+the room's timeline — was never found. Neither limit is left: nothing is
+paged through to find a message any more.
+
+What is true of the focused view, each a decision:
+
+* **Back leaves it before it leaves the room** (`leaveFocus()`), the
+  system's and the header's alike, and lands where the room's own list was
+  before the message was gone to — that list's scroll state was never
+  touched. "Jump to latest" is the other way out, and goes to the bottom.
+* **It never receives.** The SDK does not feed such a timeline from sync,
+  even once it has been paged to the newest event. The room's own timeline
+  goes on being fed underneath, and is where "Jump to latest" lands.
+* **Nothing is marked read from it.** `roomHistoryActive()` is false while
+  it is open: what arrives at the bottom of the room is not on the display.
+* **Sending leaves it.** The live listener sees our own echo arrive at the
+  bottom of the room and calls `jumpToLatest()`, whatever was sent — text,
+  a file, a voice message. An edit sends nothing new and stays.
+* **A room that has only just been opened waits for its first items**
+  (`pendingJump`) before it decides, so a link to a recent message does not
+  build a focused timeline for something the room was about to show.
+* **A target inside a thread opens that thread's events, in the room
+  screen.** The core asks the SDK for `TimelineEventFocusThreadMode::
+  Automatic`, as the desktop does, and the SDK then builds the timeline from
+  the thread alone. The composer under it still sends to the room. Opening
+  the thread screen instead would be better and wants the item to say which
+  thread it is in, which `FfiTimelineItem` does not.
+* **The quote of a reply is a button only in the room's lists** — the live
+  one and the focused one. In a thread and in the pinned list the room is
+  underneath, and going there would close them.
+* One focused timeline at a time, as one thread: the facade's slot is
+  `open_focus`, and opening the next lets go of the last.
+
+`FfiPagination::ReachedStart` from `paginate_focused_forwards()` means the
+other end — the newest event is loaded. The enum was not given a fourth case
+for one caller.
+
+### An item belongs to its timeline
+
+Everything that crosses the FFI with a `unique_id` — `get_timeline_media()`
+and its `_thumbnail` and `_preview`, `fetch_timeline_media()`,
+`fetch_timeline_media_streamed()`, `discard_local_echo()` — looked the item
+up in `room.live_timeline()`, whichever list had drawn it. The SDK numbers
+the items of every timeline from zero, so the ID of a picture in a thread or
+in the pinned list was, in the room's timeline, some other message or
+nothing: the wrong picture opened, or none did.
+
+Two changes, both in the core:
+
+* **A timeline that is not the live one prefixes its IDs**
+  (`Timeline::with_focus()`, through the SDK's `with_internal_id_prefix()`):
+  `t`, `p` or `f` for a thread, the pinned events or a focus, then a number
+  that is different for every timeline made, then a dash — `t7-3`. The live
+  timeline's stay bare numbers. `Timeline::owns_item()` says whether an ID
+  is one of its own. The number is there so that the next thread opened does
+  not hand out the IDs of the last one, which the Kotlin lists key their
+  remembered pictures on. The GTK application compares these IDs for
+  equality within one timeline and nothing else, so it does not notice.
+* **The facade takes an ID back to its timeline** (`timeline_of_item()`):
+  the open thread's, the open focus's or the pinned list's when the ID is
+  theirs, the room's otherwise. The pinned listener therefore keeps its
+  timeline now (`open_pinned`), as the thread's always has — it used to make
+  one inside its task and nothing else could reach it.
+
+By event ID rather than unique ID, `event_source()` and `toggle_reaction()`
+ask each open timeline whether it holds the event (`timeline_holding()`),
+the room's first. `event_source()` then falls back to `Room::event()` — the
+event cache, else the homeserver — so _Properties_ answers for an event no
+list has loaded.
+
+A viewer outlives the list it was opened from only in theory — the thread
+stays open under it — but the fetch does not rely on that:
+`CommuneState.fetchEventMedia()` asks by unique ID and, on "gone", asks
+again by event ID through `fetch_history_media_streamed()`. A file that is
+really gone costs one more request to be told so twice.
+
+**What was run, and what was not.** Both halves were driven through the
+facade on 22 December 2026 by a throwaway program against the local Synapse
+(`doc/testing.md`): a room with a picture, a thread holding another, a
+pinned third and a target message, then a thousand messages after them — past
+the old forty-page limit — and a fresh login, so that the live timeline held
+the newest ten events and none of those. `open_focused_timeline()` returned
+in about half a second with the target in its items; pagination went forward
+a batch and back to the start of the room; the three pictures were fetched
+through the focused, thread and pinned timelines' own IDs (`f0-2`, `t1-4`,
+`p2-0`) with the right byte counts; `event_source()` answered for all of
+them, and for the threaded one with nothing open; an event ID that does not
+exist came back as "Could not load that message". Nothing of the Kotlin half
+has been seen on a screen: `doc/eyeball-android.md`, "Search and going to a
+message" and "Media outside the room's own list".
 
 ### Shields
 

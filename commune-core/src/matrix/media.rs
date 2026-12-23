@@ -11,9 +11,12 @@
 //! whatever it finds: a process killed halfway through a write must not leave
 //! half a file under the name the next caller looks for.
 //!
-//! [`fetch_media_file_streamed()`] is the one path that does not hold the whole
-//! media in memory first: it reads the homeserver's answer a piece at a time,
-//! decrypting as it goes, and says how far it has got.
+//! [`fetch_media_file_streamed()`] is the path that does not hold the whole
+//! media in memory first: it reads the homeserver's answer a piece at a time
+//! and says how far it has got. Its partial file ([`ResumablePartial`]) is
+//! the one kind that is meant to outlive a fetch that stopped short, so that
+//! the next fetch of the same media asks for the rest only.
+//! [`fetch_media_for_export()`] goes the same way into another directory.
 
 use std::{
     io::Read,
@@ -500,30 +503,432 @@ async fn write_whole_file(dir: &Path, file_name: &str, bytes: Vec<u8>) -> std::i
     Ok(path)
 }
 
-/// Remove the partial files in `dir` that were last written longer ago than
-/// `older_than`, returning how many went.
+/// What ends the name of a partial file that a later fetch may pick up where
+/// an earlier one stopped; see [`ResumablePartial`].
+const RESUME_SUFFIX: &str = ".partial-resume";
+
+/// What ends the name of the file beside a resumable partial file that says
+/// what the partial file is a part of; see [`ResumeMeta`].
+const RESUME_META_SUFFIX: &str = ".partial-resume.meta";
+
+/// What the homeserver said about a media when the fetch of it began, kept
+/// beside the partial file so that a later fetch can tell whether what it is
+/// offered now is the rest of the same bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ResumeMeta {
+    /// How many bytes the whole is, if the homeserver said.
+    total: Option<u64>,
+    /// The `ETag` of the answer.
+    etag: Option<String>,
+    /// The `Last-Modified` of the answer.
+    last_modified: Option<String>,
+}
+
+impl ResumeMeta {
+    /// What to send as `If-Range`, so that a homeserver whose file changed
+    /// answers with the whole of the new one rather than a part of it.
+    ///
+    /// Only a strong entity tag or a date may go there. Synapse's `ETag: 1`
+    /// is neither, and a homeserver that sends nothing usable is checked by
+    /// the total alone — and by the hash, for an encrypted media.
+    fn if_range(&self) -> Option<&str> {
+        self.etag
+            .as_deref()
+            .filter(|etag| etag.len() >= 2 && etag.starts_with('"') && etag.ends_with('"'))
+            .or(self.last_modified.as_deref())
+    }
+}
+
+/// The parts of a `Content-Range` header of the form `bytes 5-9/10`: the
+/// first byte, the last byte, and the size of the whole unless it is `*`.
+fn parse_content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
+    let (range, whole) = value.trim().strip_prefix("bytes ")?.split_once('/')?;
+    let (first, last) = range.trim().split_once('-')?;
+    let first = first.trim().parse().ok()?;
+    let last = last.trim().parse().ok()?;
+    let whole = match whole.trim() {
+        "*" => None,
+        size => Some(size.parse().ok()?),
+    };
+
+    (first <= last && whole.is_none_or(|whole| last < whole)).then_some((first, last, whole))
+}
+
+/// Whether a `206 Partial Content` answer is the rest of the media that
+/// `have` bytes of are on the disk, described by `meta`. If it is, the
+/// description to go on with, which has the size of the whole when the
+/// answer is the first to say it.
 ///
-/// A [`PartialFile`] removes itself, except when the process is killed
-/// first; this is for those. The age is what keeps it away from a file
-/// another fetch is writing right now.
-fn sweep_stale_partials(dir: &Path, older_than: Duration) -> usize {
+/// Anything that does not add up — a range that starts elsewhere, another
+/// total, another entity tag — is a reason to start again from nothing
+/// rather than to stitch two things together.
+fn check_range_answer(
+    have: u64,
+    meta: &ResumeMeta,
+    content_range: Option<&str>,
+    etag: Option<&str>,
+) -> Option<ResumeMeta> {
+    let (first, _, whole) = parse_content_range(content_range?)?;
+
+    if first != have {
+        return None;
+    }
+    if let (Some(before), Some(now)) = (meta.total, whole)
+        && before != now
+    {
+        return None;
+    }
+    if let (Some(before), Some(now)) = (meta.etag.as_deref(), etag)
+        && before != now
+    {
+        return None;
+    }
+
+    Some(ResumeMeta {
+        total: whole.or(meta.total),
+        ..meta.clone()
+    })
+}
+
+/// The resumable partial files that fetches of this process are writing.
+fn claimed_partials() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<PathBuf>> {
+    static CLAIMED: Mutex<std::collections::BTreeSet<PathBuf>> =
+        Mutex::new(std::collections::BTreeSet::new());
+
+    CLAIMED.lock().expect("mutex is not poisoned")
+}
+
+/// What becomes of a [`ResumablePartial`] when it is dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartialFate {
+    /// It stays, for a later fetch to go on from, unless it is empty.
+    Keep,
+    /// It is removed.
+    Remove,
+    /// It is not this fetch's to touch anymore.
+    Leave,
+}
+
+/// What a streamed fetch writes the homeserver's answer to, as it came —
+/// still encrypted, for an encrypted media — before the result is moved
+/// under the name the media is looked for by.
+///
+/// Unlike a [`PartialFile`] it has a name a later fetch of the same media
+/// finds again, and it outlives a fetch that failed or was dropped: that is
+/// what a download resumes from. [`ResumeMeta`] is kept in a file beside it.
+///
+/// Only one fetch may write one at a time. Within the process that is a
+/// registry; across processes it is an advisory lock on the file, on the
+/// platforms where the standard library has one (not Android, where the
+/// application is a single process). A fetch that finds the file taken gets
+/// a file of its own that resumes nothing and is removed when it is dropped.
+struct ResumablePartial {
+    /// Where the answer is written.
+    path: PathBuf,
+    /// Where what is known about the answer is written.
+    meta_path: PathBuf,
+    /// The handle that holds the lock on the file.
+    lock: Option<std::fs::File>,
+    /// Whether this is the file a later fetch finds, rather than one of this
+    /// fetch's own.
+    resumable: bool,
+    /// What happens to the file when this is dropped.
+    fate: PartialFate,
+}
+
+impl ResumablePartial {
+    /// The partial file of `file_name` in `dir`, with whatever an earlier
+    /// fetch left in it — or a new one of this fetch's own when another
+    /// fetch is writing that one.
+    ///
+    /// This touches the disk without yielding; call it where blocking is
+    /// allowed.
+    fn claim(dir: &Path, file_name: &str) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+
+        let path = dir.join(format!("{file_name}{RESUME_SUFFIX}"));
+        let meta_path = dir.join(format!("{file_name}{RESUME_META_SUFFIX}"));
+
+        if !claimed_partials().insert(path.clone()) {
+            return Ok(Self::unshared(dir, file_name));
+        }
+        // From here on dropping `this` gives the claim back.
+        let mut this = Self {
+            path,
+            meta_path,
+            lock: None,
+            resumable: true,
+            fate: PartialFate::Leave,
+        };
+
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&this.path)?;
+        if matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+            // Another process is writing it. It is theirs.
+            return Ok(Self::unshared(dir, file_name));
+        }
+
+        this.lock = Some(file);
+        this.fate = PartialFate::Keep;
+        Ok(this)
+    }
+
+    /// A partial file no other fetch shares and no later fetch finds.
+    fn unshared(dir: &Path, file_name: &str) -> Self {
+        let path = PartialFile::new(dir, file_name).path().to_owned();
+
+        Self {
+            meta_path: path.clone(),
+            path,
+            lock: None,
+            resumable: false,
+            fate: PartialFate::Remove,
+        }
+    }
+
+    /// Where the answer is written.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// How much of the media an earlier fetch left here, and what the
+    /// homeserver had said about it then.
+    ///
+    /// `None` when there is nothing to go on from: no bytes, no readable
+    /// description of them, or more bytes than the whole was said to be.
+    fn stored(&self) -> Option<(u64, ResumeMeta)> {
+        if !self.resumable {
+            return None;
+        }
+
+        let have = std::fs::metadata(&self.path).ok()?.len();
+        if have == 0 {
+            return None;
+        }
+        let meta: ResumeMeta =
+            serde_json::from_slice(&std::fs::read(&self.meta_path).ok()?).ok()?;
+        if meta.total.is_some_and(|total| have > total) {
+            return None;
+        }
+
+        Some((have, meta))
+    }
+
+    /// Whether what is written is kept when a fetch stops short. A file
+    /// that resumes nothing never is.
+    fn keep_unfinished(&mut self, keep: bool) {
+        if !keep || !self.resumable {
+            self.fate = PartialFate::Remove;
+        } else {
+            self.fate = PartialFate::Keep;
+        }
+    }
+
+    /// Open the file for writing the answer described by `meta` from
+    /// `offset` on, which is either what [`stored()`](Self::stored) said is
+    /// there or zero.
+    ///
+    /// Starting from zero starts a new file rather than emptying the old
+    /// one: a write of a fetch that was dropped a moment ago may still be
+    /// on its way to the disk, and it must not land in what replaces it.
+    fn begin(&mut self, offset: u64, meta: &ResumeMeta) -> std::io::Result<tokio::fs::File> {
+        use std::io::Seek;
+
+        if offset == 0 || self.lock.is_none() {
+            self.lock = None;
+            let _ = std::fs::remove_file(&self.path);
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&self.path)?;
+            // Nobody else can hold the lock of a file that did not exist.
+            let _ = file.try_lock();
+            self.lock = Some(file);
+        }
+        self.write_meta(meta)?;
+
+        let mut file = self
+            .lock
+            .as_ref()
+            .expect("the file was opened above")
+            .try_clone()?;
+        file.seek(std::io::SeekFrom::Start(offset))?;
+
+        Ok(tokio::fs::File::from_std(file))
+    }
+
+    /// Write down what is known about the answer.
+    fn write_meta(&self, meta: &ResumeMeta) -> std::io::Result<()> {
+        if !self.resumable {
+            return Ok(());
+        }
+
+        std::fs::write(&self.meta_path, serde_json::to_vec(meta)?)
+    }
+
+    /// Remove the file, which is of no use to a later fetch.
+    fn discard(mut self) {
+        self.fate = PartialFate::Remove;
+    }
+
+    /// Rename the file onto `destination`. If that fails the file is removed.
+    async fn commit(mut self, destination: &Path) -> std::io::Result<()> {
+        self.fate = PartialFate::Remove;
+        // Not every platform renames a file that is open.
+        self.lock = None;
+        tokio::fs::rename(&self.path, destination).await?;
+        Ok(())
+    }
+}
+
+impl Drop for ResumablePartial {
+    fn drop(&mut self) {
+        self.lock = None;
+
+        let keep = match self.fate {
+            PartialFate::Keep => {
+                std::fs::metadata(&self.path).is_ok_and(|metadata| metadata.len() > 0)
+            }
+            PartialFate::Remove => false,
+            PartialFate::Leave => true,
+        };
+        if !keep {
+            // Either may not be there, which is as good as removed.
+            let _ = std::fs::remove_file(&self.path);
+            if self.resumable {
+                let _ = std::fs::remove_file(&self.meta_path);
+            }
+        }
+
+        if !self.resumable {
+            return;
+        }
+        claimed_partials().remove(&self.path);
+
+        if keep
+            && self.fate == PartialFate::Keep
+            && let Some(dir) = self.path.parent()
+        {
+            // One more partial file is kept than before: see that they are
+            // still within their bounds.
+            let dir = dir.to_owned();
+            let tidy = move || {
+                tidy_partials(&dir, STALE_PARTIAL_AGE, PARTIAL_STORE_LIMIT);
+            };
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn_blocking(tidy);
+            } else {
+                tidy();
+            }
+        }
+    }
+}
+
+/// Remove the partial file at `path`, and the file beside it if it is a
+/// resumable one, unless a fetch is writing it. Returns whether it went.
+fn remove_partial(path: &Path) -> bool {
+    let is_resumable = path.to_string_lossy().ends_with(RESUME_SUFFIX);
+
+    // Held across the removal, so that no fetch of this process claims the
+    // file between the look and the removal.
+    let claimed = claimed_partials();
+    if claimed.contains(path) {
+        return false;
+    }
+    if is_resumable
+        && let Ok(file) = std::fs::File::open(path)
+        && matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    {
+        // A fetch of another process is writing it.
+        return false;
+    }
+
+    let removed = std::fs::remove_file(path).is_ok();
+    if is_resumable {
+        let mut meta_path = path.as_os_str().to_owned();
+        meta_path.push(".meta");
+        let _ = std::fs::remove_file(meta_path);
+    }
+
+    removed
+}
+
+/// Keep the partial files in `dir` within their bounds, returning how many
+/// were removed:
+///
+/// * One that was last written longer ago than `max_age` goes. A
+///   [`PartialFile`] removes itself, except when the process is killed first,
+///   and a [`ResumablePartial`] is only worth keeping for as long as somebody
+///   may still ask for the media again.
+/// * The resumable ones together take no more than `max_total` bytes: the ones
+///   written longest ago go first. The newest always stays, whatever its size,
+///   because it is the one most likely to be asked for again.
+///
+/// One that a fetch is writing right now is left alone — by its age if it
+/// is a [`PartialFile`], and because it is claimed if it is resumable.
+fn tidy_partials(dir: &Path, max_age: Duration, max_total: u64) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
 
-    entries
+    // The path, the size and the age of each partial file.
+    let partials: Vec<_> = entries
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name().to_string_lossy().contains(PARTIAL_MARKER))
-        .filter(|entry| {
-            entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age >= older_than)
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            let age = metadata.modified().ok()?.elapsed().unwrap_or_default();
+            Some((entry.path(), metadata.len(), age))
         })
-        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
-        .count()
+        .collect();
+
+    let mut removed = 0;
+    let mut resumable = Vec::new();
+
+    for (path, len, age) in partials {
+        let name = path.to_string_lossy();
+
+        if let Some(data_path) = name.strip_suffix(".meta")
+            && data_path.ends_with(RESUME_SUFFIX)
+            && Path::new(data_path).exists()
+        {
+            // It shares the fate of the file it describes.
+            continue;
+        }
+
+        if age >= max_age {
+            if remove_partial(&path) {
+                removed += 1;
+            }
+        } else if name.ends_with(RESUME_SUFFIX) {
+            resumable.push((age, len, path.clone()));
+        }
+    }
+
+    // The newest first.
+    resumable.sort();
+    let mut kept = None::<u64>;
+    for (_, len, path) in resumable {
+        if claimed_partials().contains(&path) {
+            // Being written: neither counted nor removed.
+            continue;
+        }
+        match kept {
+            Some(bytes) if bytes.saturating_add(len) > max_total => {
+                if remove_partial(&path) {
+                    removed += 1;
+                }
+            }
+            _ => kept = Some(kept.unwrap_or_default().saturating_add(len)),
+        }
+    }
+
+    removed
 }
 
 /// Something that wants to know how far a streamed fetch has got.
@@ -532,7 +937,9 @@ pub trait MediaProgress: Send + Sync {
     /// how many there would be.
     ///
     /// Called from the task doing the fetch, between two pieces: it must
-    /// not block. The first call says zero and the last says the whole.
+    /// not block. The first call says what an earlier fetch of the same
+    /// media had already brought in — zero, unless this one resumes it —
+    /// and the last says the whole.
     fn progress(&self, received: u64, total: Option<u64>);
 }
 
@@ -560,11 +967,18 @@ impl ProgressMeter {
     /// The step when the size is not known.
     const UNKNOWN_STEP: u64 = 256 * 1024;
 
+    #[cfg(test)]
     fn new(total: Option<u64>) -> Self {
+        Self::resumed(0, total)
+    }
+
+    /// A meter for a fetch that begins with `offset` bytes already there
+    /// from an earlier one, out of `total`.
+    fn resumed(offset: u64, total: Option<u64>) -> Self {
         Self {
-            received: 0,
+            received: offset,
             total,
-            reported: 0,
+            reported: offset,
             step: total.map_or(Self::UNKNOWN_STEP, |total| {
                 (total / 100).clamp(Self::MIN_STEP, Self::MAX_STEP)
             }),
@@ -577,9 +991,9 @@ impl ProgressMeter {
         self.total.filter(|total| self.received <= *total)
     }
 
-    /// The first report: nothing yet, out of the total.
+    /// The first report: what was already there, out of the total.
     fn start(&self) -> (u64, Option<u64>) {
-        (0, self.total())
+        (self.received, self.total())
     }
 
     /// Count `bytes` more, returning what to report if it is time to.
@@ -651,23 +1065,48 @@ const STREAM_STALL: Duration = Duration::from_mins(1);
 /// How much is gathered before it is handed to the file.
 const WRITE_BUFFER: usize = 256 * 1024;
 
-/// How old a partial file must be before a later fetch clears it away.
+/// How old a partial file must be before a later fetch clears it away. For
+/// a resumable one this is how long a download that stopped can still be
+/// picked up.
 const STALE_PARTIAL_AGE: Duration = Duration::from_hours(24);
 
-/// Write the given stream of pieces to `file_name` in `dir`, decrypting them
-/// on the way when `encryption` is given, and returning the path.
+/// How many bytes the resumable partial files of one directory may take
+/// together; see [`tidy_partials()`].
+const PARTIAL_STORE_LIMIT: u64 = 1024 * 1024 * 1024;
+
+/// An answer of the homeserver to write to a [`ResumablePartial`].
+struct StreamedAnswer<S> {
+    /// The pieces of the body.
+    chunks: S,
+    /// Where in the media the body begins: zero, or what the partial file
+    /// already holds when the homeserver agreed to send the rest.
+    offset: u64,
+    /// What the homeserver said about the media. Its total is passed on to
+    /// the progress, and a body that ends short of it is an error.
+    meta: ResumeMeta,
+    /// Whether a later fetch can go on from what this one wrote, which is
+    /// whether the homeserver serves ranges.
+    resumable: bool,
+}
+
+/// Write the given answer to `partial` and move the media it completes to
+/// `file_name` in `dir`, decrypted when `encryption` is given, returning the
+/// path.
 ///
 /// The file only appears under its name once every piece has been written
-/// and — for an encrypted media — the hash of the ciphertext has matched. If
-/// anything fails before that, or this future is dropped, nothing is left.
+/// and — for an encrypted media — the hash of the whole ciphertext has
+/// matched. What the partial file holds is the answer as it came, so an
+/// encrypted media is decrypted from it in a second pass, and it is that
+/// pass that checks the hash: over every byte, whichever fetch wrote it.
 ///
-/// `total` is what the homeserver announced, if it did: it is passed on to
-/// `progress`, and a stream that ends short of it is an error.
-async fn write_stream_to_file<S, B>(
-    chunks: S,
+/// If the body fails, stalls or ends short, or this future is dropped, what
+/// has arrived stays in the partial file when the answer is resumable, and
+/// nothing is left when it is not. What does not decrypt is never kept.
+async fn write_answer_to_file<S, B>(
+    answer: StreamedAnswer<S>,
+    mut partial: ResumablePartial,
     dir: &Path,
     file_name: &str,
-    total: Option<u64>,
     encryption: Option<matrix_sdk::encryption::MediaEncryptionInfo>,
     progress: Option<&dyn MediaProgress>,
     stall: Duration,
@@ -676,121 +1115,255 @@ where
     S: Stream<Item = Result<B, String>>,
     B: AsRef<[u8]>,
 {
-    use matrix_sdk_base::crypto::AttachmentDecryptor;
-
-    let write_failed = |write_error: std::io::Error| {
-        error!("Could not write media file: {write_error}");
-        MediaExportError::Unreachable(write_error.to_string())
-    };
-    let undecryptable = |reason: &dyn std::fmt::Display| {
-        MediaExportError::Gone(format!("The file could not be decrypted: {reason}"))
-    };
+    let StreamedAnswer {
+        chunks,
+        offset,
+        mut meta,
+        resumable,
+    } = answer;
     let report = |(received, total): (u64, Option<u64>)| {
         if let Some(progress) = progress {
             progress.progress(received, total);
         }
     };
 
-    let mut reader = ChunkFeed::default();
-    let feed = reader.clone();
-    let mut decryptor = match encryption {
-        Some(info) => Some(
-            AttachmentDecryptor::new(&mut reader, info)
-                .map_err(|decryptor_error| undecryptable(&decryptor_error))?,
-        ),
-        None => None,
-    };
-    let mut plaintext = Vec::new();
-
-    let path = dir.join(file_name);
-    let partial = PartialFile::new(dir, file_name);
-    tokio::fs::create_dir_all(dir).await.map_err(write_failed)?;
-    let file = tokio::fs::File::create(partial.path())
-        .await
-        .map_err(write_failed)?;
+    partial.keep_unfinished(resumable);
+    let file = partial.begin(offset, &meta).map_err(write_failed)?;
     let mut writer = tokio::io::BufWriter::with_capacity(WRITE_BUFFER, file);
 
-    let mut meter = ProgressMeter::new(total);
+    let mut meter = ProgressMeter::resumed(offset, meta.total);
     report(meter.start());
 
-    let mut chunks = std::pin::pin!(chunks);
-    loop {
-        let Ok(next) = tokio::time::timeout(stall, chunks.next()).await else {
-            return Err(MediaExportError::Unreachable(
-                "The download stopped moving".to_owned(),
-            ));
-        };
-        let Some(chunk) = next else {
-            break;
-        };
-        let chunk = chunk.map_err(MediaExportError::Unreachable)?;
-        let bytes = chunk.as_ref();
-        if bytes.is_empty() {
-            continue;
-        }
-
-        if let Some(decryptor) = &mut decryptor {
-            feed.refill(bytes);
-            plaintext.resize(bytes.len(), 0);
-
-            while !feed.is_empty() {
-                let count = decryptor
-                    .read(&mut plaintext)
-                    .map_err(|read_error| undecryptable(&read_error))?;
-                writer
-                    .write_all(&plaintext[..count])
-                    .await
-                    .map_err(write_failed)?;
+    let received = async {
+        let mut chunks = std::pin::pin!(chunks);
+        loop {
+            let Ok(next) = tokio::time::timeout(stall, chunks.next()).await else {
+                return Err(MediaExportError::Unreachable(
+                    "The download stopped moving".to_owned(),
+                ));
+            };
+            let Some(chunk) = next else {
+                break;
+            };
+            let chunk = chunk.map_err(MediaExportError::Unreachable)?;
+            let bytes = chunk.as_ref();
+            if bytes.is_empty() {
+                continue;
             }
-        } else {
+
             writer.write_all(bytes).await.map_err(write_failed)?;
+
+            if let Some(step) = meter.advance(bytes.len() as u64) {
+                report(step);
+            }
         }
 
-        if let Some(step) = meter.advance(bytes.len() as u64) {
-            report(step);
-        }
+        Ok(())
     }
+    .await;
 
-    if total.is_some_and(|total| meter.received < total) {
+    // However the body ended, what arrived of it goes to the disk: it is
+    // what the next fetch goes on from.
+    let flushed = writer.flush().await;
+    received?;
+    flushed.map_err(write_failed)?;
+
+    if let Some(total) = meta.total
+        && meter.received < total
+    {
         return Err(MediaExportError::Unreachable(format!(
-            "The download ended after {} of {} bytes",
+            "The download ended after {} of {total} bytes",
             meter.received,
-            total.unwrap_or_default(),
         )));
     }
 
-    if let Some(decryptor) = &mut decryptor {
-        // The feed is empty, so this read is the end of the attachment: the
-        // decryptor answers it with the verdict on the hash.
-        decryptor
-            .read(&mut [0])
-            .map_err(|hash_error| undecryptable(&hash_error))?;
-    }
-    drop(decryptor);
-
-    writer.flush().await.map_err(write_failed)?;
     let file = writer.into_inner();
     // A file this path is worth taking for is worth having on the disk
     // before its name says it is whole.
     file.sync_data().await.map_err(write_failed)?;
     drop(file);
-    partial.commit(&path).await.map_err(write_failed)?;
+
+    // The partial file is whole now. Say so beside it, so that a fetch that
+    // finds it — this one may yet be dropped while it decrypts — asks the
+    // homeserver for nothing.
+    meta.total = Some(meter.received);
+    partial.write_meta(&meta).map_err(write_failed)?;
+
+    let path = dir.join(file_name);
+    match encryption {
+        None => partial.commit(&path).await.map_err(write_failed)?,
+        Some(info) => match decrypt_file(partial.path(), dir, file_name, info).await {
+            Ok(()) => partial.discard(),
+            Err(decrypt_error) => {
+                if matches!(decrypt_error, MediaExportError::Gone(_)) {
+                    // Not what the sender encrypted. No later fetch may
+                    // build on it.
+                    partial.discard();
+                }
+                return Err(decrypt_error);
+            }
+        },
+    }
 
     report(meter.finish());
 
     Ok(path)
 }
 
+/// The error for a file that could not be written.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "it is what `map_err` hands over"
+)]
+fn write_failed(write_error: std::io::Error) -> MediaExportError {
+    error!("Could not write media file: {write_error}");
+    MediaExportError::Unreachable(write_error.to_string())
+}
+
+/// The error for a media that does not decrypt.
+fn undecryptable(reason: &dyn std::fmt::Display) -> MediaExportError {
+    MediaExportError::Gone(format!("The file could not be decrypted: {reason}"))
+}
+
+/// Decrypt the attachment in the file at `source` to `file_name` in `dir`.
+///
+/// The file only appears under its name once the hash of the whole of
+/// `source` has matched; until then it is a [`PartialFile`], which is gone
+/// if this fails or is dropped. Nothing is held in memory but one piece.
+async fn decrypt_file(
+    source: &Path,
+    dir: &Path,
+    file_name: &str,
+    info: matrix_sdk::encryption::MediaEncryptionInfo,
+) -> Result<(), MediaExportError> {
+    use matrix_sdk_base::crypto::AttachmentDecryptor;
+    use tokio::io::AsyncReadExt;
+
+    let mut reader = ChunkFeed::default();
+    let feed = reader.clone();
+    let mut decryptor = AttachmentDecryptor::new(&mut reader, info)
+        .map_err(|decryptor_error| undecryptable(&decryptor_error))?;
+
+    let mut source = tokio::fs::File::open(source).await.map_err(write_failed)?;
+    let partial = PartialFile::new(dir, file_name);
+    let file = tokio::fs::File::create(partial.path())
+        .await
+        .map_err(write_failed)?;
+    let mut writer = tokio::io::BufWriter::with_capacity(WRITE_BUFFER, file);
+
+    let mut ciphertext = vec![0; WRITE_BUFFER];
+    let mut plaintext = vec![0; WRITE_BUFFER];
+    loop {
+        let count = source.read(&mut ciphertext).await.map_err(write_failed)?;
+        if count == 0 {
+            break;
+        }
+        feed.refill(&ciphertext[..count]);
+
+        while !feed.is_empty() {
+            let count = decryptor
+                .read(&mut plaintext)
+                .map_err(|read_error| undecryptable(&read_error))?;
+            writer
+                .write_all(&plaintext[..count])
+                .await
+                .map_err(write_failed)?;
+        }
+    }
+
+    // The feed is empty, so this read is the end of the attachment: the
+    // decryptor answers it with the verdict on the hash.
+    decryptor
+        .read(&mut [0])
+        .map_err(|hash_error| undecryptable(&hash_error))?;
+    drop(decryptor);
+
+    writer.flush().await.map_err(write_failed)?;
+    let file = writer.into_inner();
+    file.sync_data().await.map_err(write_failed)?;
+    drop(file);
+
+    partial
+        .commit(&dir.join(file_name))
+        .await
+        .map_err(write_failed)
+}
+
+/// Where a fetch puts the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Destination {
+    /// The directory the viewers read, where a file that is there is the
+    /// media and is never fetched again.
+    Cache,
+    /// The directory of the files that are fetched to be saved elsewhere
+    /// and removed by whoever asked for them.
+    Export,
+}
+
+impl Destination {
+    /// The directory of this destination.
+    fn dir(self) -> PathBuf {
+        DataType::Cache.dir_path().join(match self {
+            Self::Cache => "media",
+            Self::Export => "media-export",
+        })
+    }
+}
+
+/// The name of the file the media for the given request is kept under.
+fn media_file_name(request: &MediaRequestParameters) -> String {
+    use matrix_sdk::media::UniqueKey;
+
+    request
+        .unique_key()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
 /// Fetch the media for the given request into the same file
 /// [`fetch_media_file()`] would, without holding it in memory, telling
 /// `progress` how far it has got.
 ///
-/// The homeserver's answer is read a piece at a time and written — decrypted
-/// on the way, for an encrypted media — to a file beside the final one, which
-/// is renamed into place only once it is whole and its hash has matched. Like
-/// [`fetch_media_file()`] it runs where it is awaited, so dropping the future
-/// stops the fetch and removes what was written; it **must be awaited on the
-/// Tokio runtime**.
+/// The homeserver's answer is read a piece at a time and written as it
+/// comes to a file beside the final one, the partial file. Once it is whole
+/// it is renamed into place — or, for an encrypted media, decrypted into
+/// place, which is when its hash is checked. Like [`fetch_media_file()`] it
+/// runs where it is awaited, so dropping the future stops the fetch; it
+/// **must be awaited on the Tokio runtime**.
+///
+/// # Resuming
+///
+/// A fetch that stops short — the connection failed, the body stalled, the
+/// future was dropped — leaves its partial file where the next fetch of the
+/// same media finds it, if the homeserver said it serves ranges
+/// (`Accept-Ranges: bytes`). That next fetch asks for the rest only, with a
+/// `Range` header, and `progress` begins at what was already there.
+///
+/// Dropping the future is how a user cancels, and it is treated like any
+/// other stop on purpose: this function cannot tell a user who pressed
+/// Cancel from one who swiped to the next picture or left the room, and the
+/// one who cancels four fifths into a video over a bad connection is the
+/// one who is glad of them an hour later. What bounds the cost is
+/// [`tidy_partials()`]: a partial file lives for [`STALE_PARTIAL_AGE`], and
+/// together they take no more than [`PARTIAL_STORE_LIMIT`].
+///
+/// The rest is only appended if the answer is `206 Partial Content` for
+/// the range that was asked for, of a whole with the same size and — when
+/// the homeserver names one — the same entity tag as before; the request
+/// carries `If-Range` when there is a validator to put in it. A `200`
+/// instead is the whole media again and is written from the start; anything
+/// that does not add up, or a `416`, discards the partial file and asks
+/// again for everything. For an encrypted media the partial file holds
+/// ciphertext, and the hash that is checked before the file takes its name
+/// is computed over all of it in one pass at the end, so a part that an
+/// earlier fetch wrote is covered exactly like one this fetch wrote.
+///
+/// Synapse (as of 1.163) ignores `Range` on its media endpoints and does
+/// not send `Accept-Ranges`, so against it nothing is kept and every fetch
+/// starts from zero, as it did before there was resuming.
+///
+/// # What it shares with the SDK
 ///
 /// The request is the SDK's in everything but how the body is read: its HTTP
 /// client (and so its proxy and TLS settings), its access token, and the
@@ -801,8 +1374,7 @@ where
 /// into memory, in three cases: a thumbnail, which is small; a session with
 /// no access token; and a homeserver that answers with anything but success,
 /// because the SDK's own request is the one that knows how to refresh a
-/// token, wait out a rate limit and name the error. Nothing has been written
-/// by then, so nothing is fetched twice.
+/// token, wait out a rate limit and name the error.
 ///
 /// What is streamed is not put in the SDK's media store: the file is the
 /// cache. A media the store already holds — one this session sent — is
@@ -812,25 +1384,66 @@ pub async fn fetch_media_file_streamed(
     request: MediaRequestParameters,
     progress: Option<&dyn MediaProgress>,
 ) -> Result<PathBuf, MediaExportError> {
-    use matrix_sdk::media::UniqueKey;
+    fetch_streamed(client, request, Destination::Cache, progress).await
+}
 
-    if !matches!(request.format, MediaFormat::File) {
+/// Fetch the media for the given request into memory and write it to
+/// `destination`: what a streamed fetch falls back to.
+async fn fetch_whole(
+    client: &Client,
+    request: MediaRequestParameters,
+    destination: Destination,
+) -> Result<PathBuf, MediaExportError> {
+    if destination == Destination::Cache {
         return fetch_media_file(client, request).await;
     }
 
-    let dir = DataType::Cache.dir_path().join("media");
-    let file_name: String = request
-        .unique_key()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let path = dir.join(&file_name);
+    // Not through the SDK's media store: what is fetched to be saved
+    // elsewhere is not kept here.
+    let bytes = client
+        .media()
+        .get_media_content(&request, false)
+        .await
+        .map_err(|fetch_error| {
+            error!("Could not fetch media: {fetch_error}");
+            MediaExportError::from_sdk(&fetch_error)
+        })?;
 
-    if path.exists() {
+    write_whole_file(&destination.dir(), &media_file_name(&request), bytes)
+        .await
+        .map_err(write_failed)
+}
+
+/// What [`fetch_media_file_streamed()`] does, into the directory of
+/// `destination`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the steps of one request, which share its state"
+)]
+async fn fetch_streamed(
+    client: &Client,
+    request: MediaRequestParameters,
+    destination: Destination,
+    progress: Option<&dyn MediaProgress>,
+) -> Result<PathBuf, MediaExportError> {
+    use matrix_sdk::reqwest::{StatusCode, header};
+
+    if !matches!(request.format, MediaFormat::File) {
+        return fetch_whole(client, request, destination).await;
+    }
+
+    let dir = destination.dir();
+    let file_name = media_file_name(&request);
+    let path = dir.join(&file_name);
+    // A file in the cache is the media. One among the exports is whatever
+    // an earlier save left behind, and is replaced.
+    let is_there = || destination == Destination::Cache && path.exists();
+
+    if is_there() {
         return Ok(path);
     }
 
-    clear_stale_partials_once(&dir);
+    tidy_partials_once(&dir);
 
     // What the SDK already holds needs no request. An error here only means
     // that the store cannot say, which the request below settles.
@@ -845,48 +1458,151 @@ pub async fn fetch_media_file_streamed(
         }
         let path = write_whole_file(&dir, &file_name, bytes)
             .await
-            .map_err(|write_error| {
-                error!("Could not write media file: {write_error}");
-                MediaExportError::Unreachable(write_error.to_string())
-            })?;
+            .map_err(write_failed)?;
         if let Some(progress) = progress {
             progress.progress(size, Some(size));
         }
         return Ok(path);
     }
 
-    let (uri, encryption) = match &request.source {
+    let (uri, encrypted) = match &request.source {
         MediaSource::Plain(uri) => (uri.clone(), None),
-        MediaSource::Encrypted(file) => (file.url.clone(), Some((**file).clone().into())),
+        MediaSource::Encrypted(file) => (file.url.clone(), Some((**file).clone())),
     };
-
-    let Some(download) = media_download_request(client, &uri).await? else {
-        return fetch_media_file(client, request).await;
+    // What decrypts the media, made anew each time it is asked for: it
+    // cannot be cloned.
+    let encryption = || -> Option<matrix_sdk::encryption::MediaEncryptionInfo> {
+        encrypted.clone().map(Into::into)
     };
-
-    let response = match tokio::time::timeout(STREAM_STALL, download.send()).await {
-        Ok(Ok(response)) => response,
-        Ok(Err(send_error)) => {
-            error!("Could not fetch media: {send_error}");
-            return Err(MediaExportError::Unreachable(send_error.to_string()));
-        }
-        Err(_) => {
-            return Err(MediaExportError::Unreachable(
-                "The homeserver did not answer".to_owned(),
-            ));
-        }
-    };
-
-    if !response.status().is_success() {
-        debug!(
-            "Streamed media fetch was answered with {}, asking through the SDK",
-            response.status()
-        );
-        drop(response);
-        return fetch_media_file(client, request).await;
+    if let Some(info) = encryption() {
+        // Find out now, not after the download, that it cannot be decrypted.
+        matrix_sdk_base::crypto::AttachmentDecryptor::new(&mut std::io::empty(), info)
+            .map_err(|decryptor_error| undecryptable(&decryptor_error))?;
     }
 
-    let total = response.content_length();
+    let Some(download) = media_download_request(client, &uri).await? else {
+        return fetch_whole(client, request, destination).await;
+    };
+
+    let partial = {
+        let dir = dir.clone();
+        let file_name = file_name.clone();
+        tokio::task::spawn_blocking(move || ResumablePartial::claim(&dir, &file_name))
+            .await
+            .expect("task was not aborted")
+            .map_err(write_failed)?
+    };
+    if is_there() {
+        // Another fetch of it finished while this one was getting ready.
+        partial.discard();
+        return Ok(path);
+    }
+
+    let mut stored = partial.stored();
+
+    if let Some((have, meta)) = &stored
+        && meta.total == Some(*have)
+    {
+        // Everything arrived, and the fetch stopped before the file took
+        // its name. There is nothing left to ask for.
+        let answer = StreamedAnswer {
+            chunks: futures_util::stream::empty::<Result<Vec<u8>, String>>(),
+            offset: *have,
+            meta: meta.clone(),
+            resumable: true,
+        };
+        return write_answer_to_file(
+            answer,
+            partial,
+            &dir,
+            &file_name,
+            encryption(),
+            progress,
+            STREAM_STALL,
+        )
+        .await;
+    }
+
+    let (response, offset, meta, resumable) = loop {
+        let Some(mut attempt) = download.try_clone() else {
+            return fetch_whole(client, request, destination).await;
+        };
+        // Ranges count the bytes of the media, not of a compressed copy.
+        attempt = attempt.header(header::ACCEPT_ENCODING, "identity");
+        if let Some((have, meta)) = &stored {
+            attempt = attempt.header(header::RANGE, format!("bytes={have}-"));
+            if let Some(validator) = meta.if_range() {
+                attempt = attempt.header(header::IF_RANGE, validator);
+            }
+        }
+
+        let response = match tokio::time::timeout(STREAM_STALL, attempt.send()).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(send_error)) => {
+                error!("Could not fetch media: {send_error}");
+                return Err(MediaExportError::Unreachable(send_error.to_string()));
+            }
+            Err(_) => {
+                return Err(MediaExportError::Unreachable(
+                    "The homeserver did not answer".to_owned(),
+                ));
+            }
+        };
+
+        let status = response.status();
+        let header_value = |name: header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+
+        if let Some((have, meta)) = stored.take() {
+            if status == StatusCode::PARTIAL_CONTENT {
+                let checked = check_range_answer(
+                    have,
+                    &meta,
+                    header_value(header::CONTENT_RANGE).as_deref(),
+                    header_value(header::ETAG).as_deref(),
+                );
+                if let Some(meta) = checked {
+                    debug!("Resuming a media fetch at {have} of {:?} bytes", meta.total);
+                    break (response, have, meta, true);
+                }
+
+                warn!("The rest of a media is not the rest of what is on the disk, starting again");
+                continue;
+            }
+            if status == StatusCode::RANGE_NOT_SATISFIABLE {
+                warn!("The homeserver has no rest of a media to send, starting again");
+                continue;
+            }
+            // Anything else is not about the range: a `200` is the whole
+            // media, from a homeserver that ignores ranges or whose file
+            // changed, and an error is an error.
+        }
+
+        if !status.is_success() || status == StatusCode::PARTIAL_CONTENT {
+            debug!("Streamed media fetch was answered with {status}, asking through the SDK");
+            drop(response);
+            let fetched = fetch_whole(client, request, destination).await;
+            if fetched.is_ok() {
+                partial.discard();
+            }
+            return fetched;
+        }
+
+        let meta = ResumeMeta {
+            total: response.content_length(),
+            etag: header_value(header::ETAG),
+            last_modified: header_value(header::LAST_MODIFIED),
+        };
+        let serves_ranges = header_value(header::ACCEPT_RANGES)
+            .is_some_and(|ranges| ranges.eq_ignore_ascii_case("bytes"));
+        break (response, 0, meta, serves_ranges);
+    };
+
     let chunks = futures_util::stream::unfold(response, |mut response| async move {
         match response.chunk().await {
             Ok(Some(chunk)) => Some((Ok(chunk), response)),
@@ -895,12 +1611,17 @@ pub async fn fetch_media_file_streamed(
         }
     });
 
-    write_stream_to_file(
-        chunks,
+    write_answer_to_file(
+        StreamedAnswer {
+            chunks,
+            offset,
+            meta,
+            resumable,
+        },
+        partial,
         &dir,
         &file_name,
-        total,
-        encryption,
+        encryption(),
         progress,
         STREAM_STALL,
     )
@@ -974,21 +1695,30 @@ async fn media_download_request(
     ))
 }
 
-/// Clear away the partial files a killed process left in `dir`, the first
-/// time a streamed fetch runs in this process.
-fn clear_stale_partials_once(dir: &Path) {
-    static ONCE: std::sync::Once = std::sync::Once::new();
+/// Bring the partial files in `dir` within their bounds, the first time a
+/// streamed fetch into it runs in this process: that is what clears away
+/// what a killed process left. After that it happens whenever a fetch
+/// leaves a partial file behind.
+fn tidy_partials_once(dir: &Path) {
+    static DONE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-    ONCE.call_once(|| {
-        let dir = dir.to_owned();
-        tokio::task::spawn_blocking(move || {
-            let removed = sweep_stale_partials(&dir, STALE_PARTIAL_AGE);
-            if removed > 0 {
-                warn!("Removed {removed} unfinished media files");
-            }
-        });
+    {
+        let mut done = DONE.lock().expect("mutex is not poisoned");
+        if done.iter().any(|done| done == dir) {
+            return;
+        }
+        done.push(dir.to_owned());
+    }
+
+    let dir = dir.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let removed = tidy_partials(&dir, STALE_PARTIAL_AGE, PARTIAL_STORE_LIMIT);
+        if removed > 0 {
+            warn!("Removed {removed} unfinished media files");
+        }
     });
 }
+
 /// Why a media could not be fetched for an export.
 ///
 /// The split is the one a long-running save needs: whether trying again
@@ -1033,47 +1763,33 @@ impl MediaExportError {
 /// delete.
 ///
 /// Unlike [`get_media_file()`] this says why a fetch failed, and it keeps
-/// nothing: the SDK's media cache is bypassed and the file is written
+/// nothing: the SDK's media cache is not written to and the file is written
 /// outside the directory the viewers read, so saving ten thousand pictures
 /// does not leave two more copies of each on the device. A media the
 /// viewers already fetched is handed back as it is, and is not the
 /// caller's to delete.
+///
+/// The fetch is the streamed one, [`fetch_media_file_streamed()`], so a
+/// room's worth of large videos passes through a piece at a time instead of
+/// each being held in memory whole, and one that stopped short is resumed
+/// by the next try where the homeserver allows it. It runs on a task of its
+/// own, so this may be awaited anywhere and dropping it stops nothing.
 pub async fn fetch_media_for_export(
     client: &Client,
     request: MediaRequestParameters,
 ) -> Result<(PathBuf, bool), MediaExportError> {
-    use matrix_sdk::media::UniqueKey;
-
-    let file_name: String = request
-        .unique_key()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-
-    let cached = DataType::Cache.dir_path().join("media").join(&file_name);
+    let cached = Destination::Cache.dir().join(media_file_name(&request));
     if cached.exists() {
         return Ok((cached, false));
     }
 
     let client = client.clone();
-    let bytes =
-        spawn_tokio!(async move { client.media().get_media_content(&request, false).await })
-            .await
-            .expect("task was not aborted")
-            .map_err(|fetch_error| MediaExportError::from_sdk(&fetch_error))?;
-
-    let path = DataType::Cache
-        .dir_path()
-        .join("media-export")
-        .join(file_name);
-    let path_clone = path.clone();
-    spawn_tokio!(async move {
-        tokio::fs::create_dir_all(path_clone.parent().expect("export dir has a parent")).await?;
-        tokio::fs::write(&path_clone, bytes).await
-    })
-    .await
-    .expect("task was not aborted")
-    .map_err(|write_error| MediaExportError::Unreachable(write_error.to_string()))?;
+    let path =
+        spawn_tokio!(
+            async move { fetch_streamed(&client, request, Destination::Export, None).await }
+        )
+        .await
+        .expect("task was not aborted")?;
 
     Ok((path, true))
 }
@@ -1171,7 +1887,85 @@ mod tests {
         (ciphertext, encryptor.finish())
     }
 
+    /// Another of `info`, which cannot be cloned.
+    fn copy(info: &MediaEncryptionInfo) -> MediaEncryptionInfo {
+        serde_json::from_value(serde_json::to_value(info).unwrap()).unwrap()
+    }
+
     const STALL: Duration = Duration::from_secs(30);
+
+    /// What a fetch does with the answer of a homeserver that serves no
+    /// ranges: nothing is resumed and nothing is kept.
+    async fn write_stream_to_file<S, B>(
+        chunks: S,
+        dir: &Path,
+        file_name: &str,
+        total: Option<u64>,
+        encryption: Option<MediaEncryptionInfo>,
+        progress: Option<&dyn MediaProgress>,
+        stall: Duration,
+    ) -> Result<PathBuf, MediaExportError>
+    where
+        S: Stream<Item = Result<B, String>>,
+        B: AsRef<[u8]>,
+    {
+        let answer = StreamedAnswer {
+            chunks,
+            offset: 0,
+            meta: ResumeMeta {
+                total,
+                ..Default::default()
+            },
+            resumable: false,
+        };
+        let partial = ResumablePartial::claim(dir, file_name).unwrap();
+
+        write_answer_to_file(answer, partial, dir, file_name, encryption, progress, stall).await
+    }
+
+    /// What a fetch does with the answer of a homeserver that serves
+    /// ranges: `rest` is asked for the body from wherever an earlier fetch
+    /// stopped, which is zero when there was none.
+    async fn resume_stream_to_file<S, B>(
+        rest: impl FnOnce(u64) -> S,
+        dir: &Path,
+        file_name: &str,
+        total: Option<u64>,
+        encryption: Option<MediaEncryptionInfo>,
+        progress: Option<&dyn MediaProgress>,
+        stall: Duration,
+    ) -> Result<PathBuf, MediaExportError>
+    where
+        S: Stream<Item = Result<B, String>>,
+        B: AsRef<[u8]>,
+    {
+        let partial = ResumablePartial::claim(dir, file_name).unwrap();
+        let (offset, meta) = partial.stored().unwrap_or((
+            0,
+            ResumeMeta {
+                total,
+                ..Default::default()
+            },
+        ));
+        let answer = StreamedAnswer {
+            chunks: rest(offset),
+            offset,
+            meta,
+            resumable: true,
+        };
+
+        write_answer_to_file(answer, partial, dir, file_name, encryption, progress, stall).await
+    }
+
+    /// The first `count` bytes of `bytes` in pieces, and then a failure.
+    fn cut_short(
+        bytes: &[u8],
+        count: usize,
+    ) -> impl Stream<Item = Result<Vec<u8>, String>> + use<> {
+        pieces(&bytes[..count], 7_001).chain(stream::iter(vec![Err("connection reset".to_owned())]))
+    }
+
+    const RESUME_NAMES: [&str; 2] = ["abc.partial-resume", "abc.partial-resume.meta"];
 
     #[tokio::test]
     async fn whole_file_is_renamed_into_place() {
@@ -1346,16 +2140,578 @@ mod tests {
             Some(&recorder),
             STALL,
         );
-        // Cancelling is dropping the future.
+        // Canceling is dropping the future.
         tokio::time::timeout(Duration::from_millis(200), fetch)
             .await
             .unwrap_err();
 
-        // The fetch had got somewhere, and the partial file is gone anyway.
+        // The fetch had got somewhere, and the partial file is gone anyway:
+        // the homeserver serves no ranges, so it is of no use.
         assert_eq!(
             recorder.0.lock().unwrap().last(),
             Some(&(600_000, Some(1_000_000)))
         );
+        assert!(dir.names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_stream_is_kept_and_resumed() {
+        let dir = TestDir::new();
+        let data = sample(900_000);
+        let total = Some(data.len() as u64);
+
+        let error = resume_stream_to_file(
+            |offset| {
+                assert_eq!(offset, 0);
+                cut_short(&data, 500_000)
+            },
+            &dir.0,
+            "abc",
+            total,
+            None,
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            matches!(error, MediaExportError::Unreachable(reason) if reason == "connection reset")
+        );
+        // Everything that arrived is on the disk, not only whole buffers.
+        assert_eq!(dir.names(), RESUME_NAMES);
+        assert_eq!(
+            std::fs::read(dir.0.join(RESUME_NAMES[0])).unwrap(),
+            data[..500_000]
+        );
+
+        let recorder = Recorder::default();
+        let path = resume_stream_to_file(
+            |offset| {
+                assert_eq!(offset, 500_000);
+                pieces(&data[500_000..], 7_001)
+            },
+            &dir.0,
+            "abc",
+            total,
+            None,
+            Some(&recorder),
+            STALL,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        assert_eq!(dir.names(), ["abc"]);
+
+        // The progress begins where the first fetch stopped.
+        let reports = recorder.0.lock().unwrap().clone();
+        assert_eq!(reports.first(), Some(&(500_000, Some(900_000))));
+        assert_eq!(reports.last(), Some(&(900_000, Some(900_000))));
+        assert!(reports.is_sorted_by_key(|(received, _)| *received));
+    }
+
+    #[tokio::test]
+    async fn short_and_stalled_streams_are_kept() {
+        let dir = TestDir::new();
+        let data = sample(9_000);
+
+        resume_stream_to_file(
+            |_| pieces(&data[..5_000], 1_000),
+            &dir.0,
+            "abc",
+            Some(9_000),
+            None,
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            std::fs::metadata(dir.0.join(RESUME_NAMES[0]))
+                .unwrap()
+                .len(),
+            5_000
+        );
+
+        resume_stream_to_file(
+            |offset| pieces(&data[offset as usize..7_000], 1_000).chain(stream::pending()),
+            &dir.0,
+            "abc",
+            Some(9_000),
+            None,
+            None,
+            Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            std::fs::metadata(dir.0.join(RESUME_NAMES[0]))
+                .unwrap()
+                .len(),
+            7_000
+        );
+
+        let path = resume_stream_to_file(
+            |offset| pieces(&data[offset as usize..], 1_000),
+            &dir.0,
+            "abc",
+            Some(9_000),
+            None,
+            None,
+            STALL,
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        assert_eq!(dir.names(), ["abc"]);
+    }
+
+    #[tokio::test]
+    async fn dropped_fetch_is_kept_and_resumed() {
+        let dir = TestDir::new();
+        let data = sample(1_000_000);
+        let total = Some(data.len() as u64);
+
+        let fetch = resume_stream_to_file(
+            |_| pieces(&data[..600_000], 50_000).chain(stream::pending()),
+            &dir.0,
+            "abc",
+            total,
+            None,
+            None,
+            STALL,
+        );
+        // Canceling is dropping the future.
+        tokio::time::timeout(Duration::from_millis(200), fetch)
+            .await
+            .unwrap_err();
+
+        // What had left the write buffer is there. What had not is lost,
+        // which costs nothing but fetching it again.
+        assert_eq!(dir.names(), RESUME_NAMES);
+        let kept = std::fs::read(dir.0.join(RESUME_NAMES[0])).unwrap();
+        assert!(!kept.is_empty() && kept.len() <= 600_000, "{}", kept.len());
+        assert_eq!(kept, data[..kept.len()]);
+
+        let path = resume_stream_to_file(
+            |offset| {
+                assert_eq!(offset, kept.len() as u64);
+                pieces(&data[kept.len()..], 50_000)
+            },
+            &dir.0,
+            "abc",
+            total,
+            None,
+            None,
+            STALL,
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        assert_eq!(dir.names(), ["abc"]);
+    }
+
+    #[tokio::test]
+    async fn fetch_that_wrote_nothing_keeps_nothing() {
+        let dir = TestDir::new();
+        let chunks = stream::iter(vec![Err::<Vec<u8>, _>("connection reset".to_owned())]);
+
+        resume_stream_to_file(|_| chunks, &dir.0, "abc", Some(9_000), None, None, STALL)
+            .await
+            .unwrap_err();
+
+        assert!(dir.names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn encrypted_stream_is_resumed_and_checked_whole() {
+        let dir = TestDir::new();
+        let data = sample(700_003);
+        let (ciphertext, info) = encrypt(&data);
+        let total = Some(ciphertext.len() as u64);
+
+        // A cut that does not line up with the cipher's blocks.
+        resume_stream_to_file(
+            |_| cut_short(&ciphertext, 300_001),
+            &dir.0,
+            "abc",
+            total,
+            Some(copy(&info)),
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+
+        // What is kept is what came: ciphertext.
+        assert_eq!(dir.names(), RESUME_NAMES);
+        assert_eq!(
+            std::fs::read(dir.0.join(RESUME_NAMES[0])).unwrap(),
+            ciphertext[..300_001]
+        );
+
+        let recorder = Recorder::default();
+        let path = resume_stream_to_file(
+            |offset| pieces(&ciphertext[offset as usize..], 4_099),
+            &dir.0,
+            "abc",
+            total,
+            Some(info),
+            Some(&recorder),
+            STALL,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        assert_eq!(dir.names(), ["abc"]);
+        assert_eq!(
+            recorder.0.lock().unwrap().first(),
+            Some(&(300_001, Some(700_003)))
+        );
+    }
+
+    #[tokio::test]
+    async fn damaged_partial_fails_the_hash_and_is_not_kept() {
+        let dir = TestDir::new();
+        let (ciphertext, info) = encrypt(&sample(700_003));
+        let total = Some(ciphertext.len() as u64);
+
+        resume_stream_to_file(
+            |_| cut_short(&ciphertext, 300_001),
+            &dir.0,
+            "abc",
+            total,
+            Some(copy(&info)),
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+
+        // One bit of the part the first fetch wrote goes wrong on the disk.
+        let partial_path = dir.0.join(RESUME_NAMES[0]);
+        let mut kept = std::fs::read(&partial_path).unwrap();
+        kept[1_234] ^= 1;
+        std::fs::write(&partial_path, kept).unwrap();
+
+        // The second fetch brings the rest unharmed, and the hash over the
+        // whole still says no.
+        let error = resume_stream_to_file(
+            |offset| pieces(&ciphertext[offset as usize..], 4_099),
+            &dir.0,
+            "abc",
+            total,
+            Some(info),
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(error, MediaExportError::Gone(_)), "{error:?}");
+        assert!(dir.names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn whole_partial_is_finished_without_a_body() {
+        let dir = TestDir::new();
+        let data = sample(100_000);
+        let (ciphertext, info) = encrypt(&data);
+
+        // A fetch that got everything and was stopped before the file took
+        // its name leaves this.
+        std::fs::write(dir.0.join(RESUME_NAMES[0]), &ciphertext).unwrap();
+        let meta = ResumeMeta {
+            total: Some(ciphertext.len() as u64),
+            ..Default::default()
+        };
+        std::fs::write(
+            dir.0.join(RESUME_NAMES[1]),
+            serde_json::to_vec(&meta).unwrap(),
+        )
+        .unwrap();
+
+        let recorder = Recorder::default();
+        let path = resume_stream_to_file(
+            |offset| {
+                assert_eq!(offset, 100_000);
+                stream::empty::<Result<Vec<u8>, String>>()
+            },
+            &dir.0,
+            "abc",
+            None,
+            Some(info),
+            Some(&recorder),
+            STALL,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        assert_eq!(dir.names(), ["abc"]);
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            [(100_000, Some(100_000)), (100_000, Some(100_000))]
+        );
+    }
+
+    #[test]
+    fn partial_without_a_usable_description_resumes_nothing() {
+        let dir = TestDir::new();
+        let data_path = dir.0.join(RESUME_NAMES[0]);
+        let meta_path = dir.0.join(RESUME_NAMES[1]);
+        let stored = || ResumablePartial::claim(&dir.0, "abc").unwrap().stored();
+
+        // Nothing at all. The claim made an empty file and took it away.
+        assert_eq!(stored(), None);
+        assert!(dir.names().is_empty());
+
+        // Bytes that nothing describes.
+        std::fs::write(&data_path, b"half").unwrap();
+        assert_eq!(stored(), None);
+
+        // A description that was cut off.
+        std::fs::write(&meta_path, b"{\"total\":1").unwrap();
+        assert_eq!(stored(), None);
+
+        // More bytes than the whole.
+        std::fs::write(
+            &meta_path,
+            b"{\"total\":3,\"etag\":null,\"last_modified\":null}",
+        )
+        .unwrap();
+        assert_eq!(stored(), None);
+
+        std::fs::write(
+            &meta_path,
+            b"{\"total\":9,\"etag\":\"\\\"a\\\"\",\"last_modified\":null}",
+        )
+        .unwrap();
+        assert_eq!(
+            stored(),
+            Some((
+                4,
+                ResumeMeta {
+                    total: Some(9),
+                    etag: Some("\"a\"".to_owned()),
+                    last_modified: None,
+                }
+            ))
+        );
+        // Looking keeps what is there.
+        assert_eq!(dir.names(), RESUME_NAMES);
+    }
+
+    #[tokio::test]
+    async fn answer_from_zero_replaces_what_was_kept() {
+        let dir = TestDir::new();
+        let old = sample(9_000);
+        let new: Vec<u8> = old.iter().map(|byte| byte ^ 0x55).collect();
+
+        resume_stream_to_file(
+            |_| cut_short(&old, 5_000),
+            &dir.0,
+            "abc",
+            Some(9_000),
+            None,
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+
+        // The homeserver answered `200`: the whole of whatever it has now.
+        let partial = ResumablePartial::claim(&dir.0, "abc").unwrap();
+        assert!(partial.stored().is_some());
+        let answer = StreamedAnswer {
+            chunks: pieces(&new, 1_000),
+            offset: 0,
+            meta: ResumeMeta {
+                total: Some(9_000),
+                ..Default::default()
+            },
+            resumable: true,
+        };
+        let path = write_answer_to_file(answer, partial, &dir.0, "abc", None, None, STALL)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), new);
+        assert_eq!(dir.names(), ["abc"]);
+    }
+
+    #[tokio::test]
+    async fn second_fetch_of_the_same_media_does_not_share_the_partial() {
+        let dir = TestDir::new();
+        let data = sample(9_000);
+
+        let first = ResumablePartial::claim(&dir.0, "abc").unwrap();
+        let second = ResumablePartial::claim(&dir.0, "abc").unwrap();
+        assert!(first.resumable);
+        assert!(!second.resumable);
+        assert_ne!(first.path(), second.path());
+
+        // The second one works, resumes nothing and leaves nothing.
+        let answer = |chunks| StreamedAnswer {
+            chunks,
+            offset: 0,
+            meta: ResumeMeta {
+                total: Some(9_000),
+                ..Default::default()
+            },
+            resumable: true,
+        };
+        write_answer_to_file(
+            answer(cut_short(&data, 5_000)),
+            second,
+            &dir.0,
+            "abc",
+            None,
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+        // Only the file the first one claimed, which is empty.
+        assert_eq!(dir.names(), [RESUME_NAMES[0]]);
+
+        drop(first);
+        assert!(dir.names().is_empty());
+        // And the claim is free again.
+        assert!(ResumablePartial::claim(&dir.0, "abc").unwrap().resumable);
+    }
+
+    #[test]
+    fn content_range_is_parsed() {
+        assert_eq!(parse_content_range("bytes 5-9/10"), Some((5, 9, Some(10))));
+        assert_eq!(parse_content_range(" bytes 0-0/* "), Some((0, 0, None)));
+        assert_eq!(parse_content_range("bytes 5-9/9"), None);
+        assert_eq!(parse_content_range("bytes 9-5/10"), None);
+        assert_eq!(parse_content_range("bytes */10"), None);
+        assert_eq!(parse_content_range("items 5-9/10"), None);
+        assert_eq!(parse_content_range("bytes 5-9"), None);
+        assert_eq!(parse_content_range(""), None);
+    }
+
+    #[test]
+    fn range_answer_is_only_taken_when_it_adds_up() {
+        let meta = ResumeMeta {
+            total: Some(10),
+            etag: Some("\"a\"".to_owned()),
+            last_modified: None,
+        };
+        let check = |range, etag| check_range_answer(5, &meta, range, etag).map(|meta| meta.total);
+
+        assert_eq!(check(Some("bytes 5-9/10"), Some("\"a\"")), Some(Some(10)));
+        // A homeserver need not repeat the tag, nor know the size.
+        assert_eq!(check(Some("bytes 5-9/10"), None), Some(Some(10)));
+        assert_eq!(check(Some("bytes 5-9/*"), None), Some(Some(10)));
+        // It may send less than was asked for.
+        assert_eq!(check(Some("bytes 5-7/10"), None), Some(Some(10)));
+
+        // No range, another start, another size, another file.
+        assert_eq!(check(None, Some("\"a\"")), None);
+        assert_eq!(check(Some("bytes 0-9/10"), None), None);
+        assert_eq!(check(Some("bytes 4-9/10"), None), None);
+        assert_eq!(check(Some("bytes 5-11/12"), None), None);
+        assert_eq!(check(Some("bytes 5-9/10"), Some("\"b\"")), None);
+
+        // What was not known before is learned from the answer.
+        let unknown = ResumeMeta::default();
+        assert_eq!(
+            check_range_answer(5, &unknown, Some("bytes 5-9/10"), Some("\"b\""))
+                .map(|meta| meta.total),
+            Some(Some(10))
+        );
+        assert_eq!(
+            check_range_answer(5, &unknown, Some("bytes 5-9/*"), None).map(|meta| meta.total),
+            Some(None)
+        );
+    }
+
+    #[test]
+    fn if_range_is_a_strong_tag_or_a_date() {
+        let meta = |etag: Option<&str>, last_modified: Option<&str>| ResumeMeta {
+            total: None,
+            etag: etag.map(str::to_owned),
+            last_modified: last_modified.map(str::to_owned),
+        };
+        let date = "Tue, 22 Dec 2026 10:00:00 GMT";
+
+        assert_eq!(meta(Some("\"a\""), Some(date)).if_range(), Some("\"a\""));
+        // A weak tag, and Synapse's, which is not a tag at all.
+        assert_eq!(meta(Some("W/\"a\""), Some(date)).if_range(), Some(date));
+        assert_eq!(meta(Some("1"), None).if_range(), None);
+        assert_eq!(meta(None, None).if_range(), None);
+    }
+
+    #[test]
+    fn progress_meter_resumes() {
+        let mut meter = ProgressMeter::resumed(150_000, Some(200_000));
+        assert_eq!(meter.start(), (150_000, Some(200_000)));
+
+        // The step is counted from the offset.
+        assert_eq!(meter.advance(40_000), None);
+        assert_eq!(meter.advance(10_000), Some((200_000, Some(200_000))));
+        assert_eq!(meter.finish(), (200_000, Some(200_000)));
+    }
+
+    /// Write a resumable partial file of `len` bytes for `name`.
+    fn kept_partial(dir: &TestDir, name: &str, len: usize) -> PathBuf {
+        let path = dir.0.join(format!("{name}{RESUME_SUFFIX}"));
+        std::fs::write(&path, vec![0; len]).unwrap();
+        std::fs::write(dir.0.join(format!("{name}{RESUME_META_SUFFIX}")), b"{}").unwrap();
+        // So that the order they were written in is the order of their
+        // ages on any filesystem.
+        std::thread::sleep(Duration::from_millis(20));
+        path
+    }
+
+    #[test]
+    fn partials_are_kept_within_a_total_size() {
+        let dir = TestDir::new();
+        std::fs::write(dir.0.join("whole"), vec![0; 5_000]).unwrap();
+        let oldest = kept_partial(&dir, "a", 400);
+        let middle = kept_partial(&dir, "b", 400);
+        let newest = kept_partial(&dir, "c", 400);
+
+        // Room for all three.
+        assert_eq!(tidy_partials(&dir.0, STALE_PARTIAL_AGE, 1_200), 0);
+        // Room for two: the oldest goes, with its description.
+        assert_eq!(tidy_partials(&dir.0, STALE_PARTIAL_AGE, 1_000), 1);
+        assert!(!oldest.exists() && middle.exists() && newest.exists());
+        assert_eq!(dir.names().len(), 5);
+
+        // Room for none: the newest stays all the same.
+        assert_eq!(tidy_partials(&dir.0, STALE_PARTIAL_AGE, 100), 1);
+        assert_eq!(
+            dir.names(),
+            ["c.partial-resume", "c.partial-resume.meta", "whole"]
+        );
+    }
+
+    #[test]
+    fn partial_being_written_is_not_tidied_away() {
+        let dir = TestDir::new();
+        let written = kept_partial(&dir, "abc", 400);
+        let claim = ResumablePartial::claim(&dir.0, "abc").unwrap();
+        assert!(claim.resumable);
+        let newer = kept_partial(&dir, "b", 400);
+        let newest = kept_partial(&dir, "c", 400);
+
+        // Neither its age nor the size bound touches it, and it is not
+        // what "the newest" means.
+        assert_eq!(tidy_partials(&dir.0, Duration::ZERO, 0), 2);
+        assert!(written.exists() && !newer.exists() && !newest.exists());
+        assert_eq!(dir.names(), RESUME_NAMES);
+
+        // Once the fetch lets go of it, it is like any other. Dropping the
+        // claim tidies with the real bounds, which it is well within.
+        drop(claim);
+        assert_eq!(dir.names(), RESUME_NAMES);
+        assert_eq!(tidy_partials(&dir.0, Duration::ZERO, 0), 1);
         assert!(dir.names().is_empty());
     }
 
@@ -1531,17 +2887,22 @@ mod tests {
         let partial = dir.0.join(format!("abc{PARTIAL_MARKER}1-2"));
         std::fs::write(&partial, b"half").unwrap();
         std::fs::write(dir.0.join("abc"), b"whole").unwrap();
+        kept_partial(&dir, "def", 4);
+        // A description of nothing.
+        std::fs::write(dir.0.join(format!("ghi{RESUME_META_SUFFIX}")), b"{}").unwrap();
 
-        // Too young to be anything but a fetch in progress.
-        assert_eq!(sweep_stale_partials(&dir.0, STALE_PARTIAL_AGE), 0);
-        assert!(partial.exists());
+        // Too young to be anything but a fetch in progress, or one that may
+        // yet be resumed.
+        assert_eq!(tidy_partials(&dir.0, STALE_PARTIAL_AGE, u64::MAX), 0);
+        assert_eq!(dir.names().len(), 5);
 
-        assert_eq!(sweep_stale_partials(&dir.0, Duration::ZERO), 1);
+        // A resumable one and its description count as one.
+        assert_eq!(tidy_partials(&dir.0, Duration::ZERO, u64::MAX), 3);
         assert_eq!(dir.names(), ["abc"]);
 
         // A directory that is not there is not an error.
         assert_eq!(
-            sweep_stale_partials(&dir.0.join("missing"), Duration::ZERO),
+            tidy_partials(&dir.0.join("missing"), Duration::ZERO, u64::MAX),
             0
         );
     }
@@ -1549,7 +2910,11 @@ mod tests {
     /// The streamed fetch against a homeserver, which no unit test can
     /// stand in for: the endpoint, the token, the length it announces.
     ///
-    /// Reads only. Ignored unless asked for, with a session to borrow:
+    /// Reads only. It expects a homeserver that serves no ranges, as
+    /// Synapse does not: the fetch it stops is meant to leave nothing
+    /// behind. [`resumed_fetch_against_a_homeserver()`] is the one for a
+    /// homeserver that does. Ignored unless asked for, with a session to
+    /// borrow:
     ///
     /// ```sh
     /// COMMUNE_TEST_HOMESERVER=http://localhost:8008 \
@@ -1710,6 +3075,174 @@ mod tests {
             assert!(matches!(error, MediaExportError::Gone(_)));
             assert!(!missing_path.exists());
             assert_eq!(partials(&missing_path), 0);
+        }
+    }
+
+    /// Encrypt the file named by `COMMUNE_TEST_PLAIN_FILE` as an attachment,
+    /// writing the ciphertext beside it as `….enc` and what decrypts it as
+    /// `….info.json`: what [`resumed_fetch_against_a_homeserver()`] needs
+    /// to fetch an encrypted media, once the ciphertext has been uploaded.
+    #[test]
+    #[ignore = "makes a fixture for the test below; see its comment"]
+    fn make_encrypted_fixture() {
+        let plain = std::env::var("COMMUNE_TEST_PLAIN_FILE").expect("a file to encrypt");
+        let (ciphertext, info) = encrypt(&std::fs::read(&plain).unwrap());
+
+        std::fs::write(format!("{plain}.enc"), ciphertext).unwrap();
+        std::fs::write(
+            format!("{plain}.info.json"),
+            serde_json::to_vec(&info).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// One streamed fetch against a homeserver, to be run several times
+    /// with the network cut in between: resuming is about what one process
+    /// leaves for the next, and about what a real server answers to a
+    /// `Range`.
+    ///
+    /// The variables of [`streamed_fetch_against_a_homeserver()`], and:
+    ///
+    /// * `COMMUNE_TEST_ENCRYPTED_INFO`: the `….info.json` that
+    ///   [`make_encrypted_fixture()`] wrote, when the media at
+    ///   `COMMUNE_TEST_MXC` is its `….enc`.
+    /// * `COMMUNE_TEST_EXPECT`: `ok`, or `fail` for a fetch that is meant to be
+    ///   cut off.
+    /// * `COMMUNE_TEST_FRESH`: set, to remove the file and its partial file
+    ///   first.
+    /// * `COMMUNE_TEST_EXPORT`: set, to fetch as a save of a room does.
+    ///
+    /// It prints where the progress began and ended, what was left beside
+    /// the file, and the SHA-256 of the file.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a homeserver and a session; see the comment"]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one session, so one test: the steps share the login"
+    )]
+    async fn resumed_fetch_against_a_homeserver() {
+        use matrix_sdk::{SessionMeta, SessionTokens, authentication::matrix::MatrixSession};
+        use sha2::{Digest, Sha256};
+
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let is_set = |name: &str| std::env::var_os(name).is_some();
+
+        crate::config::init_test_config();
+
+        let client = Client::builder()
+            .homeserver_url(var("COMMUNE_TEST_HOMESERVER"))
+            .http_client(crate::tls::matrix_client())
+            .build()
+            .await
+            .unwrap();
+        client
+            .restore_session(MatrixSession {
+                meta: SessionMeta {
+                    user_id: var("COMMUNE_TEST_USER").try_into().unwrap(),
+                    device_id: var("COMMUNE_TEST_DEVICE").into(),
+                },
+                tokens: SessionTokens {
+                    access_token: var("COMMUNE_TEST_TOKEN"),
+                    refresh_token: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let source = if let Ok(info_path) = std::env::var("COMMUNE_TEST_ENCRYPTED_INFO") {
+            let mut file: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(info_path).unwrap()).unwrap();
+            file["url"] = var("COMMUNE_TEST_MXC").into();
+            MediaSource::Encrypted(serde_json::from_value(file).unwrap())
+        } else {
+            MediaSource::Plain(var("COMMUNE_TEST_MXC").into())
+        };
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+        let export = is_set("COMMUNE_TEST_EXPORT");
+        let destination = if export {
+            Destination::Export
+        } else {
+            Destination::Cache
+        };
+        let dir = destination.dir();
+        let file_name = media_file_name(&request);
+        let beside = || {
+            let mut beside: Vec<_> = std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(&file_name))
+                .map(|entry| {
+                    let name = entry.file_name().to_string_lossy()[file_name.len()..].to_owned();
+                    (name, entry.metadata().unwrap().len())
+                })
+                .collect();
+            beside.sort();
+            beside
+        };
+
+        if is_set("COMMUNE_TEST_FRESH") {
+            for (suffix, _) in beside() {
+                std::fs::remove_file(dir.join(format!("{file_name}{suffix}"))).unwrap();
+            }
+            // A save hands back the viewers' copy when there is one.
+            let _ = std::fs::remove_file(Destination::Cache.dir().join(&file_name));
+        }
+        println!("before: {:?}", beside());
+
+        let recorder = Recorder::default();
+        let started = std::time::Instant::now();
+        let fetched = if export {
+            fetch_media_for_export(&client, request)
+                .await
+                .map(|(path, temporary)| {
+                    assert!(temporary);
+                    path
+                })
+        } else {
+            fetch_media_file_streamed(&client, request, Some(&recorder)).await
+        };
+        let reports = recorder.0.lock().unwrap().clone();
+        println!(
+            "after {:?}: {} reports, first {:?}, last {:?}",
+            started.elapsed(),
+            reports.len(),
+            reports.first(),
+            reports.last()
+        );
+        assert!(reports.is_sorted_by_key(|(received, _)| *received));
+        // The tidying that a kept partial file sets off runs on a thread
+        // of its own.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        println!("beside: {:?}", beside());
+
+        match (var("COMMUNE_TEST_EXPECT").as_str(), fetched) {
+            ("ok", Ok(path)) => {
+                assert_eq!(path, dir.join(&file_name));
+                assert_eq!(beside().len(), 1);
+                // A piece at a time, so that the memory this process is
+                // seen to take is the fetch's and not the check's.
+                let mut hasher = Sha256::new();
+                let mut file = std::fs::File::open(&path).unwrap();
+                let mut piece = vec![0; WRITE_BUFFER];
+                loop {
+                    let count = file.read(&mut piece).unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    hasher.update(&piece[..count]);
+                }
+                println!("sha256 {}", hex::encode(hasher.finalize()));
+            }
+            ("fail", Err(error)) => {
+                println!("failed as expected: {error:?}");
+                assert!(matches!(error, MediaExportError::Unreachable(_)));
+                assert!(!dir.join(&file_name).exists());
+            }
+            (expected, fetched) => panic!("expected {expected}, got {fetched:?}"),
         }
     }
 }

@@ -201,6 +201,11 @@ that has not delivered yet, and a bar that appeared on every cold start and
 left a second later would teach nobody anything. The state is on the facade
 for whoever wants a "Connecting…" later.
 
+The bar is `OfflineBanner` in `ui/SidebarScreen.kt`, and it is drawn under the
+header of the room list, of an open room and of a thread. It was on the room
+list alone at first, so a message typed in a room sat at "Sending" with nothing
+on the page saying why.
+
 How soon "Cannot reach the homeserver" appears is the session's timing, not
 the bar's: `is_offline` turns true when the reachability probe fails or after
 missed syncs, and false on the next sync that succeeds.

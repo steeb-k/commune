@@ -265,6 +265,8 @@ private fun ViewerBar(
 /// begun to answer it is a bar that fills and "12.3 of 23.9 MB", or, from a
 /// homeserver that does not say how much is coming, the spinner and what
 /// has arrived so far (doc/android-room-screen.md, "Media in the room").
+/// A fetch that picks up a download that stopped short begins its bar where
+/// that one ended and is labeled "Resuming".
 @Composable
 private fun LoadingNotice(
     page: ViewerPage,
@@ -301,7 +303,12 @@ private fun LoadingNotice(
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            listOfNotNull(label, amount).joinToString(" · "),
+            // A fetch that goes on from what an earlier one left says so:
+            // the bar does not begin empty, and this is why.
+            listOfNotNull(
+                if (progress != null && progress.resumedFrom > 0) "Resuming" else label,
+                amount,
+            ).joinToString(" · "),
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White,
         )

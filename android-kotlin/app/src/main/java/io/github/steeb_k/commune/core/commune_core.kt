@@ -947,6 +947,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_change_password(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_change_room_category(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_clear_focused_listener(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener(
@@ -1069,7 +1071,13 @@ external fun uniffi_commune_core_checksum_method_coreapp_notification_keywords(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_oauth_login_url(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_open_focused_timeline(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_paginate_backwards(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_paginate_focused_backwards(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_paginate_focused_forwards(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards(
 ): Short
@@ -1406,6 +1414,8 @@ external fun uniffi_commune_core_fn_method_coreapp_change_password(`ptr`: Long,`
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_change_room_category(`ptr`: Long,`roomId`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_clear_focused_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 external fun uniffi_commune_core_fn_method_coreapp_clear_member_list_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_commune_core_fn_method_coreapp_clear_pinned_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1528,7 +1538,13 @@ external fun uniffi_commune_core_fn_method_coreapp_notification_keywords(`ptr`: 
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_oauth_login_url(`ptr`: Long,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_open_focused_timeline(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`listener`: Long,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_paginate_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_paginate_focused_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_paginate_focused_forwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_paginate_thread_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,
 ): Long
@@ -2067,6 +2083,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_change_room_category() != 21179.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_focused_listener() != 13678.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener() != 21403.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2148,7 +2167,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media() != 45701.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media_streamed() != 7674.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media_streamed() != 11207.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_finish_oauth_login() != 59415.toShort()) {
@@ -2250,7 +2269,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_oauth_login_url() != 24481.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_open_focused_timeline() != 29739.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_backwards() != 3567.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_focused_backwards() != 32465.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_focused_forwards() != 6687.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards() != 25335.toShort()) {
@@ -2601,7 +2629,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_verification_qr_code() != 19264.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress() != 20249.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress() != 33410.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_memberlistlistener_on_update() != 20923.toShort()) {
@@ -4030,6 +4058,12 @@ public interface CoreAppInterface {
     suspend fun `changeRoomCategory`(`roomId`: kotlin.String, `category`: FfiTargetRoomCategory)
     
     /**
+     * Stop feeding the focused-timeline listener and let go of the
+     * timeline.
+     */
+    fun `clearFocusedListener`()
+    
+    /**
      * Stop feeding the member-list listener.
      */
     fun `clearMemberListListener`()
@@ -4224,9 +4258,12 @@ public interface CoreAppInterface {
      * What `fetch_timeline_media` does, without holding the media in
      * memory and telling `listener` how far it has got.
      *
-     * The file is read from the homeserver a piece at a time, decrypted on
-     * the way, and only takes its place in the cache once it is whole.
-     * Cancelling the call stops the fetch and removes what was written.
+     * The file is read from the homeserver a piece at a time and only
+     * takes its place in the cache once it is whole and, when it is
+     * encrypted, decrypted and checked. Canceling the call stops the
+     * fetch. What had arrived by then, or by the time a fetch failed, is
+     * kept for a day where the homeserver serves ranges, and the next call
+     * for the same media asks for the rest only.
      */
     suspend fun `fetchTimelineMediaStreamed`(`roomId`: kotlin.String, `uniqueId`: kotlin.String, `listener`: MediaProgressListener?): FfiMediaFetch
     
@@ -4450,9 +4487,52 @@ public interface CoreAppInterface {
     suspend fun `oauthLoginUrl`(): kotlin.String
     
     /**
+     * Open a timeline of the given room centered on the given event, and
+     * give it to the given listener, now and on every change. Replaces
+     * any previous focused timeline.
+     *
+     * The call returns once the timeline is built — the event and the
+     * messages around it fetched — or says why it could not be: the event
+     * is not in the room, is not visible to us, or the homeserver could
+     * not be reached. Canceling the call stops the build.
+     *
+     * Such a timeline can be paginated both ways, with
+     * `paginate_focused_backwards()` and `paginate_focused_forwards()`,
+     * but it never receives new events from sync: it is a window into the
+     * history, and `clear_focused_listener()` is the way back to the
+     * room's own timeline, which went on being fed meanwhile. When the
+     * event is a reply inside a thread, the timeline holds that thread
+     * and nothing else, as the SDK's automatic thread mode builds it.
+     *
+     * Items of this timeline are the same `FfiTimelineItem`s, and their
+     * unique IDs are understood by everything that takes one — the media
+     * fetches, `discard_local_echo()` — for as long as the timeline is
+     * open.
+     */
+    suspend fun `openFocusedTimeline`(`roomId`: kotlin.String, `eventId`: kotlin.String, `listener`: TimelineListener)
+    
+    /**
      * Paginate the given room's timeline backwards.
      */
     suspend fun `paginateBackwards`(`roomId`: kotlin.String): FfiPagination
+    
+    /**
+     * Load one batch of older events into the timeline given to
+     * `open_focused_timeline()`. `Failed` when that timeline is not the
+     * open one.
+     */
+    suspend fun `paginateFocusedBackwards`(`roomId`: kotlin.String, `eventId`: kotlin.String): FfiPagination
+    
+    /**
+     * Load one batch of newer events into the timeline given to
+     * `open_focused_timeline()`.
+     *
+     * `ReachedStart` here means the other end: the newest event of the
+     * room is loaded and there is nothing after it — though the timeline
+     * still will not follow the room from there. `Failed` when that
+     * timeline is not the open one.
+     */
+    suspend fun `paginateFocusedForwards`(`roomId`: kotlin.String, `eventId`: kotlin.String): FfiPagination
     
     /**
      * Paginate the thread given to `set_thread_listener()` backwards: one
@@ -5634,6 +5714,22 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Stop feeding the focused-timeline listener and let go of the
+     * timeline.
+     */override fun `clearFocusedListener`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_clear_focused_listener(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
      * Stop feeding the member-list listener.
      */override fun `clearMemberListListener`()
         = 
@@ -6308,9 +6404,12 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
      * What `fetch_timeline_media` does, without holding the media in
      * memory and telling `listener` how far it has got.
      *
-     * The file is read from the homeserver a piece at a time, decrypted on
-     * the way, and only takes its place in the cache once it is whole.
-     * Cancelling the call stops the fetch and removes what was written.
+     * The file is read from the homeserver a piece at a time and only
+     * takes its place in the cache once it is whole and, when it is
+     * encrypted, decrypted and checked. Canceling the call stops the
+     * fetch. What had arrived by then, or by the time a fetch failed, is
+     * kept for a day where the homeserver serves ranges, and the next call
+     * for the same media asks for the rest only.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `fetchTimelineMediaStreamed`(`roomId`: kotlin.String, `uniqueId`: kotlin.String, `listener`: MediaProgressListener?) : FfiMediaFetch {
@@ -7157,6 +7256,51 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Open a timeline of the given room centered on the given event, and
+     * give it to the given listener, now and on every change. Replaces
+     * any previous focused timeline.
+     *
+     * The call returns once the timeline is built — the event and the
+     * messages around it fetched — or says why it could not be: the event
+     * is not in the room, is not visible to us, or the homeserver could
+     * not be reached. Canceling the call stops the build.
+     *
+     * Such a timeline can be paginated both ways, with
+     * `paginate_focused_backwards()` and `paginate_focused_forwards()`,
+     * but it never receives new events from sync: it is a window into the
+     * history, and `clear_focused_listener()` is the way back to the
+     * room's own timeline, which went on being fed meanwhile. When the
+     * event is a reply inside a thread, the timeline holds that thread
+     * and nothing else, as the SDK's automatic thread mode builds it.
+     *
+     * Items of this timeline are the same `FfiTimelineItem`s, and their
+     * unique IDs are understood by everything that takes one — the media
+     * fetches, `discard_local_echo()` — for as long as the timeline is
+     * open.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `openFocusedTimeline`(`roomId`: kotlin.String, `eventId`: kotlin.String, `listener`: TimelineListener) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_open_focused_timeline(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterTypeTimelineListener.lower(`listener`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Paginate the given room's timeline backwards.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -7166,6 +7310,60 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
             UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_backwards(
                 uniffiHandle,
                 FfiConverterString.lower(`roomId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiPagination.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Load one batch of older events into the timeline given to
+     * `open_focused_timeline()`. `Failed` when that timeline is not the
+     * open one.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `paginateFocusedBackwards`(`roomId`: kotlin.String, `eventId`: kotlin.String) : FfiPagination {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_focused_backwards(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiPagination.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Load one batch of newer events into the timeline given to
+     * `open_focused_timeline()`.
+     *
+     * `ReachedStart` here means the other end: the newest event of the
+     * room is loaded and there is nothing after it — though the timeline
+     * still will not follow the room from there. `Failed` when that
+     * timeline is not the open one.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `paginateFocusedForwards`(`roomId`: kotlin.String, `eventId`: kotlin.String) : FfiPagination {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_focused_forwards(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -10125,9 +10323,11 @@ public interface MediaProgressListener {
     
     /**
      * `received` bytes have arrived, out of `total` when the homeserver
-     * said how many there would be. The first call says zero and the last
-     * says the whole. Called on a thread of the core, about a hundred
-     * times for a file of any size.
+     * said how many there would be. The first call says where the fetch
+     * begins — zero, or what an earlier fetch that stopped short had
+     * already brought in when this one resumes it — and the last says the
+     * whole. Called on a thread of the core, about a hundred times for a
+     * file of any size.
      */
     fun `onProgress`(`received`: kotlin.ULong, `total`: kotlin.ULong?)
     
@@ -10237,9 +10437,11 @@ open class MediaProgressListenerImpl: Disposable, AutoCloseable, MediaProgressLi
     
     /**
      * `received` bytes have arrived, out of `total` when the homeserver
-     * said how many there would be. The first call says zero and the last
-     * says the whole. Called on a thread of the core, about a hundred
-     * times for a file of any size.
+     * said how many there would be. The first call says where the fetch
+     * begins — zero, or what an earlier fetch that stopped short had
+     * already brought in when this one resumes it — and the last says the
+     * whole. Called on a thread of the core, about a hundred times for a
+     * file of any size.
      */override fun `onProgress`(`received`: kotlin.ULong, `total`: kotlin.ULong?)
         = 
     callWithHandle {

@@ -17,7 +17,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -220,6 +220,9 @@ struct TimelineInner {
     session: WeakSession,
     /// What this timeline shows.
     focus: TimelineFocusKind,
+    /// What the unique ID of every item of this timeline starts with;
+    /// `None` for the live timeline. See [`Timeline::owns_item()`].
+    id_prefix: Option<String>,
     /// The underlying SDK timeline.
     matrix_timeline: tokio::sync::OnceCell<Arc<SdkTimeline>>,
     /// Whether this is the timeline of the server notices room.
@@ -291,10 +294,27 @@ impl Timeline {
         focus: TimelineFocusKind,
         session: WeakSession,
     ) -> Self {
+        // The SDK numbers the items of each timeline from zero, so the
+        // third item of a thread and the third of the room would carry the
+        // same unique ID. Every timeline but the live one gets a prefix of
+        // its own — a letter for the kind and a number for the instance —
+        // which makes an ID say which timeline it came from, and keeps the
+        // items of a timeline that replaced another from being taken for
+        // the ones before.
+        static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
+        let id_prefix = match &focus {
+            TimelineFocusKind::Live => None,
+            TimelineFocusKind::Thread { .. } => Some('t'),
+            TimelineFocusKind::Pinned => Some('p'),
+            TimelineFocusKind::Event { .. } => Some('f'),
+        }
+        .map(|kind| format!("{kind}{}-", NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)));
+
         Self {
             inner: Arc::new(TimelineInner {
                 matrix_room,
                 focus,
+                id_prefix,
                 session,
                 matrix_timeline: tokio::sync::OnceCell::new(),
                 is_server_notice_room: Arc::new(AtomicBool::new(false)),
@@ -339,6 +359,46 @@ impl Timeline {
     #[must_use]
     pub fn focus(&self) -> &TimelineFocusKind {
         &self.inner.focus
+    }
+
+    /// Whether an item with the given unique ID can only be this
+    /// timeline's.
+    ///
+    /// The unique IDs of a thread, of the pinned events and of a timeline
+    /// focused on an event start with a prefix no other timeline has; the
+    /// live timeline's are the SDK's bare numbers. So an ID that crossed
+    /// the FFI on its own can be taken back to the timeline that drew it,
+    /// rather than looked up in the live one, where the same number is
+    /// some other message.
+    #[must_use]
+    pub fn owns_item(&self, unique_id: &str) -> bool {
+        match &self.inner.id_prefix {
+            Some(prefix) => unique_id.starts_with(prefix.as_str()),
+            None => unique_id.bytes().all(|byte| byte.is_ascii_digit()),
+        }
+    }
+
+    /// Whether the event with the given ID is among the loaded items of
+    /// this timeline.
+    ///
+    /// A timeline that was never built holds nothing, and is not built to
+    /// answer.
+    pub async fn holds_event(&self, event_id: &EventId) -> bool {
+        let Some(matrix_timeline) = self.inner.matrix_timeline.get().cloned() else {
+            return false;
+        };
+        let event_id = event_id.to_owned();
+
+        spawn_tokio!(async move {
+            matrix_timeline
+                .items()
+                .await
+                .iter()
+                .filter_map(|item| item.as_event())
+                .any(|event| event.event_id() == Some(&*event_id))
+        })
+        .await
+        .expect("task was not aborted")
     }
 
     /// The loading state of the timeline.
@@ -430,6 +490,7 @@ impl Timeline {
                 match build_sdk_timeline(
                     inner.matrix_room.clone(),
                     inner.focus.clone(),
+                    inner.id_prefix.clone(),
                     inner.is_server_notice_room.clone(),
                 )
                 .await
@@ -607,6 +668,13 @@ impl Timeline {
             && self.state() != LoadingState::Initial
             && !self.is_loading_end()
             && !self.has_reached_end()
+    }
+
+    /// Load one batch of events at the end of the timeline, if the current
+    /// state allows it; what [`Self::paginate_backwards()`] is to the
+    /// start.
+    pub async fn paginate_forwards(&self) {
+        self.paginate_forwards_while(|| false).await;
     }
 
     /// Load events at the end of the timeline, batch after batch, until
@@ -1271,6 +1339,7 @@ pub async fn check_upload_size(
 async fn build_sdk_timeline(
     matrix_room: matrix_sdk::room::Room,
     focus: TimelineFocusKind,
+    id_prefix: Option<String>,
     is_server_notice_room: Arc<AtomicBool>,
 ) -> Result<SdkTimeline, matrix_sdk_ui::timeline::Error> {
     let own_user_id = matrix_room.own_user_id().to_owned();
@@ -1323,13 +1392,16 @@ async fn build_sdk_timeline(
             },
         };
 
-        matrix_room
+        let mut builder = matrix_room
             .timeline_builder()
             .event_filter(filter)
             .add_failed_to_parse(true)
-            .with_focus(sdk_focus)
-            .build()
-            .await
+            .with_focus(sdk_focus);
+        if let Some(id_prefix) = id_prefix {
+            builder = builder.with_internal_id_prefix(id_prefix);
+        }
+
+        builder.build().await
     });
 
     handle.await.expect("task was not aborted")

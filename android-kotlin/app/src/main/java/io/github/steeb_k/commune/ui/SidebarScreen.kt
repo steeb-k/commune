@@ -275,7 +275,7 @@ private fun AccountSwitcherSheet(state: CommuneState) {
 /// keep failing. While the session is only starting up the bar stays
 /// away, as it does when all is well (doc/android-settings.md, "Offline").
 @Composable
-private fun OfflineBanner(state: CommuneState) {
+internal fun OfflineBanner(state: CommuneState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val manager = remember {
         context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -290,9 +290,12 @@ private fun OfflineBanner(state: CommuneState) {
             }
 
             override fun onLost(network: android.net.Network) {
-                // The default network went; another may already have
-                // taken its place, in which case `onAvailable` follows.
-                main.post { online = manager?.activeNetwork != null }
+                // The default network went. When another takes its place
+                // the platform says so with `onAvailable` and no `onLost`,
+                // so this is always "none". Asking `activeNetwork` here
+                // instead raced the platform: it could still name the
+                // network being lost, and the bar never came.
+                main.post { online = false }
             }
         }
         try {

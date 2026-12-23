@@ -1614,6 +1614,13 @@ Entries marked `[x]` were seen on the emulator on 17 December 2026, driven by
 * [x] **A file the server no longer has is counted, not waited for.** With a
       few of the room's media deleted on the server, the job finishes and its
       result says how many could not be fetched. Emulator, 17 December 2026.
+* [ ] **Save All of large videos keeps memory flat.** Third round of 22
+      December (`doc/media-saving.md`, "Resuming a download, and a save that
+      streams"). In a room with several videos of 50 MB or more, start Save
+      All and watch the process (`dumpsys meminfo`, or the profiler): the
+      native heap does not grow by the size of the files in flight, as it
+      did, and every video in the folder plays. The same in an encrypted
+      room.
 * [ ] **Two rooms queue.** Start Save All in one room, then in another: the
       second row says nothing is happening yet, the notification says one
       more room is queued, and it starts when the first ends. Account
@@ -2086,12 +2093,31 @@ while a file is on its way.
 * [ ] **Memory stays flat.** Watch the process in Android Studio's profiler
       (or `dumpsys meminfo`) while a 50 MB video downloads: the native heap
       does not grow by the size of the file, as it did.
-* [ ] **Cancelling leaves no partial file.** Cancel halfway, then look in the
+* [ ] **Canceling leaves no partial file on Synapse.** Against a stock
+      Synapse, which serves no ranges: cancel halfway, then look in the
       application's `cache/media/` (`run-as`): no `….partial-…` file is left,
       and playing again starts the bar from nothing.
 * [ ] **Killing the app mid-download leaves no broken video.** Force-stop
-      halfway, open again and play: it downloads again from nothing and
-      plays, rather than failing on half a file.
+      halfway, open again and play: it downloads again — from nothing on
+      Synapse — and plays, rather than failing on half a file.
+* [ ] **A download that failed resumes.** Third round of 22 December
+      (`doc/media-saving.md`, "Resuming a download, and a save that
+      streams"). This needs a homeserver that serves ranges, which Synapse
+      does not: a media repository or proxy in front of it that answers
+      `Range` and says `Accept-Ranges: bytes`. Start a large video on a
+      throttled link, cut the link halfway, and wait for "Could not download
+      the file". Restore the link and tap Try Again: the bar begins about
+      where it stopped, not empty, over "Resuming · 31.0 of 58.0 MB", and the
+      video plays when it lands.
+* [ ] **A canceled download resumes too.** Same homeserver. Cancel halfway,
+      play again: "Resuming" and a bar that begins part full. In
+      `cache/media/` between the two there is one `….partial-resume` file and
+      its `.meta`, and after the video lands neither is left.
+* [ ] **An encrypted video resumes and plays.** The same two in an encrypted
+      room. The bar sits full for a moment at the end while the file is
+      decrypted, then the player takes over.
+* [ ] **A download begun from nothing still says "Downloading"**, never
+      "Resuming", on any homeserver.
 * [ ] **A picture's ring fills.** Opening a large picture on its small copy,
       the small ring near the bottom fills as a circle instead of spinning,
       then goes when the picture sharpens.
@@ -2106,9 +2132,9 @@ while a file is on its way.
 * [ ] **Cancel, back and the arrow all leave**, and nothing pops up later —
       wait past the time the download would have taken, in the room and
       after leaving it.
-* [ ] **Cancelling stops the download.** After Cancel the traffic stops
+* [ ] **Canceling stops the download.** After Cancel the traffic stops
       (watch the throttled link or the homeserver's log), and playing the
-      video again starts from nothing.
+      video again starts from nothing on Synapse.
 * [ ] **The video plays when it lands**, with the bar following the player's
       controls: both go away after a few seconds and a tap brings both back.
 * [ ] **A connection dropped mid-download** ends in "Could not download the
@@ -2439,11 +2465,58 @@ accounts are needed for most of it — one an admin of a room, one not.
       down, tinted for about three seconds, and the room is not stuck to the
       bottom afterwards. New messages still arrive.
 * [ ] **A result far back** shows "Looking for the message…" over the
-      composer while history loads, then lands. Cancel stops it.
-* [ ] **A result that is a reply inside a thread** ends in a toast saying it
-      may be in a thread. This is the known gap.
+      composer for a moment, then the list is replaced by the history around
+      the message: it sits a third of the way down, tinted, with messages
+      above and below it. Cancel, pressed in time, leaves the room as it
+      was. This has no distance limit any more — try a message thousands
+      back.
+* [ ] **The focused view scrolls both ways.** Scrolling up loads older
+      messages with the spinner at the top; scrolling down loads newer ones
+      with a spinner at the bottom, and the list does not jump as either
+      page lands.
+* [ ] **"Jump to latest" is always in the corner of the focused view**, as a
+      button with those words, and returns to the room at its newest
+      message. Messages that arrived meanwhile are there.
+* [ ] **Back from the focused view returns to the room where it was**
+      before the jump — the system's back and the arrow in the header — and
+      a second back leaves the room.
+* [ ] **Nothing is marked read from the focused view.** With somebody
+      writing in the room while an old message is on screen, the room still
+      counts unread until Jump to latest.
+* [ ] **Sending from the focused view returns to the bottom of the room**,
+      where the message appears — text, a file and a voice message alike.
+* [ ] **Reacting to, editing and removing a message work in the focused
+      view**, and a picture in it opens the right picture.
+* [ ] **A result that is a reply inside a thread** opens that thread's
+      messages in the room screen, the reply tinted. (It used to end in a
+      toast.)
 * [ ] **Tapping a pinned message** does the same jump, and so does Show in
-      Room from its sheet.
+      Room from its sheet. An old pinned message opens the focused view.
+* [ ] **Tapping the quote of a reply goes to the message quoted**, in the
+      room and in the focused view; in a thread and in the pinned list the
+      quote is not a button.
+* [ ] **A `matrix.to` link to a message in a room we are in** opens the room
+      at that message — tapped in a message, and from another application.
+      With that room already open it goes to the message without the room
+      reloading.
+* [ ] **Leaving the room from the focused view and coming back** opens it at
+      the newest message, not in the focused view.
+
+### Media outside the room's own list
+
+* [ ] **A picture inside a thread shows its own thumbnail and opens its own
+      picture** — not another message's, and not an endless spinner. Check
+      in a thread whose replies were sent long before anything now loaded in
+      the room.
+* [ ] **A video, a file and a voice message inside a thread** play, open and
+      play.
+* [ ] **The same four in the pinned list.**
+* [ ] **Save is offered on a media message in a thread and in the pinned
+      list**, and saves the right file.
+* [ ] **Properties on a threaded reply shows its JSON**, not "The source of
+      the event is not available". Also on a pinned message from long ago.
+* [ ] **Discard on a message that failed to send inside a thread** removes
+      it.
 
 ### Shields
 
@@ -2458,3 +2531,16 @@ accounts are needed for most of it — one an admin of a room, one not.
 
 * [ ] **The Matrix Username field does not capitalize** the first letter.
 * [ ] **The keyboard's Done on the recovery-key field submits it.**
+
+## Small fixes of 22 December 2026, after the second round
+
+* [ ] **The offline bar inside a room and a thread.** With the network off,
+      open a room: the bar is under the room's header, and under a thread's.
+* [ ] **Notification titles.** A room with several unread reads "Dev Chat (5
+      unread)", a direct chat "5 unread", and a count over 99 "99+".
+* [ ] **A caption with the keyboard up.** Pick photos, tap the caption
+      field on the preview page: the pictures, the field and Send stay on
+      screen above the keyboard. The page went blank here until 22 December
+      2026, because the keyboard was taken off its height three times.
+* [ ] **The offline bar appearing while a room is open.** Open a room, then
+      turn the network off: the bar comes without leaving the room.

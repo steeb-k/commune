@@ -155,11 +155,22 @@ messages" would sometimes be a lie.
 seen: a tap on a pinned message goes to it in the room
 (`CommuneState.jumpToEvent()`, see `doc/android-room-screen.md`, "Going to a
 message"), and a long press opens the action sheet in its `Pinned` form —
-Copy Text, Forward, Unpin, Copy Message Link, Show in Room, Properties,
-Report, Remove. It used to arm a sheet the screen never drew,
+Copy Text, Forward, Save, Unpin, Copy Message Link, Show in Room,
+Properties, Report, Remove. It used to arm a sheet the screen never drew,
 which then opened over the room on the way back. No reactions there: the
-facade reacts through the live timeline or the open thread's, not the
-pinned one.
+sheet does not offer them in the pinned list. The facade's
+`toggle_reaction()` would now go through the pinned timeline when that is
+the one holding the event, and nobody has tried it.
+
+A pinned message is usually old, and both things that are done with one
+used to depend on the room's live timeline having loaded it. Going to it now
+opens a timeline focused on it when the room's has not. A picture, a video
+or a file in the list is fetched through the pinned timeline itself, which
+`set_pinned_listener()` keeps for as long as the list is open
+(`open_pinned`) — it used to be looked up by its unique ID in the room's
+timeline, where that ID is some other message. _Properties_ reads the pinned
+timeline's item. `doc/android-room-screen.md`, "An item belongs to its
+timeline".
 
 _Pin_ and _Unpin_ are offered only where `message_permissions()` says our
 member may send `m.room.pinned_events`. They were offered to everybody.

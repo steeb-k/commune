@@ -1655,3 +1655,9 @@ real desktop.
 * [ ] **A GIF in the timeline and in the media viewer.** Click one of them:
       it plays in the viewer, and the one in the timeline is still playing
       when the viewer closes.
+
+## New Room starts encrypted
+
+* [ ] **The switch is on when the dialog opens.** New Room, Private: End-to-End
+      Encryption is on before anything is clicked. Seen in the hidden rig on 22
+      December 2026; not on a real desktop.
