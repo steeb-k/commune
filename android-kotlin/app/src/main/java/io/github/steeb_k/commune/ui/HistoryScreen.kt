@@ -162,10 +162,10 @@ fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
                     Column {
                         Text(
                             "Every $noun other people have sent to this room is saved to " +
-                                "$folder. Anything already saved is skipped. It runs in the " +
+                                "$folder. Anything already saved there is skipped. It runs in the " +
                                 "background and carries on if the connection drops or the " +
                                 "app is closed; its progress is here, in the notification " +
-                                "and in Account Settings, where it can be paused or stopped."
+                                "and in Settings, under Media, where it can be paused or stopped."
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

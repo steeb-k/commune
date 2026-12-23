@@ -38,7 +38,7 @@ import io.github.steeb_k.commune.core.FfiVerificationState
 fun SettingsScreen(state: CommuneState) {
     val settings = state.settings
 
-    SettingsPage("Account Settings", onBack = { state.closeSettings() }, scroll = state.settingsScroll) {
+    SettingsPage("Account Settings", onBack = { state.settingsBack() }, scroll = state.settingsScroll) {
         val userId = state.ownUserId
         if (userId != null) {
             Text(

@@ -49,7 +49,7 @@ use matrix_sdk::Client;
 use ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedRoomId, RoomId, UInt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     matrix::media::MediaExportError,
@@ -374,8 +374,10 @@ pub fn set_file_time_of_fd(fd: std::os::fd::RawFd, timestamp_ms: u64) -> bool {
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
     let set = file.set_modified(time);
     let _ = file.into_raw_fd();
+    // Not a warning: Android refuses this for most files and the caller
+    // has another way to try, and says so itself when that fails too.
     if let Err(error) = &set {
-        warn!("Could not date a saved file through its descriptor: {error}");
+        debug!("Could not date a saved file through its descriptor: {error}");
     }
     set.is_ok()
 }

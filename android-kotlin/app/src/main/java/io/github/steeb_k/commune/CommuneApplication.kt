@@ -33,6 +33,7 @@ class CommuneApplication : Application() {
         // Before any window: the theme is read by the first frame.
         AppPrefs.load(this)
         io.github.steeb_k.commune.ui.Clock.refresh(this)
+        watchClockSetting()
         // Before the state reads the push mode: a distributor that has
         // gone changes it, and one that is there is asked to confirm the
         // registration, as its connector wants on every start.
@@ -63,6 +64,27 @@ class CommuneApplication : Application() {
             } catch (_: Exception) {
                 // The cache is the system's to trim anyway.
             }
+        }
+    }
+
+    /// Follow the system's 12/24-hour setting as it is changed, with a
+    /// window up or not.
+    private fun watchClockSetting() {
+        val observer = object : android.database.ContentObserver(
+            android.os.Handler(android.os.Looper.getMainLooper()),
+        ) {
+            override fun onChange(selfChange: Boolean) {
+                io.github.steeb_k.commune.ui.Clock.refresh(this@CommuneApplication)
+            }
+        }
+        try {
+            contentResolver.registerContentObserver(
+                android.provider.Settings.System.getUriFor(android.provider.Settings.System.TIME_12_24),
+                false,
+                observer,
+            )
+        } catch (_: Exception) {
+            // The next window to start reads the setting anyway.
         }
     }
 

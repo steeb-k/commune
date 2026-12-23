@@ -239,7 +239,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra("room_id")?.let { state.openRoomById(it, intent.getStringExtra("account")) }
+        intent.getStringExtra("room_id")?.let {
+            state.openRoomById(it, intent.getStringExtra("account"), intent.getStringExtra("thread_root"))
+        }
         handleRedirect(intent)
         handleMatrixLink(intent)
         handleShare(intent)
@@ -460,7 +462,9 @@ class MainActivity : ComponentActivity() {
             )
         }
         if (!replayed) {
-            intent?.getStringExtra("room_id")?.let { state.openRoomById(it, intent.getStringExtra("account")) }
+            intent?.getStringExtra("room_id")?.let {
+                state.openRoomById(it, intent.getStringExtra("account"), intent.getStringExtra("thread_root"))
+            }
             handleRedirect(intent)
             handleMatrixLink(intent)
             handleShare(intent)
@@ -611,7 +615,7 @@ private fun CommuneApp(state: CommuneState) {
                 BackHandler { state.closeIgnoredUsers() }
                 io.github.steeb_k.commune.ui.IgnoredUsersScreen(state)
             } else if (state.settingsOpen) {
-                BackHandler { state.closeSettings() }
+                BackHandler { state.settingsBack() }
                 SettingsScreen(state)
             } else if (state.openSpace != null) {
                 // To the space this one was opened from, when it is a

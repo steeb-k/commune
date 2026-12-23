@@ -258,6 +258,15 @@ From the second heavy-use pass.
 * **Removing somebody from the room closes their profile sheet.** It stayed
   open, still listing the room as shared.
 
+## Fixes from the third pass, 23 December 2026
+
+* **Back closes the search** (C9). With a query typed and the keyboard put
+  away, Back left the application. `SidebarScreen` has a `BackHandler` while
+  the search is open that closes it and clears the query.
+* **"No results"** where a query matches no room, in place of an empty page.
+  Counted over the sections the list shows, so a query that only matches a
+  room in a section it does not draw says the same.
+
 ## Not done
 
 * The room list's time does not tick over at midnight on its own.

@@ -411,7 +411,7 @@ class CommuneState(context: Context) {
     private var sessionsRestored = false
 
     /// A notification tapped before then: its account and its room.
-    private var pendingNotification: Pair<String, String>? = null
+    private var pendingNotification: Triple<String, String, String?>? = null
 
     init {
         Native.seed(context.applicationContext)
@@ -485,9 +485,9 @@ class CommuneState(context: Context) {
                         watchVerifications()
                         watchCalls()
                         loadProfile()
-                        pendingNotification?.let { (account, roomId) ->
+                        pendingNotification?.let { (account, roomId, threadRoot) ->
                             pendingNotification = null
-                            openRoomById(roomId, account)
+                            openRoomById(roomId, account, threadRoot)
                         }
                     }
                 }
@@ -1065,10 +1065,12 @@ class CommuneState(context: Context) {
 
     /// What Back does on the room screen: back to the search results a
     /// message was gone to from, then out of the history around a message,
+    /// then to where the room was read before a message in it was gone to,
     /// then to the room a link was followed out of, then to the room list.
     fun roomBack() {
         if (returnToSearch()) return
         if (leaveFocus()) return
+        if (returnFromJump()) return
         val previous = roomBackStack.removeLastOrNull()
         val room = previous?.let { place -> rooms.find { it.roomId == place.roomId } }
         if (room == null) {
@@ -1093,8 +1095,7 @@ class CommuneState(context: Context) {
 
     fun restorePlace(account: String?, roomId: String, threadRoot: String?) {
         if (openRoom != null) return
-        restoreThread = threadRoot?.let { Place(roomId, it) }
-        openRoomById(roomId, account)
+        openRoomById(roomId, account, threadRoot)
     }
 
     /// The account, room and thread on screen, for the window to save.
@@ -1134,6 +1135,7 @@ class CommuneState(context: Context) {
         }
         openRoom = room
         timelineScroll = TimelineScroll()
+        forgetJumpReturns()
         roomVisit++
         paginatingOlder = false
         olderExhausted = false
@@ -1240,6 +1242,7 @@ class CommuneState(context: Context) {
         }
         openRoom = null
         roomBackStack.clear()
+        forgetJumpReturns()
         forgetSearchReturn()
         roomVisit++
         paginatingOlder = false
@@ -1355,7 +1358,9 @@ class CommuneState(context: Context) {
     fun openSearchResult(eventId: String) {
         roomSearchOpen = false
         searchReturn = true
-        jumpToEvent(eventId)
+        // Back from a result is the results, which is all the way back
+        // there needs to be.
+        jumpToEvent(eventId, remember = false)
     }
 
     /// Back to the search results from the message one of them led to.
@@ -1467,7 +1472,10 @@ class CommuneState(context: Context) {
     val roomItems: List<FfiTimelineItem>
         get() = if (focusedEventId != null) focusItems else timeline
 
-    fun jumpToEvent(eventId: String) {
+    /// `remember` is whether Back should come back to where the room was
+    /// being read: yes for a tap on something in the room, no for a jump
+    /// that has its own way back.
+    fun jumpToEvent(eventId: String, remember: Boolean = true) {
         val room = openRoom ?: return
         if (roomSearchOpen) closeRoomSearch()
         if (pinnedOpen) closePinned()
@@ -1478,7 +1486,58 @@ class CommuneState(context: Context) {
             pendingJump = eventId
             return
         }
-        resolveJump(eventId, room.roomId)
+        resolveJump(eventId, room.roomId, remember)
+    }
+
+    /// A place in the room's own timeline: the key of the item at the top
+    /// of the list and how far it was scrolled past, or the bottom.
+    class ScrollPlace(val anchor: Any?, val offset: Int, val atBottom: Boolean)
+
+    /// Where the room's own timeline was each time a message it holds was
+    /// gone to, oldest first. A message the timeline has loaded is
+    /// scrolled to in place, with no focused timeline to leave, and Back
+    /// used to have nothing to undo: it left the room from wherever the
+    /// quote of a reply had taken the reader. The more history the device
+    /// keeps, the more jumps are of this kind.
+    private val jumpReturns = ArrayDeque<ScrollPlace>()
+
+    /// The place the room's own timeline is to scroll back to; the list
+    /// takes it and says so with `scrollRestored()`.
+    var scrollRestore by mutableStateOf<ScrollPlace?>(null)
+        private set
+
+    fun scrollRestored(place: ScrollPlace) {
+        if (scrollRestore === place) scrollRestore = null
+    }
+
+    private fun rememberJumpOrigin() {
+        val scroll = timelineScroll
+        val first = scroll.list.layoutInfo.visibleItemsInfo.firstOrNull()
+        val place = ScrollPlace(
+            anchor = first?.key,
+            offset = scroll.list.firstVisibleItemScrollOffset,
+            atBottom = scroll.stickToBottom || first == null,
+        )
+        jumpReturns.addLast(place)
+        while (jumpReturns.size > ROOM_BACK_STACK) jumpReturns.removeFirst()
+    }
+
+    /// Back to where the room was being read before the last jump inside
+    /// its own timeline. False when there was none.
+    private fun returnFromJump(): Boolean {
+        val place = jumpReturns.removeLastOrNull() ?: return false
+        jumpTarget = null
+        highlightedEventId = null
+        scrollRestore = place
+        if (place.atBottom) markReadIfActive()
+        return true
+    }
+
+    /// The reader went to the newest message themselves, or left the
+    /// room: there is nowhere to go back to.
+    fun forgetJumpReturns() {
+        jumpReturns.clear()
+        scrollRestore = null
     }
 
     /// Counts the jumps asked for, so that the answer to an older one —
@@ -1488,11 +1547,11 @@ class CommuneState(context: Context) {
 
     /// Go to the event wherever it is shown: in the list on screen, in its
     /// thread, or in a timeline built around it.
-    private fun resolveJump(eventId: String, roomId: String) {
+    private fun resolveJump(eventId: String, roomId: String, remember: Boolean = false) {
         jumpVisit++
         val visit = jumpVisit
         if (holds(timeline, eventId) || holds(focusItems, eventId)) {
-            goToEvent(eventId, roomId)
+            goToEvent(eventId, roomId, remember)
             return
         }
         // A reply in a thread is in neither: the room's timelines leave
@@ -1560,7 +1619,7 @@ class CommuneState(context: Context) {
     private fun holds(items: List<FfiTimelineItem>, eventId: String): Boolean =
         items.any { it is FfiTimelineItem.Event && it.eventId == eventId }
 
-    private fun goToEvent(eventId: String, roomId: String) {
+    private fun goToEvent(eventId: String, roomId: String, remember: Boolean = false) {
         if (openRoom?.roomId != roomId) return
         if (focusedEventId != null && holds(focusItems, eventId)) {
             // Somewhere else in the window that is already open.
@@ -1569,6 +1628,8 @@ class CommuneState(context: Context) {
         }
         if (holds(timeline, eventId)) {
             closeFocus()
+            if (remember) rememberJumpOrigin()
+            scrollRestore = null
             // Let go of the bottom before the list is drawn again: a list
             // that was holding it would go there first.
             timelineScroll.stickToBottom = false
@@ -4433,7 +4494,13 @@ class CommuneState(context: Context) {
     /// When that is not the one on screen the window goes to it first, as
     /// the GTK application's does when a notification names another
     /// session, and the room opens there.
-    fun openRoomById(roomId: String, account: String? = null) {
+    ///
+    /// `threadRoot` is the thread to open over the room: the one a
+    /// notification's reply is in, or the one the application was ended
+    /// in. The tap on a thread reply's notification used to open the room,
+    /// where the reply is not shown and its thread stayed unread.
+    fun openRoomById(roomId: String, account: String? = null, threadRoot: String? = null) {
+        restoreThread = threadRoot?.let { Place(roomId, it) }
         // A notification tap outranks whatever page happens to be open:
         // the routing chain is first-match, so those have to close.
         closeSettings()
@@ -4446,7 +4513,7 @@ class CommuneState(context: Context) {
             if (!sessionsRestored) {
                 // The tap started the process; nobody knows the accounts
                 // yet. The restore picks this up when it does.
-                pendingNotification = account to roomId
+                pendingNotification = Triple(account, roomId, threadRoot)
                 return
             }
             if (account != app.sessionUserId()) {
@@ -5090,17 +5157,33 @@ class CommuneState(context: Context) {
     var sidebarList by mutableStateOf(androidx.compose.foundation.lazy.LazyListState())
         private set
 
+    /// Whether Account Settings was opened from the Settings page, which
+    /// is then where Back from it goes.
+    private var settingsFromApp = false
+
     /// Account Settings, for the selected account.
-    fun openSettings() {
+    fun openSettings(fromAppSettings: Boolean = false) {
         settingsScroll = androidx.compose.foundation.ScrollState(0)
         settings = app.sessionSettings()
         settingsOpen = true
+        settingsFromApp = fromAppSettings
         refreshRecoveryState()
         refreshSecurityState()
     }
 
     fun closeSettings() {
         settingsOpen = false
+        settingsFromApp = false
+    }
+
+    /// What Back does on Account Settings: to the Settings page when that
+    /// is where it was opened from, and to the room list otherwise. It
+    /// used to be the room list either way, which from Settings is two
+    /// pages back for one press.
+    fun settingsBack() {
+        val toApp = settingsFromApp
+        closeSettings()
+        if (toApp) openAppSettings()
     }
 
     /// Read the encryption state again without deciding anything about
@@ -5296,7 +5379,15 @@ class CommuneState(context: Context) {
         return ViewerPage(
             key = eventId,
             title = event.body,
-            subtitle = viewerSubtitle(event.sender, event.timestamp.toLong()),
+            // The history names its senders by ID alone; the room's
+            // members say what they are called, so that the viewer reads
+            // the same from the grid as from the timeline.
+            subtitle = viewerSubtitle(
+                composerMembers.firstOrNull { it.userId == event.sender }
+                    ?.displayName?.takeIf { it.isNotBlank() }
+                    ?: event.sender,
+                event.timestamp.toLong(),
+            ),
             mime = event.mimeType,
             size = event.size?.toLong(),
             isVideo = isVideo,

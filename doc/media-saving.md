@@ -40,7 +40,10 @@ Without a choice it is Downloads, through `MediaStore.Downloads` as before.
 Settings ▸ Media ▸ Save Folder ▸ Change opens the system folder picker
 (`ACTION_OPEN_DOCUMENT_TREE`); the grant is persisted with
 `takePersistableUriPermission`, the tree URI is kept in the `media_save`
-preferences, and files are written with `DocumentsContract.createDocument`.
+preferences, and files are written with `DocumentsContract.createDocument` —
+or, since 23 December 2026, through MediaStore into the same directory where
+MediaStore serves it, which is what lets the file be dated ("A chosen folder
+is written through MediaStore where it can be", below).
 No storage permission is involved either way. The provider picks another name
 when one is taken, so two `image.png` become `image.png` and `image (1).png`.
 
@@ -133,8 +136,26 @@ notification.
 `filesDir/saved-media.txt`. A job skips what is in it, so a second run over
 the same room fetches only what is new, and its result says how many were
 skipped. A save of a selection does not consult the record — picking a file
-by hand is asking for it again. Changing the save folder empties the record:
-it is a fact about a folder.
+by hand is asking for it again. The record is a fact about a folder, so each
+folder has its own: `saved-media.txt` is Downloads', and a chosen folder's is
+`saved-media-<first eight bytes of the SHA-256 of its tree URI>.txt`.
+Changing the folder takes up that folder's record (`loadSaved()`) and leaves
+the other where it is.
+
+Until the third pass of 23 December 2026 there was one record and changing
+the folder emptied it (finding C2). Changing the folder and pressing Reset —
+back to the folder the files are in — then made the next Save All write every
+file again beside itself as `name (1)`, under a dialog that says what is
+already saved is skipped. Of the three ways out — keep the record, look in
+the folder for the file, or change the dialog's words — keeping one record
+for each folder is the one that leaves the design as it was written: the
+record stays a fact about a folder, and stops being thrown away when the
+folder is merely not in use. Looking in the folder cannot tell a file this
+application saved from another of the same name, and through the Storage
+Access Framework is a query for each file; and the words were right about
+what the feature is meant to do. The dialog now says "already saved there".
+What it still does not know: a file deleted from the folder by hand stays in
+the record, and is not saved again by Save All — a selection saves it.
 
 Seen on the emulator on 17 December 2026 against a room of 801 pictures: the
 homeserver stopped mid-run (the job waited at 336 with nothing written, then
@@ -656,11 +677,12 @@ and sets the time on it (`media_save::set_file_time_of_fd`; the descriptor
 stays Kotlin's). `MediaSaver.save()` takes the time as its last argument and
 every caller passes its event's.
 
-* **Downloads** (`saveToDownloads`): after the bytes are written and while
-  the row is still pending, in this order — `dateFile` (the descriptor);
-  when that is refused, `datePendingFile` (the path from the row's `DATA`
-  column and `File.setLastModified`, which Android 11 and later allow for a
-  file the application put there); then `dateRow`, which writes `DATE_TAKEN`
+* **Downloads** (`saveToDownloads`, which is `saveToCollection` on the
+  Downloads collection): after the bytes are written and while
+  the row is still pending, in this order — `datePendingFile` (the path
+  from the row's `DATA` column and `File.setLastModified`, which Android 11
+  and later allow for a file the application put there); when that is
+  refused, `dateFile` (the descriptor); then `dateRow`, which writes `DATE_TAKEN`
   for an image or a video and `DATE_MODIFIED`, each in an update of its own
   so that a refusal of one is not a refusal of both. Only then is
   `IS_PENDING` cleared. The order matters: publishing is what makes
@@ -668,10 +690,10 @@ every caller passes its event's.
   time then, and `DATE_TAKEN` from the picture's EXIF when it has any. So
   what `dateRow` wrote survives only where MediaStore does not overwrite it,
   and the file's own time is the one that counts.
-* **A chosen folder** (`saveToTree`): `dateFile` after the write is closed.
-  There is no second way: a document has no path the application may use
-  and no column to write. Whether the descriptor may be dated is up to the
-  provider that serves the folder.
+* **A chosen folder** (`saveToTree`): through MediaStore where the folder
+  is one it serves, and then exactly as Downloads; otherwise a document,
+  which is dated only if its provider allows it. The next section is the
+  whole of it.
 * **The room-key export** goes through `saveToDownloads` with no time and is
   dated now, which is right: it is not a message's file.
 
@@ -698,10 +720,90 @@ Not done, and why:
 * **On Android 10 a file in Downloads may stay dated now** if the
   descriptor is refused: there is no path access to fall back to.
 
-None of the Android side has been seen on a device or an emulator; see
-`doc/eyeball-android.md`. The core's part is under test
+When this was written none of the Android side had been seen. The third
+pass of 23 December 2026 saw it on the emulator (API 36): every save into
+Downloads is dated as its message, and a save into a chosen folder was dated
+today — the next section. The core's part is under test
 (`a_saved_file_takes_the_date_of_its_message`, on a descriptor as well as a
 path).
+
+### A chosen folder is written through MediaStore where it can be
+
+Finding C1 of the third pass. A file saved to a folder chosen in the picker
+was dated today on both paths tried, and the folder was an ordinary one —
+`Pictures/CommuneP3`, served by Android's own storage provider, as nearly
+every folder anybody picks is. So the date reached Downloads and nothing
+else.
+
+**Why.** A document made with `DocumentsContract.createDocument` is the
+storage provider's file. The system lets only a file's owner change its
+times, and every way of asking was refused, each with
+`E/MediaProvider: Permission to access file: … is denied`:
+
+| tried | result |
+|-------|--------|
+| a descriptor opened from the document URI after the write, `futimens` in the core | `Permission denied` (what shipped, and what the pass found) |
+| the descriptor the bytes were written through, dated before it is closed | `Permission denied` |
+| the path the document ID spells out (`primary:Pictures/…` → `/storage/emulated/0/Pictures/…`) and `File.setLastModified` | refused |
+
+There is no column either: `DocumentsContract` has nothing for a
+modification time, and the document is not a MediaStore row of ours.
+
+**What works** is not making a document. A folder on the device's own
+storage under one of the standard directories is also a place MediaStore
+writes to, and a file inserted there is this application's, to date like one
+in Downloads. `saveToTree` therefore tries, in order:
+
+1. `collectionPathOf(tree)` — the tree URI as a MediaStore `RELATIVE_PATH`
+   (`Pictures/CommuneP3/`), when the authority is
+   `com.android.externalstorage.documents`, the document ID begins
+   `primary:`, the path is not the top of the storage, and the grant for the
+   tree is still held (`persistedUriPermissions`). The last is so that a
+   folder the person took back in the system's settings is not written to by
+   another door.
+2. `saveToCollectionFolder` — an insert into the collection of the file's
+   kind (Images, Video or Audio by MIME type), then into Files. MediaStore
+   decides which directories each takes and refuses the rest before
+   anything is created (`IllegalArgumentException`, "Primary directory
+   Pictures not allowed for …; allowed directories are [Download,
+   Documents]"), so a refusal costs nothing. The write, the date and the
+   publish are `saveToCollection`, the same code as Downloads.
+3. `saveToDocumentTree` — the document, as before, when MediaStore will not
+   have it. `dateDocument` asks the descriptor of any provider but the
+   device's own storage, where the answer is known and each try is an error
+   line from the system; the file then keeps today's date and one line at
+   info level says so.
+
+What that comes to:
+
+| the folder | the file | dated as its message |
+|------------|----------|----------------------|
+| under Pictures or DCIM | a picture or a video | yes |
+| under Movies | a video | yes |
+| under Music and its kin | audio | yes |
+| under Documents or Download | anything | yes |
+| under Pictures | a PDF, an archive | no — MediaStore refuses it there, the document is the provider's |
+| a card, a USB drive, a cloud provider | anything | only if that provider lets a descriptor be dated; not seen |
+
+The top of the storage cannot be chosen at all: the system's picker says
+"Can't use this folder".
+
+Seen on the emulator, 23 December 2026: a picture saved from a message's
+menu and one from the viewer into `Pictures/CommuneP3`, dated 20 December
+09:04 and 18 December 20:17 as their messages were; an archive and a shell
+script into the same folder, dated today, with the info line. A name that is
+taken gets `(1)` after it from MediaStore, as it did from the provider.
+
+A side effect worth knowing: a file written this way belongs to Commune in
+MediaStore's books, as a file in Downloads does, where a document belonged
+to nobody. Nothing reads that today.
+
+**The log.** The core's "Could not date a saved file through its descriptor"
+was a warning on every save into Downloads — 140 in one pass — though the
+path then dated the file. It is at debug level now
+(`media_save::set_file_time_of_fd`), the path is tried first, and Kotlin
+warns once, under the tag `MediaSaver`, only when nothing dated the file.
+The core's own lines are under the tag `Commune`, not `MediaSaver`.
 
 ## Rebase guide
 

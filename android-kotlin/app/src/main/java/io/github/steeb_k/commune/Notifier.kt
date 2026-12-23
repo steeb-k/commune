@@ -369,9 +369,12 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
         AnnouncedMessages.heard(context, account)
         val invite = notification.body is FfiNotificationBody.Invite
         val timestamp = notification.timestamp.toLong()
-        // An invitation carries no time. The ones a new login finds
-        // waiting are its backlog like everything else it finds.
-        if (invite && AnnouncedMessages.settling(context, account)) return
+        // An invitation carries no time, so the core says which ones a new
+        // login found waiting: those are its backlog like everything else
+        // it finds. This used to go by the clock — any invitation in the
+        // account's first minute — and so lost the ones that arrived in
+        // that minute, which are as much news as a message is.
+        if (invite && notification.backlog) return
         if (AnnouncedMessages.beforeLogin(context, account, timestamp)) return
         // Read on another device before this one caught up: the same sync
         // brought the count, and it says so.

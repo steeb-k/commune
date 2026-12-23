@@ -2,7 +2,8 @@
 //
 // Two things live here. The first is the destination: Downloads through
 // MediaStore unless the person picked a folder, in which case files are
-// written into it through the Storage Access Framework, with the grant
+// written into it — through MediaStore too where it serves that folder,
+// and through the Storage Access Framework otherwise — with the grant
 // persisted so it survives a restart. Every save in the app — one file
 // from a message, a selection or a whole room from the history pages —
 // goes through `save()`.
@@ -47,6 +48,10 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 
 private const val TAG = "MediaSaver"
+
+/// Android's own storage provider: the one behind every folder on the
+/// device's storage and its cards that the folder picker offers.
+private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 
 /// How far behind the activity already dealt with a sweep still looks.
 /// An event carries the time its sender's server gave it, so one that was
@@ -141,11 +146,14 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
                 }
             }
         }
+        val changed = folder != uri?.toString()
         folder = uri?.toString()
         folderFailed = false
         prefs.edit().putString("folder", folder).apply()
-        // What was saved is a fact about the old folder, not this one.
-        forgetSaved()
+        // What was saved is a fact about the old folder, not this one —
+        // and stays one: each folder has its own record, taken up again
+        // when the folder is.
+        if (changed) loadSaved()
     }
 
     fun changeAutoAll(enabled: Boolean) {
@@ -225,7 +233,88 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
         return saved
     }
 
+    /// Write into the chosen folder.
+    ///
+    /// Two routes, and the first is there for the date. A document made
+    /// through the Storage Access Framework belongs to the system's
+    /// storage provider and not to this application, and the system lets
+    /// only a file's owner change its times: every way of dating such a
+    /// document was tried and refused (see `doc/media-saving.md`). So a
+    /// folder that MediaStore also serves — one on the device's own
+    /// storage under Pictures, DCIM, Movies, Music, Documents, Download
+    /// and their kin, which is nearly every folder anybody picks — is
+    /// written through MediaStore, into the same directory. The file is
+    /// then ours, and is dated as one in Downloads is.
+    ///
+    /// Anything else — a card, a cloud provider, a folder at the top of
+    /// the storage, a PDF into Pictures — goes through the framework as
+    /// before, and is dated only if its provider allows it.
     private fun saveToTree(
+        tree: Uri,
+        path: String,
+        name: String,
+        mime: String?,
+        timestamp: Long,
+    ): Boolean {
+        val relative = collectionPathOf(tree)
+        if (relative != null && saveToCollectionFolder(relative, path, name, mime, timestamp)) {
+            return true
+        }
+        return saveToDocumentTree(tree, path, name, mime, timestamp)
+    }
+
+    /// The chosen folder as a path MediaStore understands — "Pictures/Chat/"
+    /// — or null when it is not on the device's own shared storage, or the
+    /// grant for it is gone: a folder the person took back is not written
+    /// to by another door.
+    private fun collectionPathOf(tree: Uri): String? {
+        if (tree.authority != EXTERNAL_STORAGE_AUTHORITY) return null
+        val id = try {
+            DocumentsContract.getTreeDocumentId(tree)
+        } catch (_: Exception) {
+            return null
+        }
+        if (!id.startsWith("primary:")) return null
+        val relative = id.removePrefix("primary:").trim('/')
+        // The top of the storage is nobody's collection.
+        if (relative.isEmpty()) return null
+        val granted = context.contentResolver.persistedUriPermissions.any {
+            it.uri == tree && it.isWritePermission
+        }
+        return if (granted) "$relative/" else null
+    }
+
+    /// Insert into the chosen folder through MediaStore: the collection
+    /// of the file's kind first, then the one for files of any kind.
+    /// MediaStore decides which directories each takes and refuses the
+    /// rest before anything is created — a picture goes into Pictures or
+    /// DCIM and not into Documents — so a refusal costs nothing and the
+    /// caller goes on to the framework.
+    private fun saveToCollectionFolder(
+        relative: String,
+        path: String,
+        name: String,
+        mime: String?,
+        timestamp: Long,
+    ): Boolean {
+        val type = mime ?: MediaFiles.mimeOf(name)
+        val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val typed = when {
+            type == null -> null
+            type.startsWith("image/") -> MediaStore.Images.Media.getContentUri(volume)
+            type.startsWith("video/") -> MediaStore.Video.Media.getContentUri(volume)
+            type.startsWith("audio/") -> MediaStore.Audio.Media.getContentUri(volume)
+            else -> null
+        }
+        for (collection in listOfNotNull(typed, MediaStore.Files.getContentUri(volume))) {
+            if (saveToCollection(collection, relative, path, name, mime, timestamp, quiet = true)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun saveToDocumentTree(
         tree: Uri,
         path: String,
         name: String,
@@ -252,11 +341,9 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
                 resolver.openOutputStream(document)!!.use { out ->
                     File(path).inputStream().use { it.copyTo(out) }
                 }
-                // After the write is closed, so that nothing still to be
-                // flushed moves the date again. The Storage Access
-                // Framework has no way to say when a document was last
-                // changed; the descriptor is the only one there is.
-                dateFile(document, timestamp)
+                if (usableFileTime(timestamp) && !dateDocument(document, timestamp)) {
+                    Log.i(TAG, "Saved $name to the chosen folder; its provider keeps today's date")
+                }
                 true
             }
         } catch (e: Exception) {
@@ -271,6 +358,28 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
             }
             false
         }
+    }
+
+    /// Date a document that was just written, after the write is closed
+    /// so that nothing still to be flushed moves the date again. Returns
+    /// whether it took.
+    ///
+    /// The Storage Access Framework has no way to say when a document was
+    /// last changed, so all there is to try is a descriptor. Android's own
+    /// storage provider refuses it for the device's storage, on the
+    /// descriptor the bytes were written through as on one opened
+    /// afterwards, and by the file's path as well: the document is the
+    /// provider's file and not this application's. That is known, so it is
+    /// not tried — each try is an error line from the system in the log.
+    /// Any other provider, and a card, is asked.
+    private fun dateDocument(document: Uri, timestamp: Long): Boolean {
+        val ownStorage = document.authority == EXTERNAL_STORAGE_AUTHORITY &&
+            try {
+                DocumentsContract.getDocumentId(document).startsWith("primary:")
+            } catch (_: Exception) {
+                false
+            }
+        return !ownStorage && dateFile(document, timestamp)
     }
 
     /// Copy one file into MediaStore's Downloads collection — the
@@ -292,6 +401,27 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
         name: String,
         mime: String?,
         timestamp: Long = 0L,
+    ): Boolean = saveToCollection(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        null,
+        path,
+        name,
+        mime,
+        timestamp,
+    )
+
+    /// The same into any MediaStore collection, under `relative` when one
+    /// is given ("Pictures/Chat/") and in the collection's own directory
+    /// otherwise. `quiet` is for an insert that is an attempt, with
+    /// another way to follow: its refusal is not worth a warning.
+    private fun saveToCollection(
+        collection: Uri,
+        relative: String?,
+        path: String,
+        name: String,
+        mime: String?,
+        timestamp: Long,
+        quiet: Boolean = false,
     ): Boolean {
         val source = File(path)
         if (!source.isFile) {
@@ -304,17 +434,26 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name.ifBlank { "commune-media" })
                 mime?.let { put(MediaStore.MediaColumns.MIME_TYPE, it) }
+                relative?.let { put(MediaStore.MediaColumns.RELATIVE_PATH, it) }
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            uri = resolver.insert(collection, values)
             if (uri == null) {
-                Log.w(TAG, "MediaStore would not take $name")
+                if (!quiet) Log.w(TAG, "MediaStore would not take $name")
                 false
             } else {
                 resolver.openOutputStream(uri)!!.use { out ->
                     source.inputStream().use { it.copyTo(out) }
                 }
-                if (!dateFile(uri, timestamp)) datePendingFile(uri, timestamp)
+                // By the path first: it is the one that works, and the
+                // descriptor of a row of ours is refused on every Android
+                // this has run on.
+                if (usableFileTime(timestamp) &&
+                    !datePendingFile(uri, timestamp) &&
+                    !dateFile(uri, timestamp)
+                ) {
+                    Log.w(TAG, "Could not date $name; it keeps today's date")
+                }
                 dateRow(uri, mime ?: MediaFiles.mimeOf(name), timestamp)
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -322,7 +461,11 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
                 true
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not save $name to Downloads", e)
+            if (quiet) {
+                Log.d(TAG, "MediaStore would not take $name under $relative: ${e.message}")
+            } else {
+                Log.w(TAG, "Could not save $name to ${relative ?: "Downloads"}", e)
+            }
             uri?.let {
                 try {
                     resolver.delete(it, null, null)
@@ -407,32 +550,60 @@ class MediaSaver(private val context: Context, private val app: () -> CoreApp) {
     // The record of what was saved, by event: what keeps a sweep's
     // overlap and a second "save all" from writing a file twice. One ID
     // per line, appended as files land.
+    //
+    // One record for each folder, since it is a fact about a folder.
+    // Changing the folder used to empty the only record there was, so
+    // that changing it and changing it back — Reset, after a look at the
+    // picker — made the next "save all" write everything again beside
+    // itself as "name (1)", under a dialog saying that what was already
+    // saved is skipped. Downloads keeps the file name the single record
+    // had, so what an earlier build recorded is still known.
 
-    private val savedFile = File(context.filesDir, "saved-media.txt")
-    private val savedIds: MutableSet<String> by lazy {
-        val ids = ConcurrentHashMap.newKeySet<String>()
-        try {
-            if (savedFile.exists()) savedFile.forEachLine { if (it.isNotBlank()) ids.add(it) }
-        } catch (_: Exception) {
-        }
-        ids
+    private fun savedFileFor(folder: String?): File {
+        if (folder == null) return File(context.filesDir, "saved-media.txt")
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(folder.toByteArray())
+            .take(8)
+            .joinToString("") { "%02x".format(it) }
+        return File(context.filesDir, "saved-media-$digest.txt")
     }
 
-    fun wasSaved(eventId: String): Boolean = eventId in savedIds
+    private fun readSaved(file: File): MutableSet<String> {
+        val ids = ConcurrentHashMap.newKeySet<String>()
+        try {
+            if (file.exists()) file.forEachLine { if (it.isNotBlank()) ids.add(it) }
+        } catch (_: Exception) {
+        }
+        return ids
+    }
+
+    @Volatile
+    private var savedFile = savedFileFor(folder)
+
+    @Volatile
+    private var savedIds: MutableSet<String>? = null
+
+    /// The record of the folder in use, read when it is first asked for.
+    @Synchronized
+    private fun saved(): MutableSet<String> =
+        savedIds ?: readSaved(savedFile).also { savedIds = it }
+
+    fun wasSaved(eventId: String): Boolean = eventId in saved()
 
     @Synchronized
     private fun recordSaved(eventId: String) {
-        if (!savedIds.add(eventId)) return
+        if (!saved().add(eventId)) return
         try {
             savedFile.appendText(eventId + "\n")
         } catch (_: Exception) {
         }
     }
 
+    /// Take up the record of the folder that is now in use.
     @Synchronized
-    private fun forgetSaved() {
-        savedIds.clear()
-        savedFile.delete()
+    private fun loadSaved() {
+        savedFile = savedFileFor(folder)
+        savedIds = null
     }
 
     // Saving new media on its own.

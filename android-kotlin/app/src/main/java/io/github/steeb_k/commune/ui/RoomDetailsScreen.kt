@@ -407,7 +407,7 @@ private fun AutoSaveDialog(saver: MediaSaver, roomId: String, onDismiss: () -> U
                 Text(
                     "Pictures and videos other people send here from now on are saved " +
                         "to ${saver.folderLabel} as they arrive. The folder and the " +
-                        "default are in Account Settings.",
+                        "default are in Settings, under Media.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

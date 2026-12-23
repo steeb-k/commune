@@ -1385,6 +1385,9 @@ internal fun Timeline(
                     !listState.canScrollForward
                 ) {
                     stickToBottom = true
+                    // Back has nothing to return to from the newest
+                    // message the reader scrolled to themselves.
+                    if (live) state.forgetJumpReturns()
                 }
                 wasScrolling = scrolling
             }
@@ -1439,6 +1442,27 @@ internal fun Timeline(
             }.first { it > 0 }
             listState.scrollToItem(index, -(viewport / 3))
             state.jumpLanded(target)
+        }
+    }
+
+    // Back after a jump inside the room's own timeline: to the item that
+    // was at the top of the list before it, or to holding the bottom.
+    if (live) {
+        val place = state.scrollRestore
+        LaunchedEffect(place) {
+            if (place == null) return@LaunchedEffect
+            if (place.atBottom) {
+                stickToBottom = true
+                val last = currentItems.size - 1
+                if (last >= 0) listState.scrollToItem(last)
+            } else {
+                val index = currentItems.indexOfFirst { timelineKey(it) == place.anchor }
+                if (index >= 0) {
+                    stickToBottom = false
+                    listState.scrollToItem(index, place.offset)
+                }
+            }
+            state.scrollRestored(place)
         }
     }
 
@@ -1661,7 +1685,10 @@ internal fun Timeline(
         androidx.compose.material3.SmallFloatingActionButton(
             // Holding the bottom is what scrolls: the effect above goes to
             // the last item, and stays on it as pictures measure in.
-            onClick = { stickToBottom = true },
+            onClick = {
+                stickToBottom = true
+                if (live) state.forgetJumpReturns()
+            },
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),

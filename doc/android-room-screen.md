@@ -996,6 +996,72 @@ queued attachment in `CommuneState`, a field under each picture on the
 preview page rather than one under the strip, and nothing in the core, which
 already takes a caption with each file.
 
+## Back after a jump inside the room — third pass, 23 December 2026
+
+Finding C3. A tap on the quote of a reply goes to the message, and Back
+afterwards left the room for the room list. It read as a regression and was
+one in effect, though no line of the going-to-a-message code had changed:
+`roomBack()` undoes a focused timeline (`leaveFocus()`), and a message the
+room's own timeline already holds is scrolled to in place, with nothing for
+Back to undo. That case used to be rare. Since the paging fix of the same
+day (`doc/threads.md`, "A thread that stopped at its newest few replies") a
+room keeps reading its history back while its top is in view, and the event
+cache holds what was read, so a quote's target is now usually loaded — in
+Announcements, all of the room — and nearly every jump became the kind Back
+could not undo.
+
+`CommuneState` now keeps where the room's own timeline was each time a
+message in it is gone to: `jumpReturns`, a stack of `ScrollPlace` (the key of
+the item at the top of the list, its pixel offset, or "holding the bottom"),
+eight deep like the stack of rooms. `goToEvent()` pushes onto it when the
+target is in the room's own timeline — `rememberJumpOrigin()` reads
+`timelineScroll.list` — and `roomBack()` pops it after the search results and
+the focused timeline and before the stack of rooms: `returnFromJump()` sets
+`scrollRestore`, which `Timeline` takes in a `LaunchedEffect`, scrolls to, and
+hands back with `scrollRestored()`. So Back's order on the room screen is:
+search results, focused timeline, the place before a jump, the room a link
+was followed from, the room list.
+
+Decisions:
+
+* **Only a jump asked for from inside the room is remembered**
+  (`jumpToEvent(remember = true)`, the default): the quote of a reply, a
+  pinned message, a link to a message of the same room. A search result has
+  its results to go back to, and a message gone to as the room opens — a
+  link from another room, `pendingJump` — has the room it came from.
+* **Reaching the newest message by hand forgets the places**
+  (`forgetJumpReturns()`): a scroll that comes to rest at the bottom, or the
+  arrow that goes there. Back from the newest message leaves the room, as
+  it always has; it does not first scroll up to where a quote was tapped
+  ten minutes ago. Opening and leaving a room forget them too.
+* **A jump that opened a focused timeline pushes nothing.** Leaving the
+  focus is the way back, and the room's own timeline was never moved.
+* **Inside a thread nothing changed.** A quote in a thread is not a link
+  (see "Going to a message"), and Back closes the thread onto the room.
+
+**The clock setting** (C10). `Clock.is24Hour` was a plain field, read when a
+row was composed, so a change of the system's 12/24-hour setting showed only
+on rows composed afterwards — after a restart, in practice. It is Compose
+state now, and `CommuneApplication.watchClockSetting()` observes
+`Settings.System.TIME_12_24`, so the room list and the timeline are drawn
+again the moment the setting changes.
+
+**The viewer's sender** (C11). A page opened from Room Details ▸ Media named
+its sender by localpart, because the media history carries user IDs only;
+`historyPage()` looks the name up in the room's members
+(`composerMembers`), and falls back to the localpart for somebody who has
+left.
+
+**Not done: a kill one second after Home** (C13). The place is saved in
+`onSaveInstanceState`, which Android calls as the activity stops, and it
+stops the activity only once the launcher has finished appearing — about a
+second after Home. A process ended inside that second has saved nothing, and
+the next start is an ordinary one. Writing the place to disk at every pause
+would cover it, at the price of telling an ordinary cold start (task swiped
+away: room list) from this one, which the saved-state bundle does for free.
+The system does not kill a process in the second after it leaves the
+screen; `kill -9` from a shell does.
+
 ## Tables in a message — 23 December 2026
 
 A `formatted_body` with a `<table>` in it read "col acol b12" in both

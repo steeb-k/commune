@@ -17557,6 +17557,14 @@ data class FfiSyncNotification (
      * the same sync.
      */
     var `unreadCount`: kotlin.ULong
+    , 
+    /**
+     * Whether the event came with the first sync of a session that had
+     * never synced: what a new login finds waiting, as against what
+     * arrives once it is there. An invitation has no time to tell the
+     * two apart by, so this is the only thing that does.
+     */
+    var `backlog`: kotlin.Boolean
     
 ){
     
@@ -17584,6 +17592,7 @@ public object FfiConverterTypeFfiSyncNotification: FfiConverterRustBuffer<FfiSyn
             FfiConverterTypeFfiNotificationBody.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -17598,7 +17607,8 @@ public object FfiConverterTypeFfiSyncNotification: FfiConverterRustBuffer<FfiSyn
             FfiConverterBoolean.allocationSize(value.`isDirect`) +
             FfiConverterTypeFfiNotificationBody.allocationSize(value.`body`) +
             FfiConverterULong.allocationSize(value.`timestamp`) +
-            FfiConverterULong.allocationSize(value.`unreadCount`)
+            FfiConverterULong.allocationSize(value.`unreadCount`) +
+            FfiConverterBoolean.allocationSize(value.`backlog`)
     )
 
     override fun write(value: FfiSyncNotification, buf: ByteBuffer) {
@@ -17613,6 +17623,7 @@ public object FfiConverterTypeFfiSyncNotification: FfiConverterRustBuffer<FfiSyn
             FfiConverterTypeFfiNotificationBody.write(value.`body`, buf)
             FfiConverterULong.write(value.`timestamp`, buf)
             FfiConverterULong.write(value.`unreadCount`, buf)
+            FfiConverterBoolean.write(value.`backlog`, buf)
     }
 }
 

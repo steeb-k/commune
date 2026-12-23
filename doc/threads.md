@@ -399,6 +399,16 @@ opening the thread, the receipt on the server carried the root as its
 `thread_id`, and the room's badge and its notification stayed away after a
 restart.
 
+**The tap on that notification opens the thread** (third pass, 23 December
+2026, finding C5). It opened the room, where the reply is not shown, and the
+thread stayed unread until its chip was found. The notification's content
+intent carries the thread's root and `CommuneState.openRoomById()` opens the
+thread over the room; `doc/android-notifications.md`, "An invitation in the
+first minute, and the tap on a thread reply". Seen on the emulator for both
+accounts, the second through its account switch. The thread opens at its
+newest reply and is not scrolled to the one the notification named — with
+several unread they are the same place or near it.
+
 ### A thread that stopped at its newest few replies — 23 December 2026
 
 Seen the same day as the receipt: a thread that had received replies while
@@ -504,6 +514,7 @@ at the next SDK bump.
 * The room-wide typing row is not shown inside a thread view, and typing
   notifications sent while composing into a thread are the room's ordinary
   ones — the protocol has no per-thread typing.
-* A notification for a thread reply opens a focused timeline filtered to the
-  thread (the SDK's `Automatic` mode), not the thread view proper — close
+* On the desktop, a notification for a thread reply opens a focused
+  timeline filtered to the thread (the SDK's `Automatic` mode), not the
+  thread view proper — close
   enough to read, and the chip on the root is the way into the real one.

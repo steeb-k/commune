@@ -394,13 +394,18 @@ fun SaveProgressBar(state: CommuneState) {
 /// twenty-four. The timeline wrote "22:19" whatever the setting while the
 /// room list and the viewer followed the locale's habit, "10:16 PM", so one
 /// screen away from each other the same minute was written two ways.
-/// `is24Hour` is read from the system when a window starts.
+/// `is24Hour` is read from the system when a window starts and whenever
+/// the setting is changed, and is state: everything drawn with a time of
+/// day is drawn again when it changes. It used to be a plain field, read
+/// when a row was composed, so a change showed only on rows composed
+/// afterwards — in practice after the process was started again.
 internal object Clock {
-    @Volatile
-    var is24Hour: Boolean = true
+    var is24Hour: Boolean by androidx.compose.runtime.mutableStateOf(true)
+        private set
 
     fun refresh(context: android.content.Context) {
-        is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+        val now = android.text.format.DateFormat.is24HourFormat(context)
+        if (now != is24Hour) is24Hour = now
     }
 
     /// The pattern for a time of day, for composing into a longer one.

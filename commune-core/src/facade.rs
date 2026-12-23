@@ -902,6 +902,11 @@ pub struct FfiSyncNotification {
     /// The room's unread notifications as the homeserver counted them in
     /// the same sync.
     pub unread_count: u64,
+    /// Whether the event came with the first sync of a session that had
+    /// never synced: what a new login finds waiting, as against what
+    /// arrives once it is there. An invitation has no time to tell the
+    /// two apart by, so this is the only thing that does.
+    pub backlog: bool,
 }
 
 /// Who hears about each session's notifying events, by session ID.
@@ -934,18 +939,37 @@ async fn watch_sync_notifications(session: &Session, listener: Arc<dyn AccountRo
     }
 
     let own_user_id = session.user_id().to_owned();
+    // A session that has never synced gets its backlog with its first
+    // sync, and is `Ready` once that sync has been handled — which is
+    // after this handler has been called for everything in it. A session
+    // restored with a token has no backlog: what its first sync of this
+    // run brings arrived while the application was away, and is news.
+    let never_synced = matches!(
+        session
+            .client()
+            .state_store()
+            .get_kv_data(matrix_sdk_base::StateStoreDataKey::SyncToken)
+            .await,
+        Ok(None)
+    );
+    let weak = session.downgrade();
     session
         .client()
         .register_notification_handler(move |notification, room, _| {
             let sink = sink.clone();
             let own_user_id = own_user_id.clone();
+            let backlog = never_synced
+                && weak
+                    .upgrade()
+                    .is_some_and(|session| session.state() < crate::session::SessionState::Ready);
             async move {
                 let Some(listener) = sink.lock().expect("mutex is not poisoned").clone() else {
                     return;
                 };
-                if let Some(notification) =
+                if let Some(mut notification) =
                     sync_notification(&notification, &room, &own_user_id).await
                 {
+                    notification.backlog = backlog;
                     listener.on_notification(notification);
                 }
             }
@@ -1027,6 +1051,7 @@ async fn sync_notification(
         body: body.into(),
         timestamp,
         unread_count: room.unread_notification_counts().notification_count,
+        backlog: false,
     })
 }
 

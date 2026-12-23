@@ -521,6 +521,12 @@ an upgrade swallows nothing. A message that really does arrive in that minute
 was not announced either, until 23 December 2026: see "What a sync says
 notifies" below.
 
+An invitation in that minute was still lost after that (finding C4 of the
+third pass): it carries no time to tell backlog from news by, so
+`Notifier.announce()` dropped every invitation while `settling()` held. The
+core now says which is which — `FfiSyncNotification.backlog`, below — and
+the clock is no longer asked about invitations at all.
+
 ## Every account notifies — 22 December 2026
 
 The user asked how notifications work with several accounts on the desktop
@@ -884,6 +890,37 @@ The "For … ·" label named an account by its user ID until its profile had
 loaded, which after a restart was every notification posted in the first
 seconds. `AccountNames` (`MessageNotifications.kt`) keeps each account's
 display name in the preferences and is what the label reads.
+
+### An invitation in the first minute, and the tap on a thread reply
+
+Two findings of the third pass, 23 December 2026.
+
+**C4.** `FfiSyncNotification` gained `backlog`: whether the event came with
+the first sync of a session that had never synced. `watch_sync_notifications()`
+reads the state store for a sync token when it registers the handler
+(`StateStoreDataKey::SyncToken`; the client's own `sync_token()` is not
+public) and holds the session weakly; a notification is backlog when there
+was no token and the session is not yet `SessionState::Ready`, which it
+becomes in `handle_sync_response` — after the SDK has called the handler for
+everything in that first response. `Notifier.announce()` drops an invitation
+that is backlog and announces every other. A session restored with a token
+has no backlog by this definition, on purpose: what its first sync of a run
+brings arrived while the application was away, and an invitation among it is
+news.
+
+Messages still go by their time (`beforeLogin`), which also covers what the
+flag cannot: an old message of an encrypted room that only becomes readable
+later.
+
+**C5.** The tap on a notification opened the room, where a reply in a thread
+is not shown, and the thread stayed unread. The content intent now carries
+`thread_root` — it was already on _Mark as read_'s — and
+`CommuneState.openRoomById()` takes it and opens the thread over the room,
+through the `restoreThread` that reopens a thread after the process was
+killed. A process the tap started carries it in `pendingNotification` until
+the sessions are restored. The intent is the newest message's: a room
+notification that gathered a thread reply and then a message of the main
+timeline opens the room.
 
 ### What was run, 23 December 2026
 

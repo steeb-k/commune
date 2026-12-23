@@ -2907,7 +2907,8 @@ puts it.
 * [ ] **A chosen folder.** Settings ▸ Media ▸ Save Folder ▸ Change to a
       folder under Pictures, then save an old picture: dated as the message
       in Files. If it is dated today, the provider refused the descriptor
-      and `adb logcat -s MediaSaver` says so.
+      and `adb logcat -s MediaSaver Commune` says so (the core's lines are
+      under `Commune`, the application's under `MediaSaver`).
 * [ ] **New media saved on its own** is dated when it was sent — minutes
       from now, so the thing to see is that it is not wrong: not in the
       future, not 1970.
@@ -2943,3 +2944,70 @@ only: nobody has seen one drawn.
 * [ ] **A table in a quote, in a list item and in your own bubble** keeps
       the quote bar or the marker, and its lines are legible on the own
       bubble's color in both themes. Not seen.
+
+## Fixes from the third pass — 23 December 2026
+
+`~/.cache/commune-android-qa/pass3-report.md` has the findings; each fix is
+in its feature's ledger. Everything marked "seen on the emulator" was seen by
+the thread that made the change (screenshots `f3_*` in the rig's `shots/`),
+on API 36 with the stock storage provider — not by a person, and not on a
+phone.
+
+* [ ] **Back after a tap on a reply's quote** returns to where the room was
+      being read, and a second Back leaves the room. Seen on the emulator:
+      from the newest message (Announcements), from a place scrolled up
+      with the target already loaded, and with the target in a focused
+      timeline (Dev Chat) — the screen after Back was identical to the one
+      before the tap each time.
+* [ ] **Back after a pinned message was gone to** returns to where the room
+      was. Seen on the emulator.
+* [ ] **After a jump, scrolling to the newest message by hand and pressing
+      Back** leaves the room rather than scrolling up again. Not seen.
+* [ ] **A picture saved to a chosen folder under Pictures is dated as its
+      message**, from the message's menu and from the viewer. Seen on the
+      emulator (`Pictures/CommuneP3`). Not seen: a video; a folder under
+      DCIM, Movies, Music, Documents or Download; Save All into a chosen
+      folder; a real phone, where a vendor's storage provider may differ.
+* [ ] **A file that is not media saved to a folder under Pictures** is
+      saved whole and dated today. Seen on the emulator; `adb logcat -s
+      MediaSaver` has one line saying so.
+* [ ] **A folder on a card or in a cloud provider**: the file is saved, and
+      dated or not as that provider allows. Not seen — the emulator has
+      neither.
+* [ ] **A chosen folder that was deleted, or whose access was taken back in
+      the system's settings**: the file goes to Downloads and the Save
+      Folder row turns red. Not seen since the folder is written through
+      MediaStore; a folder that was only deleted is now made again by the
+      save, and that is not seen either.
+* [ ] **A save into Downloads logs no warning about the date.** Seen on the
+      emulator.
+* [ ] **Change the save folder, press Reset, Save All**: "Saved 0 files ·
+      126 already saved", and no `(1)` copies. Seen on the emulator. Not
+      seen: going back to a chosen folder after a spell on Downloads.
+* [ ] **An invitation in a new login's first minute is announced**, and the
+      ones the login found waiting are not. Seen on the emulator: two
+      invitations 17 and 31 seconds after a login were announced and two
+      older ones were not; a message in the same minute was announced.
+* [ ] **An invitation that arrives while the process is dead** is announced
+      when it starts again. Seen on the emulator.
+* [ ] **Tapping the notification of a thread reply opens the thread**, for
+      the account on screen and for another one (after its "Verify This
+      Session" page, which is kept). Seen on the emulator with the process
+      alive. Not seen: the tap starting the process.
+* [ ] **A room notification whose newest message is not a thread reply**
+      still opens the room. Not seen after this change.
+* [ ] **Settings ▸ Account Settings ▸ Back** is Settings; Account Settings
+      from the account switcher ▸ Back is the room list. The first seen on
+      the emulator, the second not.
+* [ ] **Back in the room list's search** closes the search and clears the
+      query, and a query that matches nothing reads "No results". Seen on
+      the emulator.
+* [ ] **Changing the system's 12/24-hour setting** changes the times in the
+      room list and in an open room at once. Seen on the emulator with
+      `settings put system time_12_24`, not through the system's own
+      settings page.
+* [ ] **The viewer opened from Room Details ▸ Media** names the sender by
+      display name ("Dave"). Seen on the emulator. Somebody who has left
+      the room is still named by localpart; not seen.
+* [ ] **The Save Everything and Save New Media dialogs** say "in Settings,
+      under Media". The first seen on the emulator.

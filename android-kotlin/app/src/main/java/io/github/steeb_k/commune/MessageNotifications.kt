@@ -515,6 +515,9 @@ internal fun postRoomMessage(
         Intent(context, MainActivity::class.java)
             .putExtra("room_id", roomId)
             .putExtra("account", account)
+            // The thread the newest message is a reply in: the tap opens
+            // the thread, which is where that message is shown.
+            .putExtra("thread_root", threadRoot)
             .setAction("io.github.steeb_k.commune.OPEN_ROOM"),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )

@@ -246,6 +246,23 @@ does not hold up with two accounts signed in:
 
 None of these was changed here.
 
+## Back from Account Settings
+
+Finding C8 of the third pass (23 December 2026). Account Settings is opened
+from two places — the account switcher and the row at the bottom of
+Settings — and Back went to the room list from both, because opening it
+from Settings closes Settings first: the two pages are flags in a
+first-match chain and not a stack. `openSettings(fromAppSettings = true)`
+notes where it came from and `settingsBack()`, which the system's Back and
+the page's arrow both call, opens Settings again in that case.
+`closeSettings()` is still what everything else calls — a notification
+tapped, Verify — and goes nowhere.
+
+The wording that sent people to the wrong page went with it (C12): the Save
+Everything dialog and the Save New Media dialog said their rows were "in
+Account Settings"; both say "in Settings, under Media" now, which is where
+`doc/media-saving.md` has always had them.
+
 ## Rebase guide
 
 All of this is in `android-kotlin/`, which upstream does not have. Inside the
@@ -310,8 +327,9 @@ launch and every switch is kept, on purpose.
 Account Settings keeps its scroll position across its sub-pages
 (`CommuneState.settingsScroll`), and the clock everywhere follows the
 system's 12- or 24-hour setting (`Clock` in `ui/Common.kt`, refreshed at each
-activity start); it was 12-hour in the timeline and the locale's in other
-places.
+activity start and, since the third pass, whenever the setting changes —
+`doc/android-room-screen.md`, "Back after a jump inside the room"); it was
+12-hour in the timeline and the locale's in other places.
 
 Known and left: a login made while a delivery choice is `unset` is asked for
 one again. A switch to an account whose session is unverified raises "Verify

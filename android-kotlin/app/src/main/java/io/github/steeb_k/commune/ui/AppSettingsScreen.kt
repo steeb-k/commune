@@ -85,7 +85,7 @@ fun AppSettingsScreen(state: CommuneState) {
             action = "Open",
             onClick = {
                 state.closeAppSettings()
-                state.openSettings()
+                state.openSettings(fromAppSettings = true)
             },
         )
     }

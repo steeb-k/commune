@@ -73,6 +73,14 @@ fun SidebarScreen(state: CommuneState) {
 
     AccountSwitcherSheet(state)
 
+    // Back closes the search before it leaves the application: with a
+    // query typed and the keyboard put away, one press used to be the way
+    // out of Commune.
+    androidx.activity.compose.BackHandler(enabled = searchOpen) {
+        searchOpen = false
+        query = ""
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         SidebarHeader(
             state,
@@ -126,6 +134,28 @@ fun SidebarScreen(state: CommuneState) {
         // The list's place is the state's, not this screen's: the screen
         // leaves composition whenever a room is opened, and a place kept
         // here was the top of the list again on every way back.
+        val wanted = query.trim()
+        if (wanted.isNotEmpty() &&
+            state.rooms.none {
+                SECTIONS.any { (category, _) -> category == it.category } &&
+                    roomName(it).contains(wanted, ignoreCase = true)
+            }
+        ) {
+            // A query nothing matches: say so, rather than an empty page
+            // that reads as a list still loading.
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "No results",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@Column
+        }
+
         LazyColumn(state = state.sidebarList, modifier = Modifier.fillMaxSize()) {
             for ((category, title) in SECTIONS) {
                 val section = state.rooms
