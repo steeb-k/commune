@@ -323,6 +323,23 @@ class CommuneState(context: Context) {
             main.post {
                 notifier.accountGone(userId)
                 PushManager.accountLeft(appContext, userId)
+                // The account on screen, gone without being asked to: its
+                // token revoked from another device, say. The core then
+                // resolves every call to the first session left, so the
+                // room still on screen would send as the other account.
+                // Leave it the way a logout does.
+                if (userId == ownUserId && phase == Phase.Session && !leaving) {
+                    toast("$userId was signed out")
+                    thread {
+                        val next = remainingSession(sessionId)
+                        main.post {
+                            if (userId == ownUserId) {
+                                closeRoom()
+                                leftSession(next)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -923,6 +940,18 @@ class CommuneState(context: Context) {
         if (openRoom?.roomId != room.roomId) {
             replyingTo = null
             editing = null
+            // The pages over a room are that room's. A notification or a
+            // link that opened another room used to leave them up: the
+            // old room's thread drawn under the new room's ID, where a
+            // reply was lost and Remove, Pin and Kick went to the wrong
+            // room.
+            if (openThreadRoot != null) closeThread()
+            if (pinnedOpen) closePinned()
+            if (membersOpen) closeMembers()
+            if (roomSearchOpen) closeRoomSearch()
+            if (roomDetailsOpen) closeRoomDetails()
+            actionSheetEvent = null
+            clearSelection()
         }
         openRoom = room
         timelineScroll = TimelineScroll()
@@ -978,7 +1007,7 @@ class CommuneState(context: Context) {
                             // in.
                             pendingJump?.let { eventId ->
                                 pendingJump = null
-                                goToEvent(eventId, room.roomId)
+                                resolveJump(eventId, room.roomId)
                             }
                             // The SDK starts a timeline over after a gap
                             // it could not fill, and its start is unknown
@@ -1206,14 +1235,27 @@ class CommuneState(context: Context) {
             pendingJump = eventId
             return
         }
+        resolveJump(eventId, room.roomId)
+    }
+
+    /// Counts the jumps asked for, so that the answer to an older one —
+    /// its thread lookup can be a request to the homeserver — does not
+    /// open a thread or a focus after the reader has gone somewhere else.
+    private var jumpVisit = 0
+
+    /// Go to the event wherever it is shown: in the list on screen, in its
+    /// thread, or in a timeline built around it.
+    private fun resolveJump(eventId: String, roomId: String) {
+        jumpVisit++
+        val visit = jumpVisit
         if (holds(timeline, eventId) || holds(focusItems, eventId)) {
-            goToEvent(eventId, room.roomId)
+            goToEvent(eventId, roomId)
             return
         }
         // A reply in a thread is in neither: the room's timelines leave
         // those to the thread, so that is where it is gone to. Asking
         // costs one lookup, of an event the device usually holds.
-        val roomId = room.roomId
+        val opened = roomVisit
         thread {
             val root = try {
                 runBlocking { app.eventThreadRoot(roomId, eventId) }
@@ -1221,6 +1263,7 @@ class CommuneState(context: Context) {
                 null
             }
             main.post {
+                if (visit != jumpVisit || opened != roomVisit) return@post
                 if (openRoom?.roomId != roomId) return@post
                 if (root != null) {
                     closeFocus()
@@ -1262,6 +1305,7 @@ class CommuneState(context: Context) {
     }
 
     fun cancelJump() {
+        jumpVisit++
         focusJob?.cancel()
         focusJob = null
         if (jumpSeeking) focusVisit++
@@ -1770,13 +1814,17 @@ class CommuneState(context: Context) {
     }
 
     fun removeSelected() {
+        // The room they were selected in, read once: read on each turn of
+        // the loop, a switch of rooms half way sent the rest of the
+        // removals to the new room.
+        val roomId = openRoom?.roomId ?: return
         val ids = selectedEvents().mapNotNull { it.eventId }
         clearSelection()
         thread {
             runBlocking {
                 for (eventId in ids) {
                     try {
-                        app.redactEvent(openRoom?.roomId ?: return@runBlocking, eventId)
+                        app.redactEvent(roomId, eventId)
                     } catch (e: Exception) {
                         toast(coreMessage(e, "Could not remove a message"))
                     }
@@ -2455,7 +2503,12 @@ class CommuneState(context: Context) {
 
     /// Log out: pusher first (its removal needs the access token that
     /// logout invalidates), then the session, then back to the login page.
+    /// A logout or a deactivation the user asked for is under way, and
+    /// will leave the session itself when it is done.
+    private var leaving = false
+
     fun logout() {
+        leaving = true
         // They name rooms of the session that is about to go.
         saveJobs.cancelAll()
         thread {
@@ -2477,7 +2530,10 @@ class CommuneState(context: Context) {
                     // notifying behind a page that said nobody was signed
                     // in, and signed in again at the next start.
                     val why = failure.message?.removePrefix("msg=") ?: "no answer from the homeserver"
-                    main.post { toast("Could not log out: $why") }
+                    main.post {
+                        leaving = false
+                        toast("Could not log out: $why")
+                    }
                     PushManager.reconcile(appContext, force = true)
                     return@runBlocking
                 }
@@ -2517,6 +2573,7 @@ class CommuneState(context: Context) {
     /// account's notifications came from, and show the Welcome page as if
     /// nobody were signed in. Only the last account leaving does that.
     private fun leftSession(next: String?) {
+        leaving = false
         shareShortcuts.clear()
         timeline = emptyList()
         settingsOpen = false
