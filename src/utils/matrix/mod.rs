@@ -49,6 +49,34 @@ impl UserFacingError for ClientSetupError {
     }
 }
 
+/// Handle the activation of the link with the given URI in a label of the
+/// given widget, to be connected to `GtkLabel::activate-link`.
+///
+/// A link to a user or to a room inside a message is drawn as a pill, and a
+/// pill opens in the application. A link to an event has no pill, and so do
+/// the links to users and rooms that could not be made into one; left to
+/// `GtkLabel` those go to the system's browser, to a page of `matrix.to` that
+/// offers to open a Matrix client. So any link that is a Matrix URI is handed
+/// to `session.show-matrix-uri`: an event opens its room and goes to the
+/// event, as a search result does.
+///
+/// Anything else, and a Matrix URI where there is no session to show it, is
+/// left to the default handler.
+pub(crate) fn activate_matrix_link(widget: &impl IsA<gtk::Widget>, uri: &str) -> glib::Propagation {
+    let Ok(uri) = MatrixIdUri::parse(uri) else {
+        return glib::Propagation::Proceed;
+    };
+
+    if widget
+        .activate_action("session.show-matrix-uri", Some(&uri.as_variant()))
+        .is_ok()
+    {
+        glib::Propagation::Stop
+    } else {
+        glib::Propagation::Proceed
+    }
+}
+
 /// Find mentions in the given HTML string.
 ///
 /// Returns a list of `(pill, mention_content)` tuples.

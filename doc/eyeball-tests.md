@@ -1661,3 +1661,40 @@ real desktop.
 * [ ] **The switch is on when the dialog opens.** New Room, Private: End-to-End
       Encryption is on before anything is clicked. Seen in the hidden rig on 22
       December 2026; not on a real desktop.
+
+## Fixes from the desktop pass — 22 December 2026
+
+`doc/guardrails.md`, "From the desktop pass of 22 December 2026", and the
+ledgers it points to. Everything here was seen in the hidden rig, under the
+Cairo renderer and driven by a script; none of it on a real desktop.
+
+* [ ] **Switching rooms with videos on screen.** Media Previews on _Show in
+      all rooms_, a room with several videos and GIFs: switch between it and
+      other rooms as fast as the list allows, for a minute. The window never
+      stops answering. The rig went through 220 switches.
+* [ ] **Opening videos in the viewer does not add up.** Open a video in the
+      viewer and close it, ten times, with a system monitor beside it:
+      memory settles instead of climbing by a couple of hundred megabytes
+      each time, and each video plays with its controls.
+* [ ] **A video that is gone says so.** Click a video whose file the server
+      no longer has: the viewer shows an icon and _Video not Playable_ in
+      light text, not a black page.
+* [ ] **An event link opens in the application.** Click a `matrix.to` link
+      to a message of a room you are in: the room opens on that message,
+      highlighted, and no browser starts. Try one to a message in another
+      room, and one to a reply inside a thread.
+* [ ] **The message one jumps to is not under _Back to Latest_.** From a
+      search result, a pinned message and an event link: the target row sits
+      clear above the button, including when it is the last thing loaded.
+* [ ] **Text and a file into a thread that ends in a sticker.** Open a
+      thread whose newest message is a sticker, send a text and then a file:
+      both appear in the thread, and neither is refused.
+* [ ] **New Room, Space.** Choose _Space_: the heading reads _New Space_,
+      the group _Space Visibility_ and the button _Create Space_; back on
+      _Room_ all three change back.
+* [ ] **The menu of one's own message has no _Report…_**, somebody else's
+      has, and inside a thread no message offers _View Thread_ or _Reply in
+      Thread_.
+* [ ] **Backing out of Add Account.** Log in to a second account and press
+      Back on the verification page: the device is gone from the account's
+      session list as another client shows it.

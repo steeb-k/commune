@@ -1,16 +1,9 @@
 using Gtk 4.0;
 using Adw 1;
-using GstPlay 1.0;
-
-GstPlay.Play player {
-  video-renderer: $VideoPlayerRenderer video_renderer {};
-}
 
 template $VideoPlayer: Adw.Bin {
   Gtk.Overlay {
-    Gtk.Picture video {
-      paintable: bind video_renderer.paintable;
-    }
+    Gtk.Picture video {}
 
     [overlay]
     Gtk.Label timestamp {

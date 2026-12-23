@@ -49,6 +49,8 @@ mod imp {
         #[template_child]
         kind_space: TemplateChild<gtk::CheckButton>,
         #[template_child]
+        visibility_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
         visibility_private_row: TemplateChild<adw::ActionRow>,
         #[template_child]
         visibility_public_row: TemplateChild<adw::ActionRow>,
@@ -187,6 +189,11 @@ mod imp {
                 gettext("_Create Room")
             });
 
+            self.visibility_group.set_title(&if is_space {
+                gettext("Space Visibility")
+            } else {
+                gettext("Room Visibility")
+            });
             self.visibility_private_row.set_subtitle(&if is_space {
                 gettext("Only invited people can join this space")
             } else {

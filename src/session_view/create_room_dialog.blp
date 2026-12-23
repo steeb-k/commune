@@ -56,7 +56,6 @@ template $CreateRoomDialog: $ToastableDialog {
                 Gtk.CheckButton kind_room {
                   valign: center;
                   active: true;
-                  toggled => $update_kind() swapped;
                 }
               }
 
@@ -71,6 +70,10 @@ template $CreateRoomDialog: $ToastableDialog {
                 Gtk.CheckButton kind_space {
                   valign: center;
                   group: kind_room;
+                  // On this one and not on `kind_room`: a group turns the
+                  // old choice off before it turns the new one on, so when
+                  // `kind_room` says it was toggled this is not active yet.
+                  toggled => $update_kind() swapped;
                 }
               }
             }
@@ -112,7 +115,7 @@ template $CreateRoomDialog: $ToastableDialog {
               }
             }
 
-            Adw.PreferencesGroup {
+            Adw.PreferencesGroup visibility_group {
               title: _("Room Visibility");
 
               Adw.ActionRow visibility_private_row {

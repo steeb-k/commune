@@ -14,6 +14,7 @@ use crate::{
     components::{AtRoom, CustomEmoticon, LabelWithWidgets, Pill},
     prelude::*,
     session::Room,
+    utils::matrix::activate_matrix_link,
 };
 
 /// The immutable config fields to build a HTML widget tree.
@@ -44,6 +45,10 @@ pub(super) fn new_message_label() -> gtk::Label {
         .use_markup(true)
         .css_classes(["document"])
         .build();
+
+    // Links to events, and any other Matrix URI that is not a pill, open in
+    // the application.
+    label.connect_activate_link(|label, uri| activate_matrix_link(label, uri));
 
     #[cfg(target_os = "macos")]
     crate::utils::macos_emoji_spacing::watch(&label);

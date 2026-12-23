@@ -19,7 +19,7 @@ use ruma::{
     },
     serde::Raw,
 };
-use tracing::warn;
+use tracing::{error, info, warn};
 use url::Url;
 
 mod advanced_dialog;
@@ -349,10 +349,40 @@ mod imp {
         }
 
         /// Drop the session and clean up its data from the system.
+        ///
+        /// Backing out of the session setup must not leave a device logged in
+        /// on the homeserver that nothing here knows about anymore, so the
+        /// outcome is waited for and said: a line in the log when the device
+        /// is gone, and a toast when it could not be removed. In that case
+        /// the session's data is left where it is, so that the account shows
+        /// up at the next launch and can be logged out from there.
         fn drop_session(&self) {
             if let Some(session) = self.session.take() {
+                let obj_weak = self.obj().downgrade();
+
                 spawn!(async move {
-                    let _ = session.log_out().await;
+                    let session_id = session.session_id().to_owned();
+
+                    if session.log_out().await.is_ok() {
+                        info!(
+                            session = session_id,
+                            "The session that was being set up was logged out"
+                        );
+                        return;
+                    }
+
+                    error!(
+                        session = session_id,
+                        "The session that was being set up is still logged in on the homeserver"
+                    );
+                    if let Some(obj) = obj_weak.upgrade() {
+                        toast!(
+                            obj,
+                            gettext(
+                                "Could not log out of the account that was being added. It is still logged in on the homeserver."
+                            )
+                        );
+                    }
                 });
             }
         }

@@ -85,7 +85,11 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     .build(),
             ]);
 
-            if room.is_joined() {
+            // Nobody reports what they said themselves: the report goes to
+            // the homeserver's administrators about the sender.
+            let is_from_own_user = event.sender_id() == *room.own_member().user_id();
+
+            if room.is_joined() && !is_from_own_user {
                 action_group.add_action_entries([
                     // Report the event.
                     gio::ActionEntry::builder("report")
@@ -271,7 +275,12 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             .thread_root()
             .or_else(|| event.thread_summary().and_then(|_| event.event_id()));
         let is_in_thread = thread_root.is_some();
-        if let Some(thread_root) = thread_root {
+        // Inside a thread's own view there is no thread to go to, and none to
+        // start: the row would open the view it is in. The root needs this
+        // said for it, because a timeline focused on a thread does not keep
+        // the root's summary.
+        let is_thread_view = event.timeline().thread_root().is_some();
+        if let Some(thread_root) = thread_root.filter(|_| !is_thread_view) {
             action_group.add_action_entries([gio::ActionEntry::builder("view-thread")
                 .activate(clone!(
                     #[weak(rename_to = imp)]
@@ -299,6 +308,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         // view's composer scopes the send, so starting a thread is just
         // opening the view on the future root.
         if !is_in_thread
+            && !is_thread_view
             && event.can_be_replied_to()
             && let Some(event_id) = event.event_id()
         {

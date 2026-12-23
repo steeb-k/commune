@@ -338,11 +338,18 @@ was seen on the emulator, and has its own section there.
   a message (`thread_reply_target()`), or the root; the fallback reply can
   then skip a sticker, and the thread is right. A sticker or a GIF sent
   into a thread was never affected: the SDK reads the root off the focus for
-  those. **The GTK application still sends through the SDK's inference**
-  (`message_toolbar/mod.rs`, `send_message` and `send_attachment`) and so
-  still has this: a text or a file sent into a thread whose newest event is
-  a sticker or a removed message is refused. Not fixed there, because it
-  could not be run here.
+  those. **The GTK application sends the same way since 22 December 2026.**
+  A text and a location go through `Timeline::send_message()` in
+  `src/session/room/timeline/mod.rs`, which is the core's `send_message()`.
+  An attachment — a file, a picture, a voice message — asks
+  `Timeline::thread_reply_target()` there and, in a thread, goes to the
+  room's send queue through the toolbar's own `send_thread_attachment()`.
+  Both of those are copies of what the core does, because the core keeps
+  `thread_reply_target()` and `send_attachment_with()` to itself; making
+  them public would let the copies go. Run in the hidden rig in a thread
+  whose newest event was a sticker: the text and the file both arrived with
+  `rel_type: m.thread` and the right root, the text's fallback reply naming
+  the sticker and the file's naming the newest message.
 
 Media inside a thread is fetched, opened and saved, _Properties_ finds the
 source of a threaded reply, and _Discard_ finds a local echo inside a

@@ -114,6 +114,7 @@ mod imp {
             let obj = self.obj();
 
             self.init_swipe_tracker();
+            self.media.set_on_dark_background();
 
             // macOS draws the window's close, minimise and zoom buttons
             // itself, at the top left, over whatever is there. GTK's own

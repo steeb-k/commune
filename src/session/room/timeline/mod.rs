@@ -1,6 +1,8 @@
 use std::{collections::HashMap, ops::ControlFlow, sync::Arc};
 
-use commune_core::session::{MAX_BATCH_SIZE, Timeline as CoreTimeline, TimelineFocusKind};
+use commune_core::session::{
+    MAX_BATCH_SIZE, Timeline as CoreTimeline, TimelineError, TimelineFocusKind,
+};
 use futures_util::StreamExt;
 use gtk::{gio, glib, prelude::*, subclass::prelude::*};
 use matrix_sdk_ui::{
@@ -9,6 +11,7 @@ use matrix_sdk_ui::{
 };
 use ruma::{
     OwnedEventId, UserId, api::client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
+    events::room::message::RoomMessageEventContentWithoutRelation,
 };
 use tokio::task::AbortHandle;
 use tracing::error;
@@ -1069,6 +1072,53 @@ impl Timeline {
     /// The root event of the thread this timeline shows, if any.
     pub(crate) fn thread_root(&self) -> Option<OwnedEventId> {
         self.imp().thread_root()
+    }
+
+    /// Send the given message, which has no relation of its own, through this
+    /// timeline.
+    ///
+    /// Through the core rather than the SDK's timeline, because of what the
+    /// two do in a thread. Both add the thread relation; the SDK reads the
+    /// thread's root off the newest event's own relation, finds none on a
+    /// sticker, a poll or a removed message, and takes that event for the
+    /// root, which the homeserver refuses. The core writes the root it was
+    /// built with. See `doc/threads.md`.
+    pub(crate) async fn send_message(
+        &self,
+        content: RoomMessageEventContentWithoutRelation,
+    ) -> Result<(), TimelineError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.send_message(content).await })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// The event an attachment sent through this timeline names in its
+    /// fallback reply, if this timeline shows a thread.
+    ///
+    /// An attachment's thread relation is made by the SDK's send queue from
+    /// the event it is told to reply to, with the flaw `send_message()`
+    /// describes. So this is the newest event that is a message, whose
+    /// relation the SDK does read, or the root, which has none to misread.
+    /// The fallback may then skip a sticker; the thread is right.
+    ///
+    /// This is `Timeline::thread_reply_target()` of the core, which keeps it
+    /// to itself.
+    pub(crate) async fn thread_reply_target(&self) -> Option<OwnedEventId> {
+        let root = self.thread_root()?;
+        let matrix_timeline = self.matrix_timeline();
+
+        let target = spawn_tokio!(async move {
+            matrix_timeline.items().await.iter().rev().find_map(|item| {
+                let event = item.as_event()?;
+                event.content().as_message()?;
+                event.event_id().map(ToOwned::to_owned)
+            })
+        })
+        .await
+        .expect("task was not aborted");
+
+        Some(target.unwrap_or(root))
     }
 
     /// Send the given receipt through this timeline.

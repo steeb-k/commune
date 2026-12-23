@@ -7,7 +7,10 @@ use gtk::{gdk, gio, glib, glib::clone};
 use matrix_sdk::{
     Client,
     attachment::{AttachmentInfo, BaseFileInfo, Thumbnail},
-    room::edit::EditedContent,
+    room::{
+        edit::EditedContent,
+        reply::{EnforceThread, Reply},
+    },
 };
 use matrix_sdk_ui::timeline::{
     AttachmentConfig, AttachmentSource, TimelineEventItemId, TimelineItemContent,
@@ -18,7 +21,10 @@ use ruma::{
         AnyMessageLikeEventContent, Mentions,
         room::{
             ImageInfo,
-            message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
+            message::{
+                AddMentions, LocationMessageEventContent, MessageType, ReplyWithinThread,
+                RoomMessageEventContent,
+            },
             tombstone::RoomTombstoneEventContent,
         },
         sticker::{StickerEventContent, StickerMediaSource},
@@ -1007,12 +1013,11 @@ mod imp {
                 return;
             };
 
-            let matrix_timeline = timeline.matrix_timeline();
-
             // Send event depending on relation.
             match composer_state.related_to() {
                 Some(RelationInfo::Reply(message_event)) => {
                     let event_id = message_event.event_id();
+                    let matrix_timeline = timeline.matrix_timeline();
 
                     let handle =
                         spawn_tokio!(
@@ -1041,12 +1046,9 @@ mod imp {
                     }
                 }
                 _ => {
-                    let handle = spawn_tokio!(async move {
-                        matrix_timeline
-                            .send(content.with_relation(None).into())
-                            .await
-                    });
-                    if let Err(error) = handle.await.unwrap() {
+                    // Through `Timeline::send_message()`, which gets the
+                    // relation right when this is a thread.
+                    if let Err(error) = timeline.send_message(content.into()).await {
                         error!("Could not send message: {error}");
                         toast!(self.obj(), gettext("Could not send message"));
                     }
@@ -1171,10 +1173,7 @@ mod imp {
             // even if they are empty.
             .add_mentions(Mentions::default());
 
-            let matrix_timeline = timeline.matrix_timeline();
-            let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
-
-            if let Err(error) = handle.await.unwrap() {
+            if let Err(error) = timeline.send_message(content.into()).await {
                 error!("Could not send location: {error}");
                 toast!(self.obj(), gettext("Could not send location"));
             }
@@ -1328,6 +1327,12 @@ mod imp {
                 }
             }
 
+            if let Some(reply_to) = timeline.thread_reply_target().await {
+                self.send_thread_attachment(&timeline, source, mime, info, thumbnail, reply_to)
+                    .await;
+                return;
+            }
+
             let config = AttachmentConfig {
                 info: Some(info),
                 thumbnail,
@@ -1344,6 +1349,61 @@ mod imp {
             });
 
             if let Err(error) = handle.await.unwrap() {
+                error!("Could not send file: {error}");
+                toast!(self.obj(), gettext("Could not send file"));
+            }
+        }
+
+        /// Send the attachment with the given data into the thread that the
+        /// given timeline shows, with the given event as the target of the
+        /// fallback reply.
+        ///
+        /// What the SDK's timeline does for an attachment -- read the file,
+        /// hand it to the room's send queue -- with the reply chosen by us
+        /// rather than inferred: see `Timeline::thread_reply_target()`. The
+        /// core does the same in its own `send_thread_attachment()`.
+        async fn send_thread_attachment(
+            &self,
+            timeline: &Timeline,
+            source: AttachmentSource,
+            mime: mime::Mime,
+            info: AttachmentInfo,
+            thumbnail: Option<Thumbnail>,
+            reply_to: OwnedEventId,
+        ) {
+            let mut config = matrix_sdk::attachment::AttachmentConfig::new();
+            config.info = Some(info);
+            config.thumbnail = thumbnail;
+            config.reply = Some(Reply {
+                event_id: reply_to,
+                enforce_thread: EnforceThread::Threaded(ReplyWithinThread::No),
+                add_mentions: AddMentions::Yes,
+            });
+
+            let matrix_room = timeline.room().matrix_room().clone();
+            let handle = spawn_tokio!(async move {
+                let (data, filename) = match source {
+                    AttachmentSource::Data { bytes, filename } => (bytes, filename),
+                    AttachmentSource::File(path) => {
+                        let filename = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .ok_or_else(|| "the file has no usable name".to_owned())?
+                            .to_owned();
+                        let data = std::fs::read(&path).map_err(|error| error.to_string())?;
+                        (data, filename)
+                    }
+                };
+
+                matrix_room
+                    .send_queue()
+                    .send_attachment(filename, mime, data, config)
+                    .await
+                    .map(|_send_handle| ())
+                    .map_err(|error| error.to_string())
+            });
+
+            if let Err(error) = handle.await.expect("task was not aborted") {
                 error!("Could not send file: {error}");
                 toast!(self.obj(), gettext("Could not send file"));
             }

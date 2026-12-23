@@ -318,6 +318,12 @@ things come with it:
   private space until the visibility choice was touched. Found and fixed on
   25 August 2026; the general rule it stands for is that **a property with a
   binding on it has one author, and that author is the template.**
+* **The words follow the kind.** `update_kind` sets the heading, the button,
+  the visibility group's title and the two subtitles. It is connected to the
+  _Space_ radio's `toggled`, not the _Room_ one's: a radio group turns the
+  old choice off before it turns the new one on, so from the _Room_ radio's
+  handler the _Space_ radio is never active yet, and the dialog said _New
+  Room_ and _Create Room_ whatever was chosen until 22 December 2026.
 * **`events_default` is raised to 100**, with `m.space.child`, the name, the
   topic and the avatar dropped to 50. A room where nobody raised the bar is a
   room anybody can post to, and a space's timeline is never drawn — so a

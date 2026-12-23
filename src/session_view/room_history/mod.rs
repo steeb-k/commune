@@ -77,6 +77,17 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long an event stays highlighted after the live timeline was scrolled
 /// to it.
 const HIGHLIGHT_SECONDS: u32 = 3;
+/// The margin under the button that scrolls to the bottom of the history, as
+/// the template sets it.
+const SCROLL_BTN_MARGIN: i32 = 24;
+/// The least height to count for that button, for when it has yet to be
+/// shown and so measures nothing.
+const SCROLL_BTN_MIN_HEIGHT: i32 = 34;
+/// How often, and how many times, to try again to move a row out from under
+/// that button when there was nothing below the row to scroll to.
+const SCROLL_BTN_NUDGE_INTERVAL: Duration = Duration::from_millis(250);
+/// See [`SCROLL_BTN_NUDGE_INTERVAL`].
+const SCROLL_BTN_NUDGE_TRIES: u8 = 12;
 /// How long to wait for an event to turn up in a loading live timeline before
 /// giving up and building a timeline focused on it.
 const HIGHLIGHT_WAIT_SECONDS: u32 = 2;
@@ -200,6 +211,9 @@ mod imp {
         highlight_timeout: RefCell<Option<glib::SourceId>>,
         /// The timeout that ends the highlight.
         unhighlight_timeout: RefCell<Option<glib::SourceId>>,
+        /// The source that keeps trying to move the row that was scrolled to
+        /// out from under the scroll button.
+        scroll_btn_nudge_source: RefCell<Option<glib::SourceId>>,
         /// The `GroupingListModel` used in the list view.
         grouping_model: OnceCell<GroupingListModel>,
         scroll_timeout: RefCell<Option<glib::SourceId>>,
@@ -1825,6 +1839,115 @@ mod imp {
 
             self.listview
                 .scroll_to(index, gtk::ListScrollFlags::FOCUS, None);
+            self.clear_scroll_btn_after_scroll();
+        }
+
+        /// Keep the row that was just scrolled to clear of the button that
+        /// lies over the bottom of the history.
+        ///
+        /// `GtkListView` scrolls no further than it has to, so a row that was
+        /// below the view lands flush with its bottom edge -- under _Back to
+        /// Latest_, which is drawn over exactly that corner whenever there is
+        /// somewhere to go back to. The list view has no way to ask for a
+        /// margin, so the row is nudged up once it has been placed: the first
+        /// frame after the scroll does the layout, the second can measure it.
+        ///
+        /// A timeline that was just focused on the event often has nothing
+        /// under it yet, and so nowhere to scroll to; what comes after the
+        /// event is loaded a moment later. So the nudge is tried again for a
+        /// little while, for as long as the row is still sitting in that
+        /// corner.
+        fn clear_scroll_btn_after_scroll(&self) {
+            if let Some(source_id) = self.scroll_btn_nudge_source.take() {
+                source_id.remove();
+            }
+
+            let frames = Cell::new(0_u8);
+            self.listview.add_tick_callback(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move |_, _| {
+                    if frames.get() == 0 {
+                        frames.set(1);
+                        return glib::ControlFlow::Continue;
+                    }
+
+                    if imp.nudge_focused_row_above_scroll_btn() {
+                        imp.retry_scroll_btn_nudge();
+                    }
+
+                    glib::ControlFlow::Break
+                }
+            ));
+        }
+
+        /// Try the nudge again every so often, until it has nothing left to do
+        /// or has been tried enough.
+        fn retry_scroll_btn_nudge(&self) {
+            let tries = Cell::new(0_u8);
+            let source_id = glib::timeout_add_local(
+                SCROLL_BTN_NUDGE_INTERVAL,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[upgrade_or]
+                    glib::ControlFlow::Break,
+                    move || {
+                        tries.set(tries.get() + 1);
+
+                        if imp.nudge_focused_row_above_scroll_btn()
+                            && tries.get() < SCROLL_BTN_NUDGE_TRIES
+                        {
+                            return glib::ControlFlow::Continue;
+                        }
+
+                        imp.scroll_btn_nudge_source.take();
+                        glib::ControlFlow::Break
+                    }
+                ),
+            );
+            self.scroll_btn_nudge_source.replace(Some(source_id));
+        }
+
+        /// Scroll down by as much as it takes for the focused row to end above
+        /// the scroll button, without pushing its top out of the view.
+        ///
+        /// Returns whether the row is still under the button afterwards,
+        /// which is to say that there was not enough below it to scroll to.
+        fn nudge_focused_row_above_scroll_btn(&self) -> bool {
+            let Some(row) = self.listview.focus_child() else {
+                return false;
+            };
+            let Some(bounds) = row.compute_bounds(&*self.scrolled_window) else {
+                return false;
+            };
+
+            // The button, its margin under it, and as much again over it.
+            let clearance = self.scroll_btn_revealer.height().max(SCROLL_BTN_MIN_HEIGHT)
+                + 2 * SCROLL_BTN_MARGIN;
+            let height = self.scrolled_window.height() as f32;
+            let bottom = bounds.y() + bounds.height();
+
+            if bottom > height + 1.0 {
+                // The row is not where the scroll put it anymore: somebody
+                // scrolled, and it is theirs to place now.
+                return false;
+            }
+
+            let overlap = bottom - (height - clearance as f32);
+            let shift = f64::from(overlap.min(bounds.y()));
+
+            if shift <= 0.0 {
+                return false;
+            }
+
+            let adj = self.scrolled_window.vadjustment();
+            let room = (adj.upper() - adj.page_size() - adj.value()).max(0.0);
+            adj.set_value(adj.value() + shift.min(room));
+
+            room < shift
         }
 
         /// The ancestor window of the room history.

@@ -301,6 +301,26 @@ live timeline reads as a selection. Rows built after it is set pick it up in
 `bind_list_item_to_item` like the focused one; rows already on screen are walked
 and updated, which is what `update_target_event_rows()` is for.
 
+**The row is kept clear of _Back to Latest_.** `GtkListView::scroll_to()`
+scrolls no further than it must, so a target that was below the view landed
+flush with the bottom edge, under the button drawn over that corner. The list
+view takes no margin, so `clear_scroll_btn_after_scroll()` nudges the row up
+two frames after the scroll, by the button's height and twice its margin, and
+never by more than would push the row's top out. A timeline just focused on an
+event often has nothing below it yet, so the nudge is retried every quarter
+second for three seconds while the row still sits in that corner, and stops
+the moment somebody scrolls. Since 22 December 2026.
+
+**A link to an event is a way in too.** A `matrix.to` or `matrix:` link to an
+event inside a message has no pill, and `GtkLabel` used to hand it to the
+browser. `activate_matrix_link()` in `src/utils/matrix/mod.rs` is connected to
+`activate-link` on every message label (`new_message_label()` and
+`LabelWithWidgets`) and gives any Matrix URI to `session.show-matrix-uri`,
+which for an event is `show_room_event()`: select the room, then
+`focus_on_event()` as above. A threaded reply lands in a timeline focused on
+it, which shows its thread (`doc/threads.md`); it does not open the thread's
+own view with its composer. A room the user is not in gets the room preview.
+
 ## Two bugs fixed on the way
 
 Both were pre-existing, and both are why the feature is bigger than it looks.

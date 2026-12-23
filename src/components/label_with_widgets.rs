@@ -1,5 +1,7 @@
 use gtk::{glib, pango, prelude::*, subclass::prelude::*};
 
+use crate::utils::matrix::activate_matrix_link;
+
 const OBJECT_REPLACEMENT_CHARACTER: &str = "\u{FFFC}";
 
 mod imp {
@@ -52,6 +54,10 @@ mod imp {
             child.set_wrap_mode(pango::WrapMode::WordChar);
             child.set_xalign(0.0);
             child.set_valign(gtk::Align::Start);
+
+            // Matrix URIs open in the application, where there is a session
+            // to show them: see `activate_matrix_link()`.
+            child.connect_activate_link(|child, uri| activate_matrix_link(child, uri));
 
             #[cfg(target_os = "macos")]
             crate::utils::macos_emoji_spacing::watch(child);
