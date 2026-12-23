@@ -65,5 +65,6 @@ fun PinnedScreen(state: CommuneState, room: FfiRoom) {
     }
 
     EventActionSheet(state, SheetPlace.Pinned)
+    ReactionChooserSheet(state)
     EventSourceDialog(state)
 }

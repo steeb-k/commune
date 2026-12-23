@@ -506,3 +506,8 @@ now says "No stickers yet" and where to make or enable a pack. A sticker in
 the timeline is drawn without a bubble and no wider than 160 dp
 (`FfiEventKind.Media.is_sticker`); a failed sticker send raises a toast
 where it used to be swallowed.
+
+The picker opens from a thread's composer too (third round of 22 December
+2026, seen on the emulator): a sticker picked there goes through
+`send_thread_sticker()` and carries the thread relation, and the thread's
+composer completes the packs' `:shortcode:` emoticons as the room's does.

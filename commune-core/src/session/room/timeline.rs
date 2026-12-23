@@ -893,7 +893,7 @@ impl Timeline {
     /// content, with no relation.
     ///
     /// Sent through a thread timeline, the message carries the thread
-    /// relation; the SDK adds it.
+    /// relation, which is made here: see `thread_relation()`.
     pub async fn send_message(
         &self,
         content: RoomMessageEventContentWithoutRelation,
@@ -903,9 +903,10 @@ impl Timeline {
             .await
             .ok_or(TimelineError::NoTimeline)?;
 
+        let relation = self.thread_relation(&matrix_timeline).await;
         let handle = spawn_tokio!(async move {
             matrix_timeline
-                .send(content.with_relation(None).into())
+                .send(content.with_relation(relation).into())
                 .await
         });
 
@@ -1158,6 +1159,12 @@ impl Timeline {
         };
         check_upload_size(&self.inner.matrix_room.client(), size).await?;
 
+        if let Some(reply_to) = self.thread_reply_target(&matrix_timeline).await {
+            return self
+                .send_thread_attachment(source, mime, info, thumbnail, caption, reply_to)
+                .await;
+        }
+
         let config = AttachmentConfig {
             info: Some(info),
             thumbnail,
@@ -1178,6 +1185,129 @@ impl Timeline {
             .map_err(|send_error| {
                 error!("Could not send file: {send_error}");
                 TimelineError::from(send_error)
+            })
+    }
+
+    /// The root of the thread this timeline shows, when it shows one.
+    fn thread_root(&self) -> Option<&OwnedEventId> {
+        match &self.inner.focus {
+            TimelineFocusKind::Thread { root } => Some(root),
+            _ => None,
+        }
+    }
+
+    /// The thread relation of a message sent through this timeline, when
+    /// it shows a thread: the root, and for clients without threads a
+    /// fallback reply to the latest event on screen, or to the root while
+    /// nothing has loaded.
+    ///
+    /// The SDK would add the same relation by itself, but it reads the
+    /// thread's root off the latest event's own relation, and
+    /// `AnyMessageLikeEventContent::relation()` knows of none on a
+    /// sticker, a poll or a removed message. With one of those the newest
+    /// thing in the thread, the SDK took *it* for the root: the homeserver
+    /// refused the message ("Cannot start threads from an event with a
+    /// relation"), and the local echo, belonging to no thread on screen,
+    /// was drawn nowhere. The root is known here, so it is written here.
+    async fn thread_relation(
+        &self,
+        matrix_timeline: &SdkTimeline,
+    ) -> Option<ruma::events::room::message::Relation<RoomMessageEventContentWithoutRelation>> {
+        use ruma::events::{relation::Thread, room::message::Relation};
+
+        let root = self.thread_root()?;
+        let latest = matrix_timeline
+            .items()
+            .await
+            .iter()
+            .rev()
+            .find_map(|item| item.as_event()?.event_id().map(ToOwned::to_owned))
+            .unwrap_or_else(|| root.clone());
+
+        Some(Relation::Thread(Thread::plain(root.clone(), latest)))
+    }
+
+    /// The event an attachment sent through this timeline names in its
+    /// fallback reply, when the timeline shows a thread.
+    ///
+    /// An attachment's relation is made by the SDK's send queue from the
+    /// event it is told to reply to, with the flaw `thread_relation()`
+    /// describes. So it is pointed at the latest event whose relation the
+    /// SDK does read — a message — or at the root, which has none to
+    /// misread. The fallback may then skip a sticker; the thread is right.
+    async fn thread_reply_target(&self, matrix_timeline: &SdkTimeline) -> Option<OwnedEventId> {
+        let root = self.thread_root()?;
+
+        Some(
+            matrix_timeline
+                .items()
+                .await
+                .iter()
+                .rev()
+                .find_map(|item| {
+                    let event = item.as_event()?;
+                    event.content().as_message()?;
+                    event.event_id().map(ToOwned::to_owned)
+                })
+                .unwrap_or_else(|| root.clone()),
+        )
+    }
+
+    /// Send the given attachment into the thread this timeline shows,
+    /// with the given event as the target of the fallback reply.
+    ///
+    /// What the SDK's timeline does for an attachment — read the file,
+    /// hand it to the room's send queue — with the reply chosen here.
+    async fn send_thread_attachment(
+        &self,
+        source: AttachmentSource,
+        mime: mime::Mime,
+        info: AttachmentInfo,
+        thumbnail: Option<Thumbnail>,
+        caption: Option<ruma::events::room::message::TextMessageEventContent>,
+        reply_to: OwnedEventId,
+    ) -> Result<(), TimelineError> {
+        use matrix_sdk::room::reply::{EnforceThread, Reply};
+        use matrix_sdk_ui::timeline::Error as SdkError;
+        use ruma::events::room::message::{AddMentions, ReplyWithinThread};
+
+        let (data, filename) = match source {
+            AttachmentSource::Data { bytes, filename } => (bytes, filename),
+            AttachmentSource::File(path) => {
+                let filename = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or(SdkError::InvalidAttachmentFileName)?
+                    .to_owned();
+                (std::fs::read(&path)?, filename)
+            }
+        };
+
+        let mut config = matrix_sdk::attachment::AttachmentConfig::new();
+        config.info = Some(info);
+        config.thumbnail = thumbnail;
+        config.caption = caption;
+        config.reply = Some(Reply {
+            event_id: reply_to,
+            enforce_thread: EnforceThread::Threaded(ReplyWithinThread::No),
+            add_mentions: AddMentions::Yes,
+        });
+
+        let matrix_room = self.inner.matrix_room.clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .send_queue()
+                .send_attachment(filename, mime, data, config)
+                .await
+        });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map(|_send_handle| ())
+            .map_err(|send_error| {
+                error!("Could not send file: {send_error}");
+                TimelineError::from(SdkError::FailedSendingAttachment)
             })
     }
 
@@ -1279,12 +1409,13 @@ impl Timeline {
             .await
             .ok_or(TimelineError::NoTimeline)?;
 
-        let content = RoomMessageEventContent::new(MessageType::Location(
+        let mut content = RoomMessageEventContent::new(MessageType::Location(
             LocationMessageEventContent::new(body, geo_uri),
         ))
         // To avoid triggering legacy pushrules, we must always include the
         // mentions, even if they are empty.
         .add_mentions(Mentions::default());
+        content.relates_to = self.thread_relation(&matrix_timeline).await;
 
         let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
 

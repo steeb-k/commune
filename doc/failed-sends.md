@@ -43,3 +43,10 @@ unsent in every room and not the one message: the facade has no per-item
 `unwedge()`. The long-press sheet carries _Try Sending Again_ and _Discard_
 for the same echo. A media echo also shows its upload and can be cancelled;
 `doc/android-room-screen.md`, "Delivery state".
+
+A thread's page draws the same line for what was sent from it (third round
+of 22 December 2026, seen on the emulator with the connection cut): the echo
+is the thread timeline's, `discard_local_echo()` finds it by the prefix on
+its unique ID, and _Retry_ is the same account-wide `retry_sends()`. A text
+left "Sending…" behind a failed one went out by itself when the connection
+came back.

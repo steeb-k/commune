@@ -1621,6 +1621,61 @@ struct OpenFocus {
     timeline: crate::session::Timeline,
 }
 
+/// The samples of a voice message's waveform as the wire takes them:
+/// between 0 and 1, with anything that is not a number as silence.
+fn clamped_waveform(waveform: Vec<f32>) -> Vec<f32> {
+    waveform
+        .into_iter()
+        .map(|sample| {
+            if sample.is_finite() {
+                sample.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// What the timeline sends for a GIF picked on the foreign side.
+fn gif_selection(gif: FfiGif) -> crate::klipy::SelectedGif {
+    crate::klipy::SelectedGif {
+        url: gif.send_url,
+        width: gif.send_width,
+        height: gif.send_height,
+        size: gif.send_size,
+        slug: gif.slug,
+        title: gif.title,
+    }
+}
+
+/// The event content of a sticker from a pack.
+fn sticker_content(sticker: FfiSticker) -> ruma::events::sticker::StickerEventContent {
+    use ruma::events::{room::ImageInfo, sticker::StickerEventContent};
+
+    let url = ruma::OwnedMxcUri::from(sticker.url);
+    // The event carries the pack image's declared `info`
+    // whole, as the application's `sticker_content` does.
+    let info = sticker
+        .info_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<ImageInfo>(json).ok())
+        .unwrap_or_default();
+
+    StickerEventContent::new(sticker.body, info, url)
+}
+
+/// The body of a location message.
+///
+/// The embedder's sentence: the application's is translated and stamps
+/// local time. UTC keeps this side off the platform's timezone database.
+fn location_body(geo_uri: &str) -> String {
+    let timestamp = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Iso8601::DEFAULT)
+        .unwrap_or_default();
+
+    format!("User Location {geo_uri} at {timestamp}")
+}
+
 /// The first of the given timelines that holds the given event among its
 /// loaded items, and the room's own when none does — which is also where
 /// an event nobody has loaded is best asked after.
@@ -2916,7 +2971,9 @@ impl CoreApp {
     ) -> Result<(), CoreError> {
         let room = self.room_of(&user_id, &room_id)?;
 
-        Self::send_composed(room, body, Vec::new(), Vec::new()).await
+        let timeline = room.live_timeline();
+
+        Self::send_composed(room, timeline, body, Vec::new(), Vec::new()).await
     }
 
     /// [`Self::room_member()`] in the given account's session, whichever
@@ -3025,46 +3082,21 @@ impl CoreApp {
         }
     }
 
-    /// Send a plain-text message into the thread rooted at the given
-    /// event.
+    /// Send a message into the thread rooted at the given event — Markdown,
+    /// as the composer writes it — mentioning the given users, as
+    /// `send_message()` sends one to the room.
     pub async fn send_thread_message(
         &self,
         room_id: String,
         root_event_id: String,
         body: String,
+        mentions: Vec<FfiMention>,
+        emoticons: Vec<FfiSticker>,
     ) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
-        let thread_root = parse_event_id(&root_event_id)?;
+        let timeline = self.thread_send_timeline(&room, &room_id, &root_event_id)?;
 
-        // Through the composer, as the thread's own composer is in the
-        // application, minus the mention and emoticon completion the
-        // Kotlin thread view does not have. An empty message is not sent.
-        let Some(content) = crate::session::compose_message(
-            &composer_chunks(&body, &[], &[], false),
-            MARKDOWN_ENABLED,
-        ) else {
-            return Ok(());
-        };
-
-        // Through the timeline the thread is displayed in, as the
-        // application's composer sends through the displayed timeline: the
-        // SDK points the reply fallback for clients without threads at the
-        // latest event of the timeline it sends through, and a timeline
-        // made for the send alone holds none, so the fallback would name
-        // the root every time.
-        let timeline = self
-            .open_thread_timeline(&room_id, &root_event_id)
-            .unwrap_or_else(|| room.thread_timeline(thread_root));
-
-        RUNTIME
-            .spawn(async move {
-                timeline
-                    .send_message(content)
-                    .await
-                    .map_err(|error| timeline_failure(error, "Could not send the message"))
-            })
-            .await
-            .expect("task was not aborted")
+        Self::send_composed(room, timeline, body, mentions, emoticons).await
     }
 
     /// Paginate the given room's timeline backwards.
@@ -3137,15 +3169,41 @@ impl CoreApp {
         emoticons: Vec<FfiSticker>,
     ) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
+        let timeline = room.live_timeline();
 
-        Self::send_composed(room, body, mentions, emoticons).await
+        Self::send_composed(room, timeline, body, mentions, emoticons).await
     }
 }
 
 impl CoreApp {
-    /// Compose the composer's text and send it to the room.
+    /// The timeline a send into the given thread goes through.
+    ///
+    /// The one the thread is displayed in, as the application's composer
+    /// sends through the displayed timeline: the SDK points the reply
+    /// fallback for clients without threads at the latest event of the
+    /// timeline it sends through, and a timeline made for the send alone
+    /// holds none, so the fallback would name the root every time. That
+    /// is still what a send gets once the thread has been closed — a
+    /// voice message stopped late, say — since it has to go somewhere and
+    /// the thread is where it was meant for.
+    fn thread_send_timeline(
+        &self,
+        room: &Room,
+        room_id: &str,
+        root_event_id: &str,
+    ) -> Result<crate::session::Timeline, CoreError> {
+        let thread_root = parse_event_id(root_event_id)?;
+
+        Ok(self
+            .open_thread_timeline(room_id, root_event_id)
+            .unwrap_or_else(|| room.thread_timeline(thread_root)))
+    }
+
+    /// Compose the composer's text and send it through the given timeline
+    /// of the room.
     async fn send_composed(
         room: crate::session::Room,
+        timeline: crate::session::Timeline,
         body: String,
         mentions: Vec<FfiMention>,
         emoticons: Vec<FfiSticker>,
@@ -3169,7 +3227,7 @@ impl CoreApp {
 
         RUNTIME
             .spawn(async move {
-                room.live_timeline()
+                timeline
                     .send_message(content)
                     .await
                     .map_err(|error| timeline_failure(error, "Could not send the message"))
@@ -3812,14 +3870,7 @@ impl CoreApp {
     pub async fn send_gif(&self, room_id: String, gif: FfiGif) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
 
-        let selection = crate::klipy::SelectedGif {
-            url: gif.send_url,
-            width: gif.send_width,
-            height: gif.send_height,
-            size: gif.send_size,
-            slug: gif.slug,
-            title: gif.title,
-        };
+        let selection = gif_selection(gif);
         let is_encrypted = room.is_encrypted();
 
         // Through the timeline, as the application sends it. No upload-size
@@ -5523,13 +5574,7 @@ impl CoreApp {
     pub async fn send_location(&self, room_id: String, geo_uri: String) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
 
-        // The body is the embedder's sentence: the application's is
-        // translated and stamps local time. UTC keeps this side off the
-        // platform's timezone database.
-        let timestamp = time::OffsetDateTime::now_utc()
-            .format(&time::format_description::well_known::Iso8601::DEFAULT)
-            .unwrap_or_default();
-        let body = format!("User Location {geo_uri} at {timestamp}");
+        let body = location_body(&geo_uri);
 
         RUNTIME
             .spawn(async move {
@@ -5762,19 +5807,8 @@ impl CoreApp {
         room_id: String,
         sticker: FfiSticker,
     ) -> Result<(), CoreError> {
-        use ruma::events::{room::ImageInfo, sticker::StickerEventContent};
-
         let room = self.room(&room_id)?;
-
-        let url = ruma::OwnedMxcUri::from(sticker.url);
-        // The event carries the pack image's declared `info`
-        // whole, as the application's `sticker_content` does.
-        let info = sticker
-            .info_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<ImageInfo>(json).ok())
-            .unwrap_or_default();
-        let content = StickerEventContent::new(sticker.body, info, url);
+        let content = sticker_content(sticker);
 
         // Through the timeline, as the application sends it: a local echo
         // and the send queue, rather than a bare request.
@@ -9574,16 +9608,7 @@ impl CoreApp {
         let mime = mime_type
             .parse::<mime::Mime>()
             .unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let waveform = waveform
-            .into_iter()
-            .map(|sample| {
-                if sample.is_finite() {
-                    sample.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                }
-            })
-            .collect::<Vec<_>>();
+        let waveform = clamped_waveform(waveform);
 
         RUNTIME
             .spawn(async move {
@@ -9597,6 +9622,138 @@ impl CoreApp {
                     )
                     .await
                     .map_err(|error| timeline_failure(error, "Could not send the voice message"))
+            })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// Send a file as an attachment into the thread rooted at the given
+    /// event, as `send_attachment_captioned()` sends one to the room: the
+    /// same measure, the same caption, the same upload progress on the
+    /// local echo — which is the thread timeline's.
+    pub async fn send_thread_attachment(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        file_path: String,
+        mime_type: String,
+        info: Option<FfiMediaInfo>,
+        caption: Option<String>,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let session = self.session()?;
+        let timeline = self.thread_send_timeline(&room, &room_id, &root_event_id)?;
+        let mime = mime_type
+            .parse::<mime::Mime>()
+            .unwrap_or(mime::APPLICATION_OCTET_STREAM);
+        let measure = info.map(FfiMediaInfo::into_measure).unwrap_or_default();
+
+        RUNTIME
+            .spawn(async move {
+                session.client().send_queue().enable_upload_progress(true);
+                timeline
+                    .send_attachment_captioned(file_path.into(), mime, measure, caption)
+                    .await
+                    .map_err(|error| timeline_failure(error, "Could not send the attachment"))
+            })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// Send a recorded voice message into the thread rooted at the given
+    /// event, as `send_voice_message_with_waveform()` sends one to the
+    /// room.
+    pub async fn send_thread_voice_message(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        file_path: String,
+        mime_type: String,
+        duration_ms: u64,
+        waveform: Vec<f32>,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let timeline = self.thread_send_timeline(&room, &room_id, &root_event_id)?;
+        let mime = mime_type
+            .parse::<mime::Mime>()
+            .unwrap_or(mime::APPLICATION_OCTET_STREAM);
+
+        RUNTIME
+            .spawn(async move {
+                timeline
+                    .send_voice(
+                        file_path.into(),
+                        mime,
+                        duration_ms,
+                        VOICE_MESSAGE_FILENAME.to_owned(),
+                        Some(clamped_waveform(waveform)),
+                    )
+                    .await
+                    .map_err(|error| timeline_failure(error, "Could not send the voice message"))
+            })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// Send a sticker from a pack into the thread rooted at the given
+    /// event, as `send_sticker()` sends one to the room.
+    pub async fn send_thread_sticker(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        sticker: FfiSticker,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let timeline = self.thread_send_timeline(&room, &room_id, &root_event_id)?;
+        let content = sticker_content(sticker);
+
+        RUNTIME
+            .spawn(async move { timeline.send_sticker(content).await })
+            .await
+            .expect("task was not aborted")
+            .map_err(|error| timeline_failure(error, "Could not send the sticker"))
+    }
+
+    /// Download the given GIF and send it into the thread rooted at the
+    /// given event, as `send_gif()` sends one to the room.
+    pub async fn send_thread_gif(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        gif: FfiGif,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let timeline = self.thread_send_timeline(&room, &room_id, &root_event_id)?;
+        let selection = gif_selection(gif);
+        let is_encrypted = room.is_encrypted();
+
+        RUNTIME
+            .spawn(async move { timeline.send_gif(selection, is_encrypted).await })
+            .await
+            .expect("task was not aborted")
+            .map_err(|send_error| CoreError::Failed {
+                msg: crate::UserFacingError::to_user_facing(&send_error),
+            })
+    }
+
+    /// Send the user's location into the thread rooted at the given
+    /// event, as `send_location()` sends it to the room.
+    pub async fn send_thread_location(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        geo_uri: String,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let timeline = self.thread_send_timeline(&room, &room_id, &root_event_id)?;
+        let body = location_body(&geo_uri);
+
+        RUNTIME
+            .spawn(async move {
+                timeline
+                    .send_location(geo_uri, body)
+                    .await
+                    .map_err(|error| timeline_failure(error, "Could not send the location"))
             })
             .await
             .expect("task was not aborted")

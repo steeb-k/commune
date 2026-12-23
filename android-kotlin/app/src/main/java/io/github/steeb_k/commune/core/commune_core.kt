@@ -1257,7 +1257,17 @@ external fun uniffi_commune_core_checksum_method_coreapp_send_reply(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_send_sticker(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_send_thread_attachment(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_send_thread_gif(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_send_thread_location(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_send_thread_message(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_send_thread_sticker(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_send_thread_voice_message(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_send_typing(
 ): Short
@@ -1755,7 +1765,17 @@ external fun uniffi_commune_core_fn_method_coreapp_send_reply(`ptr`: Long,`roomI
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_send_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_thread_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
+external fun uniffi_commune_core_fn_method_coreapp_send_thread_attachment(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_send_thread_gif(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`gif`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_send_thread_location(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`geoUri`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_send_thread_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_send_thread_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_send_thread_voice_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`durationMs`: Long,`waveform`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_send_typing(`ptr`: Long,`roomId`: RustBuffer.ByValue,`isTyping`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -2589,7 +2609,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_send_sticker() != 59154.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_message() != 26693.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_attachment() != 13950.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_gif() != 42199.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_location() != 25723.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_message() != 15848.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_sticker() != 64835.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_voice_message() != 23175.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_send_typing() != 23463.toShort()) {
@@ -5526,10 +5561,44 @@ public interface CoreAppInterface {
     suspend fun `sendSticker`(`roomId`: kotlin.String, `sticker`: FfiSticker)
     
     /**
-     * Send a plain-text message into the thread rooted at the given
-     * event.
+     * Send a file as an attachment into the thread rooted at the given
+     * event, as `send_attachment_captioned()` sends one to the room: the
+     * same measure, the same caption, the same upload progress on the
+     * local echo — which is the thread timeline's.
      */
-    suspend fun `sendThreadMessage`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `body`: kotlin.String)
+    suspend fun `sendThreadAttachment`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `filePath`: kotlin.String, `mimeType`: kotlin.String, `info`: FfiMediaInfo?, `caption`: kotlin.String?)
+    
+    /**
+     * Download the given GIF and send it into the thread rooted at the
+     * given event, as `send_gif()` sends one to the room.
+     */
+    suspend fun `sendThreadGif`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `gif`: FfiGif)
+    
+    /**
+     * Send the user's location into the thread rooted at the given
+     * event, as `send_location()` sends it to the room.
+     */
+    suspend fun `sendThreadLocation`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `geoUri`: kotlin.String)
+    
+    /**
+     * Send a message into the thread rooted at the given event — Markdown,
+     * as the composer writes it — mentioning the given users, as
+     * `send_message()` sends one to the room.
+     */
+    suspend fun `sendThreadMessage`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `body`: kotlin.String, `mentions`: List<FfiMention>, `emoticons`: List<FfiSticker>)
+    
+    /**
+     * Send a sticker from a pack into the thread rooted at the given
+     * event, as `send_sticker()` sends one to the room.
+     */
+    suspend fun `sendThreadSticker`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `sticker`: FfiSticker)
+    
+    /**
+     * Send a recorded voice message into the thread rooted at the given
+     * event, as `send_voice_message_with_waveform()` sends one to the
+     * room.
+     */
+    suspend fun `sendThreadVoiceMessage`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `filePath`: kotlin.String, `mimeType`: kotlin.String, `durationMs`: kotlin.ULong, `waveform`: List<kotlin.Float>)
     
     /**
      * Send a typing notification for the given room.
@@ -9828,17 +9897,151 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
-     * Send a plain-text message into the thread rooted at the given
-     * event.
+     * Send a file as an attachment into the thread rooted at the given
+     * event, as `send_attachment_captioned()` sends one to the room: the
+     * same measure, the same caption, the same upload progress on the
+     * local echo — which is the thread timeline's.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `sendThreadMessage`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `body`: kotlin.String) {
+    override suspend fun `sendThreadAttachment`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `filePath`: kotlin.String, `mimeType`: kotlin.String, `info`: FfiMediaInfo?, `caption`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_attachment(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),FfiConverterOptionalString.lower(`caption`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Download the given GIF and send it into the thread rooted at the
+     * given event, as `send_gif()` sends one to the room.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendThreadGif`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `gif`: FfiGif) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_gif(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterTypeFfiGif.lower(`gif`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send the user's location into the thread rooted at the given
+     * event, as `send_location()` sends it to the room.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendThreadLocation`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `geoUri`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_location(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`geoUri`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send a message into the thread rooted at the given event — Markdown,
+     * as the composer writes it — mentioning the given users, as
+     * `send_message()` sends one to the room.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendThreadMessage`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `body`: kotlin.String, `mentions`: List<FfiMention>, `emoticons`: List<FfiSticker>) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_message(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`body`),
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`body`),FfiConverterSequenceTypeFfiMention.lower(`mentions`),FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send a sticker from a pack into the thread rooted at the given
+     * event, as `send_sticker()` sends one to the room.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendThreadSticker`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `sticker`: FfiSticker) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_sticker(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterTypeFfiSticker.lower(`sticker`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send a recorded voice message into the thread rooted at the given
+     * event, as `send_voice_message_with_waveform()` sends one to the
+     * room.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendThreadVoiceMessage`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `filePath`: kotlin.String, `mimeType`: kotlin.String, `durationMs`: kotlin.ULong, `waveform`: List<kotlin.Float>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_voice_message(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterULong.lower(`durationMs`),FfiConverterSequenceFloat.lower(`waveform`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },

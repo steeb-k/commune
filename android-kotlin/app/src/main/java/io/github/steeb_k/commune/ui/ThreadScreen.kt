@@ -59,14 +59,36 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
         // the thread. A reply armed in the room before the thread was
         // opened is the room's, and is not shown here.
         if (state.editing != null) ComposerActionBar(state)
-        Composer(
-            onSend = {
-                if (state.editing != null) state.sendFromComposer(it) else state.sendInThread(it)
-            },
-            onTyping = { state.setTyping(it) },
-            editBody = state.editText,
-            focusRequest = state.editing?.uniqueId,
-        )
+        // Everything the room's composer sends, sent from here as a reply
+        // in the thread: `CommuneState` asks which thread is open when the
+        // send is confirmed. Completion is the room's, since the members
+        // and the emoticons are. No draft is kept: the room's draft is
+        // one text per room, and a thread has none of its own here yet.
+        if (state.recordingVoice) {
+            RecordingBar(state)
+        } else {
+            Composer(
+                onSend = {
+                    if (state.editing != null) {
+                        state.sendFromComposer(it)
+                    } else {
+                        state.sendInThread(it)
+                    }
+                },
+                onTyping = { state.setTyping(it) },
+                onAttach = state.pickAttachment,
+                onTakePhoto = state.takePhoto,
+                onPickMedia = state.pickVisualMedia,
+                onRecordVideo = state.recordVideo,
+                onGif = { state.openGifPicker() },
+                onVoice = { state.startVoiceRecording() },
+                onLocation = { state.shareLocation() },
+                members = state.composerMembers,
+                emoticons = state.composerEmoticons,
+                editBody = state.editText,
+                focusRequest = state.editing?.uniqueId,
+            )
+        }
     }
 
     // The long-press sheet, which this screen never composed: a long press
@@ -75,6 +97,11 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
     EventActionSheet(state, SheetPlace.Thread)
     ReactionChooserSheet(state)
     EventSourceDialog(state)
+    AttachmentPreviewPage(state)
+    LocationPreviewDialog(state)
+    if (state.gifPickerOpen) {
+        GifPickerSheet(state)
+    }
 }
 
 @Composable

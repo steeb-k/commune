@@ -604,11 +604,17 @@ What each entry asks before it is offered:
 * _Show in Room_ — the pinned list only; the same jump a tap makes.
 * _Try Sending Again_ and _Discard_ — a local echo; the first once it has
   failed (`doc/failed-sends.md`).
-* The quick reactions — not in the pinned list, whose timeline the facade
-  cannot react through. In a thread they go through
-  `toggle_thread_reaction()`, because a reply in a thread is not in the
-  room's own timeline and the SDK reacts through a timeline that holds the
-  event.
+* The quick reactions — in all three places since the third round of
+  22 December 2026. In a thread they go through `toggle_thread_reaction()`,
+  because a reply in a thread is not in the room's own timeline and the SDK
+  reacts through a timeline that holds the event. In the pinned list they
+  go through `toggle_reaction()`, which asks the room's timeline and then
+  every open one (`timeline_holding()`), the pinned list's included; the
+  sheet hid them there from before the facade could do that.
+  `PinnedScreen` composes `ReactionChooserSheet` for _More Reactions_. Seen
+  on the emulator on a pinned message from 2025 that the room's timeline had
+  not loaded: added from the grid, added from the chooser, and taken back by
+  tapping the chip.
 
 The order is by how often a thing is reached for — Reply, Reply in Thread,
 Edit, Copy Text, Forward, Select, Save, Pin, Copy Message Link, Properties,
@@ -657,6 +663,10 @@ bubble reads "Message removed" in italics, where the desktop reads the same.
   `outgoing/camera/` directory through the same FileProvider; the manifest's
   `<queries>` gained `VIDEO_CAPTURE`), _Attach File_ and _Share Location_.
 
+The thread's composer is this one with the same callbacks, minus the draft
+and the share prefill; `doc/threads.md`, "The Android thread view", says how
+its sends find the thread.
+
 ### The preview page
 
 Everything picked lands on one page (`AttachmentPreviewPage`, a full-window
@@ -673,6 +683,17 @@ MSC2530, in the specification since 1.10: `body` is the caption and
 `filename` the name — and `send_attachment_captioned()` hands it to the SDK's
 `AttachmentConfig`. The same call turns on the send queue's upload-progress
 reporting.
+
+The copy under `cache/outgoing/` is deleted when the send call returns
+(third round of 22 December 2026): the core has read the file by then and
+the send queue keeps its own copy for retries. It used to stay, and it took
+its name with it — the next pick of the same picture was copied to
+`1-name.jpg`, and that is the name it went out under. Copies left by older
+builds are not swept; they go when the system clears the cache.
+
+A share that picks its room closes the media viewer too
+(`CommuneState.shareTo`): sharing a picture from the viewer's own _Share_
+button back into Commune left the viewer over the room and over this page.
 
 ### Delivery state
 

@@ -157,10 +157,14 @@ seen: a tap on a pinned message goes to it in the room
 message"), and a long press opens the action sheet in its `Pinned` form —
 Copy Text, Forward, Save, Unpin, Copy Message Link, Show in Room,
 Properties, Report, Remove. It used to arm a sheet the screen never drew,
-which then opened over the room on the way back. No reactions there: the
-sheet does not offer them in the pinned list. The facade's
-`toggle_reaction()` would now go through the pinned timeline when that is
-the one holding the event, and nobody has tried it.
+which then opened over the room on the way back.
+
+The sheet has the reactions too since the third round of the same day, and
+this part was seen on the emulator: `toggle_reaction()` goes through the
+pinned timeline when that is the one holding the event, which for a message
+pinned long ago it is. A reaction from the grid, one from _More Reactions_
+and taking one back by its chip all worked on a message from 2025 that the
+room's timeline had not loaded.
 
 A pinned message is usually old, and both things that are done with one
 used to depend on the room's live timeline having loaded it. Going to it now

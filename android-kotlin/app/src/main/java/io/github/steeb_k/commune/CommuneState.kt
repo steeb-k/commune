@@ -1897,11 +1897,16 @@ class CommuneState(context: Context) {
 
     fun sendGif(gif: FfiGif) {
         val room = openRoom ?: return
+        val threadRoot = openThreadRoot
         closeGifPicker()
         thread {
             runBlocking {
                 try {
-                    app.sendGif(room.roomId, gif)
+                    if (threadRoot != null) {
+                        app.sendThreadGif(room.roomId, threadRoot, gif)
+                    } else {
+                        app.sendGif(room.roomId, gif)
+                    }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the GIF"))
                 }
@@ -3019,11 +3024,16 @@ class CommuneState(context: Context) {
 
     fun sendSticker(sticker: FfiSticker) {
         val room = openRoom ?: return
+        val threadRoot = openThreadRoot
         closeGifPicker()
         thread {
             runBlocking {
                 try {
-                    app.sendSticker(room.roomId, sticker)
+                    if (threadRoot != null) {
+                        app.sendThreadSticker(room.roomId, threadRoot, sticker)
+                    } else {
+                        app.sendSticker(room.roomId, sticker)
+                    }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the sticker"))
                 }
@@ -3201,16 +3211,31 @@ class CommuneState(context: Context) {
             toast("The recording came out empty, so nothing was sent")
             return
         }
+        // A recording made on a thread's page is a reply in that thread.
+        // The thread cannot have changed under it: opening or leaving one
+        // discards a recording, as leaving the room does.
+        val threadRoot = openThreadRoot
         thread {
             runBlocking {
                 try {
-                    app.sendVoiceMessageWithWaveform(
-                        room.roomId,
-                        file.absolutePath,
-                        "audio/ogg",
-                        durationMs.toULong(),
-                        waveform,
-                    )
+                    if (threadRoot != null) {
+                        app.sendThreadVoiceMessage(
+                            room.roomId,
+                            threadRoot,
+                            file.absolutePath,
+                            "audio/ogg",
+                            durationMs.toULong(),
+                            waveform,
+                        )
+                    } else {
+                        app.sendVoiceMessageWithWaveform(
+                            room.roomId,
+                            file.absolutePath,
+                            "audio/ogg",
+                            durationMs.toULong(),
+                            waveform,
+                        )
+                    }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the voice message"))
                 }
@@ -3305,6 +3330,7 @@ class CommuneState(context: Context) {
     /// has no replies yet, the view a first reply starts one from.
     fun openThread(rootEventId: String) {
         val room = openRoom ?: return
+        dropComposerWork()
         threadVisit++
         val visit = threadVisit
         openThreadRoot = rootEventId
@@ -3376,7 +3402,20 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// Drop what a composer was in the middle of — files on the preview
+    /// page, a location being confirmed, a recording, the sticker picker
+    /// — when the page it belongs to is left: the room's composer and a
+    /// thread's send to different places, and neither takes over what was
+    /// started on the other.
+    private fun dropComposerWork() {
+        cancelPendingAttachments()
+        cancelPendingLocation()
+        closeGifPicker()
+        if (recordingVoice) stopVoiceRecording(send = false)
+    }
+
     fun closeThread() {
+        dropComposerWork()
         threadVisit++
         openThreadRoot = null
         if (threadJump != null) {
@@ -4151,7 +4190,9 @@ class CommuneState(context: Context) {
         val room = openRoom ?: return
         // A reply in a thread is not in the room's own timeline, and the
         // SDK reacts through a timeline that holds the event.
-        val threadRoot = openThreadRoot
+        // The pinned list is neither: the facade finds the timeline that
+        // holds the event among the ones that are open, its own included.
+        val threadRoot = openThreadRoot.takeIf { !pinnedOpen }
         thread {
             runBlocking {
                 try {
@@ -4177,6 +4218,9 @@ class CommuneState(context: Context) {
     fun queueAttachmentsFromUris(uris: List<android.net.Uri>) {
         if (openRoom == null) return
         val resolver = appContext.contentResolver
+        // Where the files were picked for: the room, or the thread whose
+        // page the picker was opened from.
+        val threadRoot = openThreadRoot
 
         thread {
             val picked = mutableListOf<PendingAttachment>()
@@ -4219,7 +4263,15 @@ class CommuneState(context: Context) {
             }
 
             // Show the preview first; sending is its confirm.
-            main.post { pendingAttachments = pendingAttachments + picked }
+            main.post {
+                if (openThreadRoot == threadRoot) {
+                    pendingAttachments = pendingAttachments + picked
+                } else {
+                    // The page they were picked on was left while they
+                    // were being copied; its preview page went with it.
+                    picked.forEach { java.io.File(it.path).delete() }
+                }
+            }
         }
     }
 
@@ -4293,6 +4345,9 @@ class CommuneState(context: Context) {
         closeDevices()
         closeExplore()
         closeAccountSwitcher()
+        // The viewer too, when the share came from its own Share button:
+        // it stayed over the room, and over the preview page.
+        closeViewer()
         closeRoom()
         openRoom(room)
         if (share.uris.isNotEmpty()) queueAttachmentsFromUris(share.uris)
@@ -4304,13 +4359,21 @@ class CommuneState(context: Context) {
         pendingShareTarget = null
     }
 
+    /// Send the composer's text as a reply in the open thread, with the
+    /// mentions and emoticons written in it, as `send` finds them.
     fun sendInThread(body: String) {
         val room = openRoom ?: return
         val root = openThreadRoot ?: return
+        val mentions = composerMembers
+            .filter { body.contains("@" + it.displayName) }
+            .map { io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName) }
+        val emoticons = composerEmoticons
+            .filter { body.contains(":" + it.shortcode + ":") }
+        setTyping(false)
         thread {
             runBlocking {
                 try {
-                    app.sendThreadMessage(room.roomId, root, body)
+                    app.sendThreadMessage(room.roomId, root, body, mentions, emoticons)
                 } catch (_: Exception) {
                     // The next update reflects reality either way.
                 }
@@ -5828,6 +5891,7 @@ class CommuneState(context: Context) {
     /// message, and the first is the one a reader meets it on.
     fun confirmPendingAttachments(caption: String) {
         val room = openRoom ?: return
+        val threadRoot = openThreadRoot
         val batch = pendingAttachments
         if (batch.isEmpty()) return
         pendingAttachments = emptyList()
@@ -5838,17 +5902,37 @@ class CommuneState(context: Context) {
                     // What the GTK toolbar measures before sending —
                     // dimensions, a video's still — measured here.
                     val info = MediaMeasure.measure(appContext, pending.path, pending.mime, pending.size)
+                    val caption = if (index == 0) words else null
                     runBlocking {
-                        app.sendAttachmentCaptioned(
-                            room.roomId,
-                            pending.path,
-                            pending.mime,
-                            info,
-                            if (index == 0) words else null,
-                        )
+                        if (threadRoot != null) {
+                            app.sendThreadAttachment(
+                                room.roomId,
+                                threadRoot,
+                                pending.path,
+                                pending.mime,
+                                info,
+                                caption,
+                            )
+                        } else {
+                            app.sendAttachmentCaptioned(
+                                room.roomId,
+                                pending.path,
+                                pending.mime,
+                                info,
+                                caption,
+                            )
+                        }
                     }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send ${pending.name}"))
+                } finally {
+                    // The core has read the file by the time the call is
+                    // back — the send queue keeps its own copy — so the one
+                    // under the cache goes. Left behind, it also took its
+                    // name: the next pick of the same picture was copied
+                    // to "1-name.jpg", and that is the name it was sent
+                    // under.
+                    java.io.File(pending.path).delete()
                 }
             }
         }
@@ -5919,11 +6003,16 @@ class CommuneState(context: Context) {
     fun confirmPendingLocation() {
         val geoUri = pendingLocation?.takeIf { it.isNotBlank() } ?: return
         val room = openRoom ?: return
+        val threadRoot = openThreadRoot
         pendingLocation = null
         thread {
             runBlocking {
                 try {
-                    app.sendLocation(room.roomId, geoUri)
+                    if (threadRoot != null) {
+                        app.sendThreadLocation(room.roomId, threadRoot, geoUri)
+                    } else {
+                        app.sendLocation(room.roomId, geoUri)
+                    }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the location"))
                 }

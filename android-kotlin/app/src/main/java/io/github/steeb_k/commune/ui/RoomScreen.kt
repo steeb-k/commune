@@ -267,7 +267,7 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
 /// to take it back out, one caption, and Send. A page over the whole
 /// window rather than a small dialog, since it has pictures to show.
 @Composable
-private fun AttachmentPreviewPage(state: CommuneState) {
+internal fun AttachmentPreviewPage(state: CommuneState) {
     val pending = state.pendingAttachments
     if (pending.isEmpty()) return
     var caption by remember { mutableStateOf("") }
@@ -503,7 +503,7 @@ private fun VideoFrame(path: String) {
 /// Your location before it goes anywhere: the fix as it converges, sent
 /// only on confirmation — the GTK location dialog.
 @Composable
-private fun LocationPreviewDialog(state: CommuneState) {
+internal fun LocationPreviewDialog(state: CommuneState) {
     val pending = state.pendingLocation ?: return
 
     androidx.compose.material3.AlertDialog(
@@ -648,9 +648,10 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
     ) {
         Box {
             Column(modifier = Modifier.verticalScroll(scroll)) {
-                // A reaction goes through a timeline that holds the event;
-                // the pinned list's is not one the facade reacts through.
-                if (sent && isContent && place != SheetPlace.Pinned) {
+                // A reaction goes through a timeline that holds the event:
+                // the room's, the open thread's or the pinned list's,
+                // whichever the facade finds it in.
+                if (sent && isContent) {
                     QuickReactionGrid(
                         keys = state.quickReactions,
                         own = event.reactions.filter { it.isOwn }.map { it.key }.toSet(),
@@ -3318,7 +3319,7 @@ internal fun Composer(
 /// While a voice message records: discard on the left, a live red dot
 /// and elapsed time, send on the right.
 @Composable
-private fun RecordingBar(state: CommuneState) {
+internal fun RecordingBar(state: CommuneState) {
     var elapsed by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {

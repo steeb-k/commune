@@ -228,13 +228,17 @@ registered in `resources.gresource.xml`.
 The Kotlin application draws a thread as a screen of its own
 (`ui/ThreadScreen.kt`) over the room, on the same `Timeline` composable the
 room uses, and reaches it from the chip under a root and from the long-press
-sheet. Everything it shows comes through four calls on `commune-core`'s
-facade: `set_thread_listener`, `clear_thread_listener`,
-`paginate_thread_backwards` and `send_thread_message`.
+sheet. What it shows comes through three calls on `commune-core`'s facade —
+`set_thread_listener`, `clear_thread_listener`, `paginate_thread_backwards` —
+and what it sends through six: `send_thread_message`,
+`send_thread_attachment`, `send_thread_voice_message`, `send_thread_sticker`,
+`send_thread_gif` and `send_thread_location`.
 
 **Status: rewritten on 22 December 2026 and not yet seen on a screen.** Until
 then the screen opened empty and stayed empty, for every thread. The checks
 are in `doc/eyeball-android.md` under the section of that date.
+The composer half — everything but text — is the third round of the same day,
+was seen on the emulator, and has its own section there.
 
 * **A thread is fetched; it is not simply there.** The SDK's thread timeline
   starts with what the event cache already holds of the thread, which for a
@@ -290,6 +294,56 @@ are in `doc/eyeball-android.md` under the section of that date.
   sheet shows over the thread's composer and is sent as an edit;
   `closeThread()` drops it with the sheet.
 
+* **The thread's composer sends everything the room's does** (third round
+  of 22 December 2026, seen on the emulator except the GIF). It was text
+  alone: `ThreadScreen` gave `Composer` only `onSend`, so the attach button,
+  the sticker button and the microphone were disabled. It now gets the same
+  callbacks as the room's — _Photos and Videos_, _Take Photo_, _Record
+  Video_, _Attach File_, _Share Location_, the sticker and GIF picker, the
+  voice recorder — and composes the same preview page, location dialog,
+  picker sheet and recording bar. Nothing in those knows about threads:
+  `CommuneState` reads `openThreadRoot` at the moment a send is confirmed
+  and calls the `send_thread_…` twin of the room's facade method. Each twin
+  resolves the timeline with `CoreApp::thread_send_timeline()` — the open
+  thread's, or one made for the send when the thread has been closed since —
+  and from there runs the code the room's method runs, so the caption, the
+  measured info, the thumbnail, the waveform and the upload progress are the
+  same. The local echo is the thread timeline's, so "Sending…", the upload
+  bar with _Cancel_, and "Not sent" with _Retry_ and _Discard_ are drawn in
+  the thread by the `SendStateLine` the room uses.
+* **What was begun on one page is not finished on another.** Opening a
+  thread and leaving one both drop the files on the preview page, a location
+  being confirmed, an open picker and a recording
+  (`CommuneState.dropComposerWork`), as leaving the room always has. Files
+  still being copied out of the picker when the page changes are deleted
+  rather than queued for whichever composer is in front by then.
+* **Mentions and emoticons.** The thread's composer completes `@name`,
+  `:shortcode` from the packs and `:shortcode` from the emoji table, because
+  it is handed the room's members and emoticons; `send_thread_message` takes
+  the mentions and emoticons `send_message` takes and composes through the
+  same `send_composed()`, `@room` gate included.
+* **The core writes the thread relation itself.** Found by sending a text
+  after a sticker: the homeserver answered "Cannot start threads from an
+  event with a relation", and the message was drawn nowhere. The SDK's
+  timeline, sent through with no relation, builds one from the newest event
+  it holds — and takes the thread's root from _that event's_ relation,
+  through `AnyMessageLikeEventContent::relation()`, which returns nothing
+  for a sticker, a poll or a redacted event. With one of those newest, the
+  SDK made it the root. `Timeline::thread_relation()` in
+  `commune-core/src/session/room/timeline.rs` now makes the relation for a
+  text or a location — the root from the timeline's focus, the fallback
+  reply to the newest event — so the SDK adds nothing. An attachment's
+  relation is made deeper, in the send queue, from an event ID alone, so
+  `send_thread_attachment()` there hands the queue the newest event that is
+  a message (`thread_reply_target()`), or the root; the fallback reply can
+  then skip a sticker, and the thread is right. A sticker or a GIF sent
+  into a thread was never affected: the SDK reads the root off the focus for
+  those. **The GTK application still sends through the SDK's inference**
+  (`message_toolbar/mod.rs`, `send_message` and `send_attachment`) and so
+  still has this: a text or a file sent into a thread whose newest event is
+  a sticker or a removed message is refused. Not fixed there, because it
+  could not be run here.
+
 Media inside a thread is fetched, opened and saved, _Properties_ finds the
 source of a threaded reply, and _Discard_ finds a local echo inside a
 thread: the facade used to look all three up in the room's live timeline,
@@ -299,10 +353,11 @@ that drew it. The thread timeline's unique IDs carry a prefix for that —
 mechanism, and the core half of it applies to the GTK application's thread
 timelines too, harmlessly.
 
-Not done on Android: the thread's composer has no mention or emoticon
-completion and no draft, a message in a thread cannot be replied to
-individually, and read receipts sent while reading a thread are not the
-thread's own. The threads list is not drawn. Going to a message that is a
+Not done on Android: the thread's composer keeps no draft — the room's is
+one text per room in the SDK's store, and a thread's would need a key of its
+own, as the desktop's composer states have — a message in a thread cannot be
+replied to individually, and read receipts sent while reading a thread are
+not the thread's own. The threads list is not drawn. Going to a message that is a
 reply inside a thread — from a search result, say — opens the thread's
 events in the room screen's focused view, not in this one.
 

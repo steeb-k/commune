@@ -2610,3 +2610,89 @@ has never met a distributor.**
       were run against Synapse with a made-up endpoint and hand-written
       payloads, and no push has ever travelled.
 * [ ] **Two accounts on two homeservers.** Not seen.
+
+## The thread's composer sends everything — third round of 22 December 2026
+
+`doc/threads.md`, "The Android thread view". Everything marked seen was on
+the headless emulator, API 36, as bob — an unverified session — against the
+throwaway Synapse, and each send was also read back from the homeserver:
+`m.relates_to` with `rel_type: m.thread`, the right root, and a fallback
+reply to the event before it. **Nothing here has been on a phone.**
+
+* [ ] **The thread's composer has every button.** Open a thread: the attach
+      button, the sticker button and the microphone are enabled, and the
+      attach menu lists Photos and Videos, Take Photo, Record Video, Attach
+      File and Share Location. Seen on the emulator.
+* [ ] **A picture, with a caption.** Photos and Videos, pick one, type a
+      caption on the preview page, Send: the picture and its caption appear
+      at the bottom of the thread, not in the room, and the chip under the
+      root counts one more. Tap it: the viewer opens. Seen on the emulator,
+      in "Parity Check" and in the encrypted "Android Made Encrypted".
+* [ ] **A voice message.** Tap the microphone in a thread, record, send: the
+      bubble with its waveform appears in the thread and plays. Seen and
+      played on the emulator in both rooms; the emulator's microphone gives
+      a flat or a full waveform, never a real one.
+* [ ] **Take Photo and Record Video.** From a thread, each comes back to the
+      thread's preview page and is sent into the thread; the thread is still
+      open after the camera. Seen on the emulator with its fake camera.
+* [ ] **Attach File** from a thread lands on the same preview page. Seen on
+      the emulator with a 25 MB video, which is also the upload below.
+* [ ] **Share Location** from a thread: the permission prompt the first
+      time, "Your Location", Send, and a map in the thread. Seen on the
+      emulator with a made-up fix.
+* [ ] **A sticker.** The picker opens over the thread and the sticker picked
+      lands in the thread. Seen on the emulator with a pack seeded for it.
+* [ ] **A GIF** from the picker's GIF tab lands in the thread. **Not seen**:
+      the debug build has no key and no GIF tab.
+* [ ] **Mentions.** Type `@al` in a thread: the chip row offers alice; pick
+      her, and the name is a pill in the entry and in the sent message. Seen
+      on the emulator; the event carried `m.mentions` and the link.
+* [ ] **Emoji and emoticons.** `:thumbs` offers 👍 and 👎; a pack's
+      `:shortcode` offers the emoticon, and the sent message draws the
+      picture inline. Seen on the emulator.
+* [ ] **Upload progress and Cancel in a thread.** On a slow connection a
+      large file shows the bar, "Uploading N%" and Cancel under its bubble;
+      Cancel removes the bubble and nothing arrives. Seen on the emulator
+      through a throttling proxy, canceled at 42%. The percentage runs
+      ahead of the proxy — it counts what was handed to the socket — and
+      sat at 100% for some seconds before a second upload finished.
+* [ ] **"Not sent" in a thread.** With the connection cut, a text, a
+      picture and a voice message sent into a thread each end at "Not sent"
+      with Retry and Discard. Discard removes the bubble; Retry, with the
+      connection back, sends it into the thread. Seen on the emulator for
+      all three (the voice message in the encrypted room), with the proxy
+      killed and restarted. A second text, left at "Sending…" behind the
+      failed one, went out by itself when the connection returned.
+* [ ] **A text after a sticker.** In a thread whose newest message is a
+      sticker, send a text, then a picture: both arrive in the thread. Until
+      this round the text was refused by the homeserver and drawn nowhere.
+      Seen on the emulator, before and after.
+* [ ] **Leaving a thread drops what was begun.** With files on the preview
+      page or a recording running, go back to the room: the room's composer
+      is empty and nothing was sent. Seen on the emulator for a recording.
+      The preview page is a dialog and takes the back key first, so for
+      files this is only the race with the picker, which was not tried.
+* [ ] **Reactions from the pinned list.** Long-press a pinned message: the
+      reaction grid is at the top of the sheet. A tap adds the reaction and
+      the chip appears under the pinned message; More Reactions opens the
+      chooser; a tap on the chip takes it back. Seen on the emulator on a
+      message from 2025 the room had not loaded.
+* [ ] **Share To is sorted by recent activity.** Share into Commune from
+      another application: the picker lists the room last written in first.
+      Seen on the emulator, the order changing after a send.
+* [ ] **Shared text** lands in the chosen room's composer, to be finished
+      and sent. Seen on the emulator from `am start`, cold, with "Verify
+      This Session" coming up over the room before the composer could be
+      used.
+* [ ] **A shared picture** lands on the chosen room's preview page and is
+      sent to the room — to the room even when a thread was open. Seen on
+      the emulator from Commune's own viewer through the system share sheet,
+      both through the picker and through a room named on the sheet. A
+      content URI sent with `am start` could not be read: the shell cannot
+      grant it.
+* [ ] **Sharing from the viewer closes the viewer.** Seen on the emulator;
+      it stayed over the room before.
+* [ ] **A picture sent twice keeps its name.** Send the same gallery picture
+      twice: both are sent under the picture's own name, not "1-name.jpg".
+      Seen on the emulator only as the copy being gone after the send; the
+      names seen were still prefixed, by copies older builds had left.

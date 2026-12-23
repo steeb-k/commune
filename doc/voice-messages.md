@@ -129,3 +129,10 @@ not yet heard:
   `FfiEventKind.Media` has `is_voice`, `waveform` (0 to 1, from the block's
   0 to 1024) and takes its duration from the block when `info` has none. It
   used to be a generic card that said "Voice message.ogg".
+
+**In a thread** (third round of 22 December 2026, heard on the emulator in an
+unencrypted and an encrypted room): the microphone on a thread's page
+records the same way, and `stopVoiceRecording` sends through
+`send_thread_voice_message()` when a thread is open — the same recording,
+duration and waveform, as a reply in the thread. Opening or leaving a thread
+discards a recording in progress, as leaving the room does.
