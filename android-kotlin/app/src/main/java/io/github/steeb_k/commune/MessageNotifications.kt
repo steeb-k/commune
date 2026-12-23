@@ -148,6 +148,36 @@ internal object AnnouncedMessages {
 
     private fun key(account: String, roomId: String, field: String) = "$account|$roomId|$field"
 
+    /// Whether the account has only just been signed in to on this device:
+    /// the first minute after the bookkeeping first hears of it.
+    ///
+    /// A new account's first sync delivers every room with the unread
+    /// count it has on the server, and none of it is news — adding a
+    /// second account put "Family: 102 new messages" in the shade for a
+    /// backlog months old. For that minute the notifier records what it
+    /// is shown and announces nothing. An account the bookkeeping already
+    /// has entries for, from before this was kept, is not new.
+    /// A login has just completed for the account, which may be one this
+    /// device knew before and was logged out of.
+    fun beginSettling(context: Context, account: String) {
+        if (account.isEmpty()) return
+        prefs(context).edit().putLong("$account||since", System.currentTimeMillis()).apply()
+    }
+
+    fun settling(context: Context, account: String): Boolean {
+        if (account.isEmpty()) return false
+        val prefs = prefs(context)
+        val sinceKey = "$account||since"
+        val since = prefs.getLong(sinceKey, -1L)
+        val now = System.currentTimeMillis()
+        if (since < 0) {
+            val known = prefs.all.keys.any { it.startsWith("$account|") }
+            prefs.edit().putLong(sinceKey, if (known) 0L else now).apply()
+            return !known
+        }
+        return now - since < 60_000
+    }
+
     @Volatile
     private var lastAccount: String? = null
 

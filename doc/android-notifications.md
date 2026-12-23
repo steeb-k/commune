@@ -484,3 +484,16 @@ is ever narrowed to `event_id_only`, read the section of
 every notification, but the payload is still the fallback and the call filter.
 And if someone reintroduces accumulation, it has to go through
 `AnnouncedMessages` too, or the swiped messages come back exactly as before.
+
+## A new account's first minute
+
+A new login's first sync delivers every room with the unread count the server
+holds, and `Notifier.update()` took each for news: adding a second account put
+"Family: 102 new messages" in the shade for a backlog months old.
+`AnnouncedMessages.settling()` is true for sixty seconds after
+`beginSettling()`, which `CommuneState.finishLogin()` calls, and for those
+seconds the notifier claims each room's latest event and records its count
+without posting. An account the bookkeeping first hears of without a login —
+one in use before this was kept — is settled already if it has any entry, so
+an upgrade swallows nothing. A message that really does arrive in that minute
+is not announced either; the room list shows it.

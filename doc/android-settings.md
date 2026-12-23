@@ -240,3 +240,34 @@ fork the files most likely to be edited by something else at the same time are
 `finishLogin`, `switchAccount`, `enableRecovery` and `dismissRecoveryKey`) and
 `PushOnboardingScreen.kt`, whose body was left in place inside
 `PushOnboardingContent` so that a row added to it merges.
+
+## Two accounts on one device
+
+Run on the emulator on 22 December 2026 with a second account added beside
+the first. The facade's `first_ready_session()` is misnamed, not wrong: it
+returns `SessionList::active_session()`, so what is set and sent follows the
+account on screen. A message went out as the second account, and Show Link
+Previews switched off under it stayed on under the first.
+
+Three things did not follow, and were fixed:
+
+* **Logging out of one of two accounts** reset the delivery choice, stopped
+  the sync service the other account's notifications came from,
+  disconnected the distributor, and showed the Welcome page as if nobody
+  were signed in. `CommuneState.leftSession()` is now the tail of both
+  `logout()` and `deactivateAccount()`: with another session on the device
+  it calls `switchAccount()` and leaves what is the device's alone, and only
+  the last account leaving tears those down.
+* **The account on screen was forgotten at every restart**, because the core
+  keeps the choice in memory. `AppPrefs.activeSession` stores the session ID
+  on a switch and on a login; start names it to the core before anything
+  asks for a session, and arms the room-list and connection listeners a
+  second time once `restoreSessions()` has returned, since the first arming
+  follows whichever session was ready first.
+* **A new account's backlog was announced.** See "A new account's first
+  minute" in `doc/android-notifications.md`.
+
+Known and left: **only the account on screen notifies.** The notifier is fed
+by the room-list listener, which follows the active session, so a message
+for the other account says nothing until that account is switched to. And a
+login made while a delivery choice is `unset` is asked for one again.

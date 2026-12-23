@@ -63,9 +63,23 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
         // comes down whichever source put it up: the count at zero is the
         // server saying every device is done with it.
         val shown = manager.activeNotifications.mapTo(HashSet()) { it.id }
+        // An account signed in to a moment ago: its backlog is recorded,
+        // not announced.
+        val settling = AnnouncedMessages.settling(context, account)
         for (room in rooms) {
             val id = room.roomId.hashCode()
             val count = room.notificationCount.toLong()
+            if (settling) {
+                if (count > 0) {
+                    room.latestEventId?.let {
+                        AnnouncedMessages.claim(
+                            context, account, room.roomId, it, room.latestEventTimestamp.toLong(),
+                        )
+                    }
+                    AnnouncedMessages.setKnown(context, account, room.roomId, count)
+                }
+                continue
+            }
             if (count == 0L || room.roomId == visibleRoomId ||
                 room.roomId == callRoomId || !enabled
             ) {

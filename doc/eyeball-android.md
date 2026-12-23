@@ -2548,3 +2548,10 @@ accounts are needed for most of it — one an admin of a room, one not.
       result for, a reply in a long thread: the thread page opens, scrolled
       to that reply, and the reply is highlighted for a moment. Seen on the
       emulator on 22 December 2026 from a link, in a thread of 35.
+* [ ] **Logging out of one of two accounts** lands on the other account's
+      room list, and the delivery choice in Settings is unchanged. Seen on
+      the emulator on 22 December 2026.
+* [ ] **The account in use comes back after a restart.** Seen on the
+      emulator on 22 December 2026.
+* [ ] **Adding an account posts nothing for its backlog.** Not seen cleanly:
+      the one run had a notification left over from before the logout.

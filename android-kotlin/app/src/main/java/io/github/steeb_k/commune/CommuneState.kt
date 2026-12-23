@@ -343,6 +343,12 @@ class CommuneState(context: Context) {
 
         app = CoreApp()
 
+        // The account that was on screen when the application last ran.
+        // Named before anything asks for "the" session; a session that is
+        // gone, or not restored yet, falls back to the first that is.
+        val lastActive = AppPrefs.activeSession(appContext)
+        lastActive?.let { app.setActiveSession(it) }
+
         app.setRoomListListener(roomListListener)
 
         watchConnection()
@@ -353,6 +359,14 @@ class CommuneState(context: Context) {
                 main.post {
                     phase = if (app.hasSessions()) Phase.Session else Phase.Login
                     if (phase == Phase.Session) {
+                        if (lastActive != null) {
+                            // The listeners armed above follow whichever
+                            // session was ready first, which need not be
+                            // the chosen one: arm them again now that
+                            // every session has been restored.
+                            app.setRoomListListener(roomListListener)
+                            watchConnection()
+                        }
                         // Known as soon as a session is ready, which is
                         // usually now; the room list fills it in otherwise.
                         if (ownUserId == null) ownUserId = app.sessionUserId()
@@ -478,6 +492,12 @@ class CommuneState(context: Context) {
         profileAvatarPath = null
         settings = null
         savedScroll.clear()
+        thread { AppPrefs.changeActiveSession(appContext, activeSessionId()) }
+        // The new account's backlog is not news (see `settling`).
+        try {
+            AnnouncedMessages.beginSettling(appContext, app.sessionUserId().orEmpty())
+        } catch (_: Exception) {
+        }
         // The old listener task died with the old session.
         app.setRoomListListener(roomListListener)
         watchConnection()
@@ -540,6 +560,7 @@ class CommuneState(context: Context) {
         closeAccountSwitcher()
         closeRoom()
         app.setActiveSession(sessionId)
+        AppPrefs.changeActiveSession(appContext, sessionId)
         // Everything session-scoped belongs to the account that was
         // active; the new one's arrives with its first room list.
         rooms = emptyList()
@@ -2406,34 +2427,68 @@ class CommuneState(context: Context) {
         saveJobs.cancelAll()
         thread {
             runBlocking {
+                val gone = activeSessionId()
+                val others = remainingSession(gone) != null
                 PushManager.endpoint(appContext)?.let { endpoint ->
                     try {
                         app.removePushGateway(endpoint)
                     } catch (_: Exception) {
                     }
                 }
-                if (pushMode == PushManager.MODE_UNIFIEDPUSH) {
+                // The distributor's registration is the device's, and
+                // another account still signed in goes on using it.
+                if (!others && pushMode == PushManager.MODE_UNIFIEDPUSH) {
                     PushManager.disconnect(appContext)
                 }
                 try {
                     app.logout()
                 } catch (_: Exception) {
                 }
-                main.post {
-                    PushManager.setMode(appContext, PushManager.MODE_UNSET)
-                    pushMode = PushManager.MODE_UNSET
-                    appContext.stopService(
-                        android.content.Intent(appContext, SyncService::class.java)
-                    )
-                    openRoom = null
-                    rooms = emptyList()
-                    shareShortcuts.clear()
-                    timeline = emptyList()
-                    settingsOpen = false
-                    phase = Phase.Login
-                }
+                val next = remainingSession(gone)
+                main.post { leftSession(next) }
             }
         }
+    }
+
+    private fun activeSessionId(): String? = try {
+        app.sessions().firstOrNull { it.active }?.sessionId
+    } catch (_: Exception) {
+        null
+    }
+
+    /// The session to fall back on once the one with the given ID is
+    /// gone, if the device is signed in to another account.
+    private fun remainingSession(gone: String?): String? = try {
+        app.sessions().firstOrNull { it.sessionId != gone }?.sessionId
+    } catch (_: Exception) {
+        null
+    }
+
+    /// The active session has been logged out or its account deactivated.
+    ///
+    /// With another account on the device the application goes to it, and
+    /// what belongs to the device stays as it was: the delivery choice, the
+    /// distributor, the sync service. Logging out of one of two accounts
+    /// used to reset the delivery choice, stop the service the other
+    /// account's notifications came from, and show the Welcome page as if
+    /// nobody were signed in. Only the last account leaving does that.
+    private fun leftSession(next: String?) {
+        shareShortcuts.clear()
+        timeline = emptyList()
+        settingsOpen = false
+        if (next != null) {
+            switchAccount(next)
+            return
+        }
+        PushManager.setMode(appContext, PushManager.MODE_UNSET)
+        pushMode = PushManager.MODE_UNSET
+        appContext.stopService(
+            android.content.Intent(appContext, SyncService::class.java)
+        )
+        openRoom = null
+        rooms = emptyList()
+        ownUserId = null
+        phase = Phase.Login
     }
 
     /// Invite a user to the open room.
@@ -3506,28 +3561,19 @@ class CommuneState(context: Context) {
     fun deactivateAccount(currentPassword: String, onDone: (String?) -> Unit) {
         thread {
             runBlocking {
+                val gone = activeSessionId()
                 val error = try {
                     app.deactivateAccount(currentPassword)
                     null
                 } catch (failure: Exception) {
                     failure.message?.removePrefix("msg=") ?: "Could not deactivate account"
                 }
+                val next = if (error == null) remainingSession(gone) else null
                 main.post {
                     onDone(error)
                     if (error == null) {
                         toast("Account successfully deactivated")
-                        PushManager.setMode(appContext, PushManager.MODE_UNSET)
-                        pushMode = PushManager.MODE_UNSET
-                        appContext.stopService(
-                            android.content.Intent(appContext, SyncService::class.java)
-                        )
-                        openRoom = null
-                        rooms = emptyList()
-                        shareShortcuts.clear()
-                        timeline = emptyList()
-                        settingsOpen = false
-                        ownUserId = null
-                        phase = Phase.Login
+                        leftSession(next)
                     }
                 }
             }

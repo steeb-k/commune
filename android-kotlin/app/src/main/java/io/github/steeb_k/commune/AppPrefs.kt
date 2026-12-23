@@ -49,6 +49,17 @@ object AppPrefs {
         applyNightMode(context, mode)
     }
 
+    /// The account that was on screen last, by its session ID. The core
+    /// holds the choice in memory only, so without this the application
+    /// came back on the first account after every restart, whichever had
+    /// been in use.
+    fun activeSession(context: Context): String? =
+        prefs(context).getString("active_session", null)
+
+    fun changeActiveSession(context: Context, sessionId: String?) {
+        prefs(context).edit().putString("active_session", sessionId).apply()
+    }
+
     fun changePushOnboardingDeferred(context: Context, deferred: Boolean) {
         if (pushOnboardingDeferred == deferred) return
         pushOnboardingDeferred = deferred
