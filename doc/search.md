@@ -70,6 +70,13 @@ Two settings on the client builder, in `utils/matrix/mod.rs`:
   there to prevent.
 * **In the cache directory**, not with the data, because the event cache can
   rebuild it. It is `cache_path.join("search_index")`.
+  **On Android it is with the data** (`data_path.join("search_index")`,
+  since 22 December 2026): the system empties an application's cache while
+  it runs when storage is low, and an index whose directory has gone fails
+  every batch with `Failed to acquire Lockfile: IoError(NotFound)` until the
+  process restarts. An index left in the cache by an older build is removed
+  at start. Seen failing on the emulator before the change; the change
+  itself was not provoked, only run.
 
 Left at its default the store is in memory, which means reindexing from
 nothing on every launch. That is the failure mode to watch for if this line is
