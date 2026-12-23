@@ -217,6 +217,20 @@ timeline the SDK starts over (a gap it could not fill) loses its start item,
 and an update without one clears `olderExhausted`. `roomVisit` tells a
 request that ended after the room was left from one that belongs to it.
 
+**"The end of each fetch" is a count, since 23 December 2026.** The asking
+is a `snapshotFlow` of the condition, and a flow says nothing until its
+value changes: the end of a fetch was only ever noticed as
+`paginatingOlder` going up and coming down. A page that the event cache
+answers from the device is over in under a millisecond, before the flow has
+been run to see the flag up, and if that page also adds no row, nothing on
+screen changes and nothing asks again. A thread cached one reply to a page
+stopped that way at its newest few replies (`doc/threads.md`, "A thread
+that stopped at its newest few replies", has the whole of it).
+`CommuneState.pagesEnded` goes up when any request for a page ends, and the
+flows for older and for newer history carry it while their condition
+holds — `NOT_WANTED` otherwise — so every page that ends is a new value and
+is followed by the next request.
+
 The facade's request also builds the timeline before paginating it. A
 timeline that was never built refuses to paginate, and the request that
 follows opening a room could arrive before the listener's task had built

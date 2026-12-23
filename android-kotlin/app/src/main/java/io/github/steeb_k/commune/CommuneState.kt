@@ -991,6 +991,20 @@ class CommuneState(context: Context) {
     var olderExhausted by mutableStateOf(false)
         private set
 
+    /// How many requests for a page of history have ended — the room's, a
+    /// focused timeline's in either direction and a thread's alike,
+    /// whatever they came to.
+    ///
+    /// A timeline asks for the next page when one ends with its top still
+    /// in view, and it cannot learn that a page ended from `paginatingOlder`
+    /// and its like going up and coming down again: a page that the event
+    /// cache answers from the device is over within a millisecond, before
+    /// anything watching the flag has been run to see it up, and when such a
+    /// page also adds no row — an edit, a reaction — nothing on screen
+    /// changes at all. This changes with every page, seen or not.
+    var pagesEnded by mutableStateOf(0)
+        private set
+
     /// Whether `olderExhausted` is the pause after a failed request rather
     /// than the start of the room: only its timer ends that.
     private var olderBackingOff = false
@@ -1014,6 +1028,7 @@ class CommuneState(context: Context) {
             main.post {
                 if (visit != roomVisit) return@post
                 paginatingOlder = false
+                pagesEnded++
                 when (outcome) {
                     FfiPagination.MORE -> {}
                     FfiPagination.REACHED_START -> olderExhausted = true
@@ -1696,6 +1711,7 @@ class CommuneState(context: Context) {
             main.post {
                 if (visit != focusVisit) return@post
                 if (newer) paginatingFocusNewer = false else paginatingFocusOlder = false
+                pagesEnded++
                 when (outcome) {
                     FfiPagination.MORE -> {}
                     // The end of the history in the direction asked.
@@ -3611,6 +3627,7 @@ class CommuneState(context: Context) {
             main.post {
                 if (visit != threadVisit) return@post
                 paginatingThread = false
+                pagesEnded++
                 when (outcome) {
                     // With nothing on screen there is no list to scroll
                     // and so nothing to ask for the next page.

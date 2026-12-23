@@ -2849,3 +2849,19 @@ against the throwaway Synapse — and not the owner's.
       room list read 23:40 and not 11:40 PM. Seen on the emulator.
 * [ ] **A long sender name in the room's search results** is cut short and
       the date stays on one line. Not seen since the fix.
+
+## A thread loads back to its root — 23 December 2026
+
+`doc/threads.md`, "A thread that stopped at its newest few replies". Seen on
+the emulator by the fixing session, against the throwaway Synapse, and not
+by the owner.
+
+* [ ] **A thread that got replies while it was closed is whole after a
+      restart.** Have somebody reply in a thread several times, with an
+      edit or a reaction among the replies, while the thread is not open;
+      kill the application, open it, open the thread: the root is at the
+      top and every reply is under it. Seen on the emulator for two
+      threads, of thirteen and of eleven events.
+* [ ] **A room still loads its older history as it is scrolled back**, to
+      "The conversation starts here", and a timeline opened on a message
+      loads in both directions: the same change is under all three.

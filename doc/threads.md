@@ -399,11 +399,81 @@ opening the thread, the receipt on the server carried the root as its
 `thread_id`, and the room's badge and its notification stayed away after a
 restart.
 
-**Seen and not explained:** a thread that received replies while it was not
-open (P2 Probe on the test server, ten replies) showed only its newest five
-after a restart, with no root, and asked for nothing older; a thread of 35
-in Dev Chat that nothing new had arrived in paginated to its root as it
-should. Not looked into, and not known to be new.
+### A thread that stopped at its newest few replies — 23 December 2026
+
+Seen the same day as the receipt: a thread that had received replies while
+it was not open (P2 Probe on the test server, a root and thirteen related
+events) showed only its newest five or six replies after a restart, with no
+root, and asked for nothing older; a thread of 35 in Dev Chat that nothing
+new had arrived in paginated to its root as it should.
+
+**The cause was the Kotlin timeline's request for the next page, not the
+event cache and not the core.** Two things met.
+
+* **What the SDK keeps of a thread it was not showing.** Every sync that
+  carries an event of a thread appends to that thread's linked chunk a gap
+  holding _the room's_ `prev_batch` and then a chunk with the events
+  (`aggregate_timeline_for_threads` copies the token into each thread's
+  share of the sync, `ThreadEventCacheState::handle_sync` pushes both). A
+  thread whose replies arrived one sync at a time is therefore stored one
+  reply to a chunk with a gap before each. After a restart only the last
+  chunk is in memory, and `paginate_backwards` on a thread timeline is
+  `run_backwards_once`: **one chunk a call**. A gap costs a `/relations`
+  request from its token, whose answer is everything older — all of it
+  already held, so the SDK drops the answer and the gap; an items chunk is
+  read from the device and is one reply. So such a thread comes back a reply
+  a page, every other page in under a millisecond, and a page that is an
+  edit or a reaction adds no row at all. None of that is wrong: asked for
+  page after page, the core walks to the first chunk and reports the start
+  there, root included. `commune-core/examples/thread_probe.rs` shows it
+  with a store that survives the run — a root, six replies, an edit and a
+  reaction came back over twenty-two pages, none of them adding more than
+  one row, and `reached start` was reported on the last and not before.
+* **How the Android timeline asked.** `Timeline` in `ui/RoomScreen.kt` asks
+  for a page while its top is in view, none is being fetched and there is
+  one to fetch, as a `snapshotFlow` of that condition
+  (`doc/android-room-screen.md`, "Older history is a condition"). A flow
+  says nothing until its value changes, so "the end of each fetch puts it to
+  the test again" depended on the flow being run while `paginatingThread`
+  was up. A page read from the device was over before that: true before,
+  true after, nothing said — and when that page had added no row, nothing
+  was left to change. The log of the stalled thread ends with the request
+  and its answer one millisecond apart, `More`, and no word from the flow
+  again. The thread stopped at the first cached reply that was an edit or a
+  reaction, which in P2 Probe was the edit before the six newest replies.
+  The Dev Chat thread had no such chunks: a thread nothing arrived in is
+  fetched in pages of twenty over the network, each slow enough to be seen.
+
+**The fix** is on the Kotlin side alone: `CommuneState.pagesEnded` counts
+the requests for a page that have ended, and both of `Timeline`'s flows —
+older and newer — carry that count while their condition holds, so a page
+ending is always a new value whether or not anybody saw it begin. It covers
+the room's own timeline and the one focused on a message as well, which
+could stop the same way on a page of hidden events read from the device.
+
+Seen on the emulator against Synapse, with the SDK's event-cache trace
+turned on for the run: on the build without the fix the P2 Probe thread
+stopped at six replies, the last page answered `More`; with it, fourteen
+pages on opening and a fifteenth, reporting the start, when the list was
+scrolled to its top, with the root there and every reply under it. A second
+thread, made in another room for this — six replies with an edit and a
+reaction among them, read once, then five more events while it was closed
+and a restart — showed its newest three replies without the fix and the
+root and all eleven with it, in twenty-five pages.
+
+**The desktop is not affected, by reading it:** the room history asks again
+whenever the timeline's state returns to `Ready`, which every walk of
+`paginate_backwards_while()` ends with, and walks several batches at a time
+while its top is in view (`load_more_events_if_needed()` in
+`src/session_view/room_history/mod.rs`). Not run for this.
+
+**Left as it is:** the one-chunk pages themselves. A thread cached this way
+costs a `/relations` request for every gap, each answering with the whole
+thread before it and each thrown away; on a slow homeserver that is a reply
+at a time arriving visibly. Asking the SDK for `run_backwards_until()`
+would hide the trickle and not the requests, and the requests are the
+SDK's — the room's token has no business in a thread's chunk. Worth a look
+at the next SDK bump.
 
 ## Rebase guide
 

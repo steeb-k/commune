@@ -1294,6 +1294,10 @@ private fun timelineKey(item: FfiTimelineItem): Any = when (item) {
     is FfiTimelineItem.TimelineStart -> "timeline-start"
 }
 
+/// What the flows that ask a timeline for its next page carry while no page
+/// is wanted; any other value is `CommuneState.pagesEnded`.
+private const val NOT_WANTED = -1
+
 @Composable
 internal fun Timeline(
     state: CommuneState,
@@ -1450,19 +1454,32 @@ internal fun Timeline(
         // page is asked for whenever the top is in view, none is being
         // fetched and there is one to fetch, which the end of each fetch
         // puts to the test again.
+        //
+        // The end of a fetch is `state.pagesEnded` changing and not
+        // `loading` coming down. A flow of the condition alone says nothing
+        // until its value changes, and a page read from the device's own
+        // cache is over before the flow has been run to see `loading` up:
+        // true before, true after, nothing said, and when that page added
+        // no row either, nothing left to change. A thread whose replies
+        // arrived one sync at a time is cached one reply to a page, and it
+        // stopped for good at the first of them that was an edit or a
+        // reaction — its newest few replies, no root, and never a request
+        // for more. So the flow carries the count of pages ended while the
+        // condition holds, and a page ending is always a new value.
         val loading by androidx.compose.runtime.rememberUpdatedState(loadingOlder)
         val canLoad by androidx.compose.runtime.rememberUpdatedState(canLoadOlder)
         val load by androidx.compose.runtime.rememberUpdatedState(onLoadOlder)
         LaunchedEffect(roomId) {
             androidx.compose.runtime.snapshotFlow {
-                (positioned || currentItems.isEmpty()) && !loading && canLoad &&
+                val wanted = (positioned || currentItems.isEmpty()) && !loading && canLoad &&
                     // A focused timeline opens with the list at its top
                     // for an instant, before it is scrolled to its
                     // message; that is not the reader nearing the top.
                     !(focused && state.jumpTarget != null) &&
                     listState.firstVisibleItemIndex <= 2 &&
                     currentItems.firstOrNull() !is FfiTimelineItem.TimelineStart
-            }.collect { wanted -> if (wanted) load?.invoke() }
+                if (wanted) state.pagesEnded else NOT_WANTED
+            }.collect { pagesEnded -> if (pagesEnded != NOT_WANTED) load?.invoke() }
         }
     }
 
@@ -1475,9 +1492,10 @@ internal fun Timeline(
         LaunchedEffect(roomId) {
             androidx.compose.runtime.snapshotFlow {
                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
-                positioned && !loading && canLoad && state.jumpTarget == null &&
+                val wanted = positioned && !loading && canLoad && state.jumpTarget == null &&
                     lastVisible != null && lastVisible >= currentItems.size - 3
-            }.collect { wanted -> if (wanted) load?.invoke() }
+                if (wanted) state.pagesEnded else NOT_WANTED
+            }.collect { pagesEnded -> if (pagesEnded != NOT_WANTED) load?.invoke() }
         }
     }
 

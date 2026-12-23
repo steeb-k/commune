@@ -225,3 +225,6 @@ anyhow = "1"
 # it from the foreign (Kotlin coroutine) side. `futures-util` (a dependency
 # already, not a dev-dependency) has no executor of its own.
 futures-executor = "0.3"
+# For `examples/thread_probe.rs`, which prints the SDK's own trace of a
+# pagination; the Android build's logging goes through `paranoid-android`.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "registry"] }
