@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use adw::{prelude::*, subclass::prelude::*};
-use commune_core::session::TimelineError;
+use commune_core::session::{TimelineError, caption_content};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
@@ -17,10 +17,7 @@ use ruma::{
         AnyMessageLikeEventContent, Mentions,
         room::{
             ImageInfo,
-            message::{
-                LocationMessageEventContent, MessageType, RoomMessageEventContent,
-                TextMessageEventContent,
-            },
+            message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
             tombstone::RoomTombstoneEventContent,
         },
         sticker::{StickerEventContent, StickerMediaSource},
@@ -1322,10 +1319,9 @@ mod imp {
                 return;
             };
 
-            let caption = caption
-                .map(|caption| caption.trim().to_owned())
-                .filter(|caption| !caption.is_empty())
-                .map(TextMessageEventContent::plain);
+            // Read as the composer's text is, so that the Markdown switch
+            // means the same thing in both.
+            let caption = caption_content(caption.as_deref(), self.markdown_enabled.get());
 
             let core = timeline.core();
             let result = spawn_tokio!(async move {

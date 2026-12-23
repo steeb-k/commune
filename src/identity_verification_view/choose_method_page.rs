@@ -180,7 +180,7 @@ impl ChooseMethodPage {
                     .set_label(&gettext("Scan this QR code from the other session."));
             }
         } else {
-            let name = verification.user().display_name();
+            let name = glib::markup_escape_text(&verification.user().display_name());
             imp.title.set_label(&gettext("Verification Request"));
 
             if qr_code_visible {

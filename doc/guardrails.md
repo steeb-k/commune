@@ -109,6 +109,191 @@ half a second.
   it turns the new one on, so the handler always read "not a space". It is
   on the _Space_ radio now. See `doc/spaces.md`.
 
+## From the desktop pass of 23 December 2026
+
+The second pass in the hidden rig (`desktop-pass2-report.md` in the QA
+folder). Two of these are other people's bugs that this application was
+standing in the way of.
+
+### A label with a link does not take the application down under a screen reader
+
+With any AT-SPI client attached — a screen reader, or the rig's own `ax.py` —
+the application aborted in GTK's accessibility cache a room switch or two
+after the client had read the timeline: `gtk_at_spi_context_to_ref: assertion
+'GTK_IS_AT_SPI_CONTEXT (self)' failed`, then `g_variant_new: expected GVariant
+of type '(so)'`. Six times in that pass, and at once in the first run of this
+round.
+
+**It is GTK's bug, and nothing this fork added causes it.** A debugger on a
+GTK 4.24.1 built with symbols showed the whole of it inside GTK: a reader asks
+for a `GtkLabel` that has a link, GTK realizes the label's accessibility
+context and, before marking it realized, describes it; describing it counts
+its children; `GtkLabel` makes its link objects the first time they are asked
+for; a new link is realized and described at once, and describing it names
+its parent, for which GTK realizes the label's context — a second time, since
+it is not marked yet, under a second path. The cache now holds the context
+under two paths and takes it out under one when the label is destroyed. The
+other entry points at freed memory, and the next `GetItems` follows it.
+Upstream fixed the cache in 4.25.1 (`5c7a8705`, "a11y: protect cached
+contexts during GetItems", merge request 10672); 4.24.2 does not carry it,
+and 4.24.1 is what this machine has. Fractal has the same crash: its
+messages are labels with links too.
+
+`src/utils/label_a11y_guard.rs` is the guard, installed from `startup()` on
+Linux when GTK is older than 4.25.1. It replaces one entry of `GtkLabel`'s
+`GtkAccessible` table, `get_first_accessible_child`: while the label's own
+context is not realized the label says it has no children, so no link is made
+in the middle of the label's realization; afterwards it answers as GTK wrote
+it. A table entry rather than a subclass because `GtkLabel` cannot be
+subclassed, and rather than a call at each place a label gets a link because
+those places include libadwaita's own widgets. Only a reader's questions go
+through it, so it costs nothing without one.
+
+What it costs with one: the first description a reader gets of a label says
+it has no children, and the links appear when the reader asks the label for
+them. The links of a label are also reachable through the hypertext
+interface, which is not touched. **No screen reader was run against it** —
+the rig has `ax.py`, which walks the tree and is what crashed it before.
+
+Seen in the rig, on the system's GTK 4.24.1: see "Seen in the rig" below.
+
+### An event the SDK hands over twice is drawn once
+
+Two polls were each drawn twice in a room, the older copy never updating
+again. The server had one of each. It is not about polls: at the pinned
+revision of `matrix-sdk-ui`, `TimelineBuilder::build()` subscribes to the
+room's event cache, then asks for the room's encryption state — a request to
+the homeserver when it is not known — and only then reads what the cache
+holds (`init_focus()`). An event that a sync delivers in between is in what
+is read _and_ in the update that was waiting for the subscriber, and the
+replay does not look for it: it is appended again, as an item of its own with
+its own unique ID. Everything that happens to the event afterwards — a vote,
+an edit, the end of a poll — is applied to the last item with that event ID,
+so the first copy stays as it was. It lives as long as the room's timeline
+does, which is until the application is restarted. Upstream fixed it on
+9 October 2026 (`e3a21fd`, "fix(ui): Avoid duplicated events when building a
+live timeline") by reading the initial events from the subscription itself;
+the pin is from August, and moving it past that commit also takes
+`2b1a28d`, which removes `EventCache::subscribe` that `session/mod.rs` uses.
+That is a rebase of the SDK pin and was not done here.
+
+**Found by reading, not reproduced**: the pass could not reproduce it on
+demand and neither could this round. What was done instead:
+
+* `build_sdk_timeline()` in the core asks for the encryption state itself
+  before it builds, so the builder's own question is answered from memory and
+  the window is as short as two awaits. This narrows it and does not close
+  it. It is shared code: Android gets it too.
+* The desktop's `Timeline` (`src/session/room/timeline/mod.rs`) notices when
+  an event is created under an event ID that another event already has, and
+  once the whole list of changes is in, `check_duplicates()` looks for events
+  whose entry in the event map is a different object. If there are any it
+  logs a warning naming the room and the event IDs — **this line is the
+  proof the theory lacks; if duplicates are seen again without it, the cause
+  is something else** — and the filter hides the older copies.
+* **Android is exposed to the same race and hides nothing.** Its list is
+  built from the facade's items and would show both copies. Not touched in
+  this round, because another change was in progress there.
+
+### A name is not markup
+
+`Failed to set text 'Files & Audio' from markup` when a profile with shared
+rooms opened. The row was built with `use_markup(false)` and the title in one
+builder call, and the title was applied first. Fixed by setting them one
+after the other, and the same mistake was looked for and found nearby:
+
+* A row titled with a room or space name, a server name or an email address
+  that left markup on: the space picker, the parent spaces in Room Details,
+  the server ACL rows and the email rows. A space called "R&D" had an empty
+  title.
+* A display name or room name put between `<b>` and `</b>` without being
+  escaped: all ten pages of the verification flow, the verification bar in a
+  room, "… is typing…", and the restricted join rule's description. A user
+  called "Tom & Jerry" made the whole sentence fail to be set — in the
+  verification flow that is the instruction telling the user what to do.
+  Each escapes the name with `glib::markup_escape_text()` now. These are
+  upstream's lines; a rebase that takes theirs brings the mistake back
+  without any conflict to announce it.
+
+### A new room takes the keyboard
+
+After _Create Room_ the new room opened and what was typed next went to the
+main menu's button, because closing a dialog gives the focus back to whatever
+had it when the dialog opened. `CreateRoomDialog` asks
+`SessionView::focus_content()` for the composer once it has closed. That
+function waits: the composer of a room made a moment ago is not there, since
+the toolbar shows "no permission to write" until the room's power levels
+arrive, and the first version of this fix put the focus on the room's title
+instead — where a space typed next opened Room Details. It puts the focus on
+the page, then tries the composer every tenth of a second for three seconds,
+and gives up at once if the focus has moved from where it put it.
+
+### One map renderer, not one for each map
+
+The pass saw the process at 1.2 GB after an afternoon and asked whether it
+was a leak. It was, and a narrow one. Twenty rounds of twelve room switches
+by pointer, on the build before this fix:
+
+| | Resident | Anonymous | Threads | Descriptors |
+| --- | --- | --- | --- | --- |
+| At the start | 312 MB | 133 MB | 45 | 212 |
+| After 5 rounds | 482 MB | 282 MB | 52 | 230 |
+| After 10 rounds | 564 MB | 364 MB | 53 | 252 |
+| After 20 rounds (240 switches) | 723 MB | 523 MB | 50 | 294 |
+| A minute idle after that | 722 MB | 522 MB | 43 | 293 |
+
+A straight line, about 1.7 MB a switch, that an idle minute does not give
+back; and four descriptors a round, which an allocator holding on to freed
+memory would not show. The threads do not grow.
+
+Pairing each room with a quiet one found where: two rooms grew and ten did
+not move by a kilobyte, and the two are the ones with a location message in
+them. Every `LocationViewer` made its own `ShumateVectorRenderer` — the style
+JSON parsed, two sprite sheets, and a connection to libshumate's tile cache —
+and a debugger counted twelve viewers made and twelve dropped across six
+visits while twelve more descriptors on `shumate/cache.db` stayed open. So
+our widget goes and libshumate 1.7.0 keeps what the renderer made. That part
+is theirs and upstream Fractal has it too; it was not followed into
+libshumate.
+
+`map_renderer()` in `src/components/media/location_viewer.rs` makes one
+renderer for the thread and hands every map the same one, which is what a
+map source is for. The same ten rounds afterwards: 386 MB at the start (the
+two rooms had been opened once already), 440 MB after five rounds, 447 MB
+after ten, 447 MB after an idle minute, descriptors 186 falling to 182. The
+last five rounds add 8 MB, where they added 81 MB before. What is left was
+not looked into: it may be the rest of what libshumate keeps for each map,
+and it may be the allocator. A map still draws (`f3d_map1`).
+
+### Scrolling to the end counts the rows when it scrolls
+
+`scroll_down()` in `room_history/mod.rs` counted the rows, then scrolled to
+the last one from an idle callback. If the room was changed in between for
+one with fewer rows, GTK logged `gtk_list_view_scroll_to: assertion 'pos <
+gtk_list_base_get_n_items'` and did nothing. Seen four times in sixty room
+switches once the rig had a room of three rows beside one of hundreds, and
+only with the main loop slowed by an accessibility client. The callback
+counts again.
+
+### Seen in the rig
+
+On 23 December 2026, system GTK 4.24.1, the build of this round:
+
+* **The accessibility crash.** Before the guard, with `ax.py tree` after
+  each room switch: dead after one switch, and after two. With the guard:
+  120 switches, a whole-tree walk after each, the application still up and
+  no critical in its log; then 60 and 60 more on the later builds of the
+  round, the same. Under a debugger on the GTK built with symbols, a
+  breakpoint on a second realization of one context fired on the first walk
+  without the guard and never in 30 switches with it.
+* **A name is not markup.** Bob's profile lists "Files & Audio" and the log
+  has no `from markup` line. The other rows and the verification pages were
+  changed by reading and **not seen**: nothing in the rig has an ampersand
+  in a space's, a server's or a user's name.
+* **A new room takes the keyboard.** A room made from the menu, then keys
+  with no click: they are in the composer. Seen failing first, as above.
+* **An event drawn twice**: not seen, before or after.
+
 ## Declined, and why
 
 * **Merging the receipt requests** (`send_multiple_receipts`): the read
@@ -121,6 +306,19 @@ half a second.
   whole rather than shipped as a stub.
 
 ## Rebase guide
+
+The pass of 23 December moved the making of the map renderer out of
+`LocationViewer::constructed()` into `map_renderer()`; upstream builds it in
+`constructed()`, and taking theirs brings back a leaked database connection
+for each map. It added `src/utils/label_a11y_guard.rs`, which is
+self-contained and removes itself on a new enough GTK; its one line in
+`Application::startup()` is the thing to keep. The escaped names are single
+lines in upstream's files, listed under "A name is not markup". The duplicate
+check is three additions to the desktop's `Timeline`: the two cells, the
+`is_superseded()` test in the filter, and the lines at the end of
+`update_with_diff_list()` and in `create_item()`. Once the SDK pin is past
+`e3a21fd`, the check can stay as a diagnostic and the extra request in
+`build_sdk_timeline()` can go.
 
 The pass of 22 December rewrote `video_player.rs` around a `Play` built in
 code (its `.blp` lost the `GstPlay.Play` object and the binding on the

@@ -369,8 +369,17 @@ desktop rig" at the end); the checks for a real screen are in
   read-receipt popovers use. An answer nobody chose keeps its heading. A
   press on a voter opens their `UserProfileDialog`, as in the reaction
   popover. It is built in code in `poll.rs`, with no template of its own, and
-  is made anew for each press from the poll the timeline counted, so it does
-  not update while it is open. There is no _View Votes_ entry in the message
+  is filled by `fill_voters_popover()` from the poll the timeline counted.
+  Since the second pass of 23 December it is filled again whenever the row
+  is updated while it is open, keeping its scroll position, and closed if
+  nobody is left to name or the row is given another event — it used to
+  show the names of the press under a count that had moved on. The headings
+  have margins of their own, and the shared `MemberTimestampRow` centers its
+  text beside the avatar, which only shows where there is no timestamp line.
+  The line and the answers have `focus-on-click` off: a press that took the
+  focus scrolled a row that was partly out of view, the button moved from
+  under the pointer before the press ended, and the first press opened
+  nothing. There is no _View Votes_ entry in the message
   menu: the popover needs something to point at, and the line is it. Built
   on 23 December 2026 and **not seen, not even in the hidden rig**; in
   particular the flat button's padding moves the line a few pixels from
@@ -538,8 +547,7 @@ is not there on the next one.
   cannot be made here.
 * **A stable poll's votes in a thread or in the pinned list**, as above.
 * **Vote order for the unstable form's voters**, and when each voted, as
-  under "Who voted". The voters list does not update on the desktop while it
-  is open.
+  under "Who voted".
 * **The SDK's missing check on who ends an unstable poll**, as above.
 * A read receipt that sits on a hidden stable response is not drawn, and a
   day whose only events are stable votes still gets its date divider.

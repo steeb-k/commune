@@ -23,6 +23,12 @@ $D "grim $H/shot.png"                               # a screenshot
 touch $H/quit                                       # the end
 ```
 
+`$H/app.env`, when it exists, is sourced before the application starts and
+is for its environment alone: `export G_DEBUG=fatal-warnings`, or an
+`LD_LIBRARY_PATH` pointing at a GTK built with symbols, which is how the
+accessibility crash of 23 December was read (`doc/guardrails.md`). An empty
+file is no change; remember to empty it.
+
 What cost time to find out, on 17 December 2026:
 
 * `GSK_RENDERER=cairo`, or the Vulkan renderer loses its surface and the

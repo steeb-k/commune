@@ -1002,10 +1002,10 @@ mod imp {
 
         /// Build the row naming one of the spaces this room is in.
         fn build_parent_space_row(&self, space: &Room) -> adw::ActionRow {
-            let row = adw::ActionRow::builder()
-                .selectable(false)
-                .title(space.display_name())
-                .build();
+            let row = adw::ActionRow::builder().selectable(false).build();
+            // The title is a name, not markup.
+            row.set_use_markup(false);
+            row.set_title(&space.display_name());
 
             let avatar = Avatar::new();
             avatar.set_size(24);

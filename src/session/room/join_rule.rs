@@ -241,7 +241,7 @@ mod imp {
                     let room_name = self
                         .membership_room
                         .obj()
-                        .map(|r| r.display_name())
+                        .map(|r| glib::markup_escape_text(&r.display_name()))
                         .unwrap_or_default();
 
                     if can_knock {

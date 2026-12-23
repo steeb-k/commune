@@ -81,6 +81,8 @@ mod imp {
         /// The number of the latest pending vote, so that the timeout of an
         /// older one does not end a newer one.
         pending_generation: Cell<u64>,
+        /// The popover that lists the voters, while it is open.
+        voters_popover: glib::WeakRef<gtk::Popover>,
     }
 
     #[glib::object_subclass]
@@ -130,6 +132,27 @@ mod imp {
                 popover.unparent();
             });
             popover.popup();
+            self.voters_popover.set(Some(&popover));
+        }
+
+        /// Bring the open list of voters up to the poll as the timeline
+        /// counts it now, or close it when there is nobody left to name.
+        fn update_voters_popover(&self) {
+            let Some(popover) = self.voters_popover.upgrade() else {
+                return;
+            };
+            if !popover.is_visible() {
+                return;
+            }
+
+            let room = self.event.upgrade().map(|event| event.room());
+            let poll = self.poll.borrow().clone().filter(has_voters);
+
+            if let Some((room, poll)) = room.zip(poll) {
+                fill_voters_popover(&popover, &room, &poll);
+            } else {
+                popover.popdown();
+            }
         }
 
         /// Present the poll of the given event.
@@ -147,8 +170,19 @@ mod imp {
                 self.pending.take();
             }
 
+            // So is the list of voters: it belongs to the poll it was
+            // opened on.
+            let same_event = self
+                .event
+                .upgrade()
+                .is_some_and(|shown| shown.event_id() == event_id);
+            if !same_event && let Some(popover) = self.voters_popover.upgrade() {
+                popover.popdown();
+            }
+
             self.event.set(Some(event));
             self.poll.replace(event.poll());
+            self.update_voters_popover();
 
             // Once the timeline counts the vote, it is not pending anymore.
             let landed = {
@@ -397,6 +431,9 @@ mod imp {
             let button = gtk::Button::builder()
                 .child(&content)
                 .css_classes(["flat"])
+                // As for the line under the answers: a press must not
+                // scroll the row from under the pointer.
+                .focus_on_click(false)
                 .accessible_role(if multiple {
                     gtk::AccessibleRole::Checkbox
                 } else {
@@ -571,19 +608,39 @@ fn has_voters(poll: &Poll) -> bool {
 /// their profile.
 fn voters_popover(room: &Room, poll: &Poll) -> gtk::Popover {
     MemberTimestampRow::ensure_type();
-    let members = room.get_or_create_members();
 
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .build();
     let popover = gtk::Popover::builder()
         .autohide(true)
         .width_request(260)
         .css_classes(["avatar-row-list"])
         .build();
+    fill_voters_popover(&popover, room, poll);
 
-    for answer in &poll.answers {
+    popover
+}
+
+/// Fill the given popover with who voted for each answer of the given poll
+/// of the given room, in place of what it holds.
+///
+/// This is what keeps an open list current: a vote that arrives while it is
+/// open is counted by the row behind it, and a list that still named
+/// yesterday's voters under today's count would be wrong where the row is
+/// right.
+fn fill_voters_popover(popover: &gtk::Popover, room: &Room, poll: &Poll) {
+    let members = room.get_or_create_members();
+
+    // Where the list was scrolled to, to put it back there.
+    let scrolled_to = popover
+        .child()
+        .and_downcast::<gtk::ScrolledWindow>()
+        .map(|scrolled_window| scrolled_window.vadjustment().value());
+
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+
+    for (position, answer) in poll.answers.iter().enumerate() {
         let heading = gtk::Label::builder()
             .label(gettext_f(
                 // Translators: Do NOT translate the content between '{' and
@@ -602,6 +659,12 @@ fn voters_popover(room: &Room, poll: &Poll) -> gtk::Popover {
             .wrap_mode(pango::WrapMode::WordChar)
             .max_width_chars(30)
             .css_classes(["heading"])
+            // In line with the names under it, and apart from the answer
+            // before it.
+            .margin_start(6)
+            .margin_end(6)
+            .margin_top(if position == 0 { 4 } else { 12 })
+            .margin_bottom(2)
             .build();
         content.append(&heading);
 
@@ -656,7 +719,10 @@ fn voters_popover(room: &Room, poll: &Poll) -> gtk::Popover {
         .build();
     popover.set_child(Some(&scrolled_window));
 
-    popover
+    if let Some(scrolled_to) = scrolled_to {
+        let adjustment = scrolled_window.vadjustment();
+        glib::idle_add_local_once(move || adjustment.set_value(scrolled_to));
+    }
 }
 
 /// Whether the two lists name the same answers.

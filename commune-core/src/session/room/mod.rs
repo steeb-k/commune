@@ -103,7 +103,7 @@ pub use self::{
     thread_list::{ContentPreview, ThreadList, ThreadListError},
     timeline::{
         MAX_BATCH_SIZE, MediaMeasure, ReceiptPosition, Timeline, TimelineError, TimelineFocusKind,
-        check_upload_size,
+        caption_content, check_upload_size,
     },
     upgrade::{UpgradeInfo, cmp_room_versions},
 };

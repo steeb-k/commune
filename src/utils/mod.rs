@@ -34,6 +34,8 @@ mod fixed_selection;
 mod grouping_list_model;
 pub(crate) mod key_bindings;
 pub(crate) mod klipy;
+#[cfg(target_os = "linux")]
+pub(crate) mod label_a11y_guard;
 mod location;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_document_font;

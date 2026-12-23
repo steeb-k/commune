@@ -198,6 +198,14 @@ been looked at. Seen on the emulator in Dev Chat (`f_011_pinned` before,
 ## Not done
 
 * **No preview of the pinned message in the timeline row.** See above.
+* **A pinned row is the message's plain body, on the desktop.** Three lines
+  of `body` in a label, for every message: no bold, no link, no pill, and so
+  no table either — a pinned message that is a caption, a table and a quoted
+  table reads as whatever its sender's client put in `body`. Raised by the
+  desktop pass of 23 December 2026 for the table and left, because drawing
+  the table there would mean drawing every pinned message from its HTML,
+  which the row has never done; the row is a way to the message, and a click
+  on it shows the table. The Android pinned list does draw the rich blocks.
 * **No reordering.** The spec gives the list an order and the client writes it
   in the order the SDK hands back — appending on pin, removing in place on
   unpin. Nothing drags.

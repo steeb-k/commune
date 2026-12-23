@@ -156,7 +156,7 @@ impl SasPage {
                 ));
             }
         } else {
-            let name = verification.user().display_name();
+            let name = glib::markup_escape_text(&verification.user().display_name());
             imp.title.set_markup(&gettext("Verification Request"));
             if verification.sas_supports_emoji() {
                 imp.instructions.set_markup(&gettext_f(

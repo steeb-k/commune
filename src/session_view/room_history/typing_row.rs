@@ -128,6 +128,9 @@ mod imp {
                     .and_downcast::<Member>()
                     .expect("typing list has a member")
                     .disambiguated_name();
+                // The label is markup, and a name is whatever its owner
+                // typed.
+                let user = glib::markup_escape_text(&user);
 
                 gettext_f(
                     // Translators: Do NOT translate the content between '{' and '}', these are

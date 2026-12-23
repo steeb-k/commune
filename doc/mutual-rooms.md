@@ -39,6 +39,11 @@ room's avatar; activating one selects the room and closes the profile
 window. The rows and the room list are kept in index order rather than
 stashing IDs on the row widgets.
 
+The row's title is the room's name and is not markup. It is set after
+`use-markup` is turned off, in two calls: handed to the row's builder
+together, the title was applied first and a room called "Files & Audio" was
+a warning in the log (`doc/guardrails.md`, "A name is not markup").
+
 ## On Android
 
 Built 22 December 2026; `android-rooms.md` has the round. The facade's

@@ -86,6 +86,13 @@ mod imp {
         /// A Hashmap linking a `TimelineEventItemId` to the corresponding
         /// `Event`.
         pub(super) event_map: RefCell<HashMap<TimelineEventItemId, Event>>,
+        /// Whether an event was added under an event ID that another event
+        /// of this timeline already had, since the last time that was
+        /// looked into.
+        maybe_duplicated: Cell<bool>,
+        /// Whether this timeline holds an event twice and hides the older
+        /// copy; see `check_duplicates()`.
+        has_duplicates: Cell<bool>,
         /// The loading state of the timeline.
         #[property(get, builder(LoadingState::default()))]
         state: Cell<LoadingState>,
@@ -185,6 +192,7 @@ mod imp {
                     obj.downcast_ref::<Event>().is_none_or(|event| {
                         (!event.failed_to_parse() || event.is_unparsed_policy_server_change())
                             && !event.is_stable_poll_part()
+                            && !imp.is_superseded(event)
                     })
                 }
             ));
@@ -586,6 +594,75 @@ mod imp {
             if self.has_stable_polls.get() {
                 self.queue_stable_polls_count();
             }
+
+            if self.maybe_duplicated.take() || self.has_duplicates.get() {
+                self.check_duplicates();
+            }
+        }
+
+        /// Whether the given event is an older copy of an event that this
+        /// timeline holds twice.
+        fn is_superseded(&self, event: &Event) -> bool {
+            if !self.has_duplicates.get() {
+                return false;
+            }
+            let Some(event_id) = event.event_id() else {
+                return false;
+            };
+
+            self.event_map
+                .borrow()
+                .get(&TimelineEventItemId::EventId(event_id))
+                .is_some_and(|current| current != event)
+        }
+
+        /// Look for an event that this timeline holds twice, and hide the
+        /// older copy of it.
+        ///
+        /// The SDK's timeline can hand over the same event two times: at
+        /// the pinned revision, building a live timeline subscribes to the
+        /// room's event cache and only later reads what the cache holds, so
+        /// an event that a sync delivers in between is in what was read and
+        /// in the update that was waiting (fixed upstream in `e3a21fd`,
+        /// which this pin predates; see `doc/guardrails.md`). Both copies
+        /// are items of their own, and everything that happens to the event
+        /// afterwards -- a vote, an edit, the end of a poll -- is applied to
+        /// the newer one alone. So the newer one is the event and the older
+        /// one is hidden.
+        ///
+        /// This runs once a whole list of changes is in, because a change
+        /// that moves an event adds it at its new place before it removes
+        /// it from the old one.
+        fn check_duplicates(&self) {
+            let duplicates = {
+                let event_map = self.event_map.borrow();
+
+                self.sdk_items()
+                    .iter::<glib::Object>()
+                    .filter_map(|item| item.ok().and_downcast::<Event>())
+                    .filter_map(|event| {
+                        let event_id = event.event_id()?;
+                        event_map
+                            .get(&TimelineEventItemId::EventId(event_id.clone()))
+                            .is_some_and(|current| *current != event)
+                            .then_some(event_id)
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            let has_duplicates = !duplicates.is_empty();
+            if has_duplicates {
+                tracing::warn!(
+                    room_id = %self.room().room_id(),
+                    n_items = self.sdk_items().n_items(),
+                    "The timeline holds events twice, hiding the older copies: {duplicates:?}",
+                );
+            }
+
+            if has_duplicates || self.has_duplicates.get() {
+                self.has_duplicates.set(has_duplicates);
+                self.filter.changed(gtk::FilterChange::Different);
+            }
         }
 
         /// Count the stable polls of this timeline again, once the changes
@@ -952,9 +1029,16 @@ mod imp {
             let item = TimelineItem::new(data, &self.obj());
 
             if let Some(event) = item.downcast_ref::<Event>() {
-                self.event_map
+                let identifier = event.identifier();
+                let is_event_id = matches!(identifier, TimelineEventItemId::EventId(_));
+                let previous = self
+                    .event_map
                     .borrow_mut()
-                    .insert(event.identifier(), event.clone());
+                    .insert(identifier, event.clone());
+
+                if is_event_id && previous.is_some_and(|previous| previous != *event) {
+                    self.maybe_duplicated.set(true);
+                }
 
                 if event.is_stable_poll_event() {
                     self.has_stable_polls.set(true);

@@ -1056,10 +1056,9 @@ impl Timeline {
         measure: MediaMeasure,
         caption: Option<String>,
     ) -> Result<(), TimelineError> {
-        let caption = caption
-            .map(|caption| caption.trim().to_owned())
-            .filter(|caption| !caption.is_empty())
-            .map(ruma::events::room::message::TextMessageEventContent::plain);
+        // Markdown, as `send_composed()` reads the composer's text: the
+        // Kotlin composer has no switch for it.
+        let caption = caption_content(caption.as_deref(), true);
         let size = std::fs::metadata(&path)
             .ok()
             .and_then(|metadata| UInt::new(metadata.len()));
@@ -1771,6 +1770,18 @@ async fn build_sdk_timeline(
     };
 
     let handle = spawn_tokio!(async move {
+        // At this revision the SDK's builder subscribes to the room's event
+        // cache, then asks for the encryption state, and only then reads
+        // what the cache holds: an event that a sync delivers in between is
+        // read and replayed, and is in the timeline twice (fixed upstream
+        // in `e3a21fd`). Asking first makes the builder's own question one
+        // the SDK has the answer to, which closes most of that window; the
+        // application hides what still gets through. See
+        // `doc/guardrails.md`.
+        if let Err(error) = matrix_room.latest_encryption_state().await {
+            tracing::debug!("Could not load the encryption state before the timeline: {error}");
+        }
+
         // Unparsable events are requested from the SDK because one of them
         // means something: an invalid or empty `m.room.policy` content
         // unsets the room's policy server, per the spec, and deserves its
@@ -1808,6 +1819,29 @@ async fn build_sdk_timeline(
     });
 
     handle.await.expect("task was not aborted")
+}
+
+/// The content a caption typed beside an attachment goes out as.
+///
+/// A blank caption is no caption. With `markdown`, the caption is read as
+/// the composer's text is: `**bold**` gets a `formatted_body`, and a caption
+/// with no markup in it stays plain. A caption has no mentions, since the
+/// field it is typed in completes none.
+pub fn caption_content(
+    caption: Option<&str>,
+    markdown: bool,
+) -> Option<ruma::events::room::message::TextMessageEventContent> {
+    use ruma::events::room::message::TextMessageEventContent;
+
+    let caption = caption
+        .map(str::trim)
+        .filter(|caption| !caption.is_empty())?;
+
+    Some(if markdown {
+        TextMessageEventContent::markdown(caption)
+    } else {
+        TextMessageEventContent::plain(caption)
+    })
 }
 
 /// Whether the given event should be shown in the timeline.
@@ -1938,4 +1972,43 @@ pub enum ReceiptPosition {
     End,
     /// We are at the event with the given ID.
     Event(ruma::OwnedEventId),
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::caption_content;
+
+    #[test]
+    fn a_blank_caption_is_no_caption() {
+        assert!(caption_content(None, true).is_none());
+        assert!(caption_content(Some(""), true).is_none());
+        assert!(caption_content(Some("  \n "), false).is_none());
+    }
+
+    #[test]
+    fn markdown_in_a_caption_is_formatted() {
+        let content = caption_content(Some("  a **bold** caption "), true).unwrap();
+
+        assert_eq!(content.body, "a **bold** caption");
+        assert_eq!(
+            content.formatted.unwrap().body,
+            "a <strong>bold</strong> caption"
+        );
+    }
+
+    #[test]
+    fn a_caption_without_markup_stays_plain() {
+        let content = caption_content(Some("just words"), true).unwrap();
+
+        assert_eq!(content.body, "just words");
+        assert!(content.formatted.is_none());
+    }
+
+    #[test]
+    fn markdown_turned_off_is_left_alone() {
+        let content = caption_content(Some("a **bold** caption"), false).unwrap();
+
+        assert_eq!(content.body, "a **bold** caption");
+        assert!(content.formatted.is_none());
+    }
 }

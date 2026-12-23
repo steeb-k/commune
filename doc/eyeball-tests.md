@@ -1839,3 +1839,54 @@ only: the grid has never been drawn, not even in the hidden rig.
       first row with ` │ ` between its cells.
 * [ ] **Both layouts and both color schemes**: the lines are visible in a
       bubble of one's own, in somebody else's, and with bubbles off.
+
+## Fixes from the second desktop pass — 23 December 2026
+
+`doc/guardrails.md` ("From the desktop pass of 23 December 2026"),
+`doc/android-room-screen.md` ("Tables in a message") and `doc/polls.md`.
+Each of these was seen in the hidden rig, on a 1100×900 window that never
+has the focus, driven by pointer clicks; none has been seen on a real
+screen, and the list above under "Tables in a message" was written for the
+grid this replaces — its "narrow the window and the table narrows with it"
+is now "…and scrolls once its columns are a dozen characters wide".
+
+* [ ] **A screen reader survives a room switch.** With Orca running, read a
+      message that has a link in it, switch rooms a few times, and read
+      again: the application is still there. The links of a message are
+      still announced or reachable.
+* [ ] **A wide table scrolls sideways.** Eight columns in a narrow window:
+      no word is broken in the middle, a scrollbar appears under the table,
+      and it moves with the scrollbar, a sideways swipe and Shift with the
+      wheel, while a plain wheel scrolls the room. Nothing below the table
+      is overlapped and no row is cut off.
+* [ ] **The table and a touchpad.** A two-finger vertical scroll that starts
+      over a wide table scrolls the room, kinetic scrolling included.
+* [ ] **A table that fits is as wide as its content**, not as wide as the
+      message, and the column with the long text is the wide one.
+* [ ] **A table inside a quote** has its own left line beside the quote's
+      bar.
+* [ ] **The message quoted above a reply** shows a table as one line — the
+      caption, or `a │ b…` — and the rest of the quoted text whole.
+* [ ] **Who voted, while it is open.** Somebody votes: the open list moves
+      them without closing, and stays scrolled where it was.
+* [ ] **Who voted, one press.** With the poll's row partly above the top of
+      the view, one press on the votes line opens the list; one press on an
+      answer votes.
+* [ ] **A voter's name** is level with the middle of the avatar, and the
+      reaction and read-receipt lists, which have a second line, look as
+      they did.
+* [ ] **A caption with Markdown** arrives formatted, and with the Markdown
+      switch off arrives as typed.
+* [ ] **After Create Room**, typing goes into the new room's composer.
+* [ ] **Names with `&` or `<`**: a shared room, a space in the space picker
+      and under "Member of" in Room Details, somebody typing, and a
+      verification request from a user so named all show the name.
+* [ ] **Bubbles on**, in a room with replies and long messages: every
+      bubble is as wide as its text and as high as it needs, a reply's
+      quote is inside its bubble, a picture's bubble is the picture's size,
+      and nothing is drawn over the row below.
+* [ ] **Two maps at once.** A room with two location messages, and the
+      media viewer opened on one of them: each shows its own place, and
+      zooming one does not move the other.
+* [ ] **An event drawn twice** has not been seen again; if it is, the log
+      has "The timeline holds events twice" and the room shows one copy.

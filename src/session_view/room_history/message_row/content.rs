@@ -91,9 +91,74 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for MessageContent {}
+    impl ObjectImpl for MessageContent {
+        fn constructed(&self) {
+            self.parent_constructed();
 
-    impl WidgetImpl for MessageContent {}
+            // `AdwBin` comes with a layout manager, and a widget that has
+            // one is never asked to measure itself.
+            self.obj().set_layout_manager(None::<gtk::LayoutManager>);
+        }
+    }
+
+    impl WidgetImpl for MessageContent {
+        /// Measure the content, saying the truth about how low it can be.
+        ///
+        /// A bubble is not stretched over the line, and for a widget that is
+        /// not stretched GTK asks how wide it would be at the height it was
+        /// given, after checking that height against the least the widget
+        /// says it can ever be. A `GtkGrid` answers that last question with
+        /// its height at its *narrowest*, where every label is one word
+        /// wide: a reply, or a message of several blocks, said it needed
+        /// over a thousand pixels, was given the eighty it does need, and
+        /// GTK warned on every allocation of every such row. What it can
+        /// least be is its height at its widest, so that is the answer
+        /// here, and the width for a height below what the child claims is
+        /// the width without one.
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let Some(child) = self.obj().child().filter(WidgetExt::should_layout) else {
+                return (0, 0, -1, -1);
+            };
+
+            let unbounded = child.measure(gtk::Orientation::Vertical, -1);
+
+            if orientation == gtk::Orientation::Horizontal {
+                let for_size = if for_size < unbounded.0 { -1 } else { for_size };
+                let (min, nat, ..) = child.measure(orientation, for_size);
+                return (min, nat, -1, -1);
+            }
+
+            if for_size >= 0 {
+                return child.measure(orientation, for_size);
+            }
+
+            let (_, nat_width, ..) = child.measure(gtk::Orientation::Horizontal, -1);
+            let widest = child.measure(orientation, nat_width);
+
+            if widest.0 < unbounded.0 {
+                widest
+            } else {
+                unbounded
+            }
+        }
+
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            // What the layout manager used to say for it: without this a
+            // widget is taken to have one size, and a message that wraps is
+            // given the height of one that does not.
+            self.obj()
+                .child()
+                .map_or(gtk::SizeRequestMode::ConstantSize, |child| {
+                    child.request_mode()
+                })
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = self.obj().child().filter(WidgetExt::should_layout) {
+                child.allocate(width, height, baseline, None);
+            }
+        }
+    }
     impl BinImpl for MessageContent {}
 
     impl MessageContent {

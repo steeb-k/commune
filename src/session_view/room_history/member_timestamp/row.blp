@@ -14,6 +14,9 @@ template $ContentMemberTimestampRow: Adw.Bin {
     Gtk.Box {
       spacing: 3;
       orientation: vertical;
+      // A row without a timestamp is one line, which sits beside the
+      // middle of the avatar rather than at its top.
+      valign: center;
 
       Gtk.Label {
         xalign: 0.0;

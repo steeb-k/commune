@@ -79,6 +79,10 @@ template $ContentMessagePoll: Gtk.Box {
   // voters to name, and looks and behaves like a label otherwise.
   Gtk.Button footer_button {
     halign: start;
+    // A press that took the focus would scroll a row that is partly out
+    // of view, moving the line from under the pointer before the press
+    // ends, and the first press would open nothing.
+    focus-on-click: false;
     clicked => $show_voters() swapped;
 
     styles [

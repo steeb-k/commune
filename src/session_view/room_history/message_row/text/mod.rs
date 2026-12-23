@@ -12,6 +12,7 @@ use ruma::{
 };
 
 mod inline_html;
+mod table;
 #[cfg(test)]
 mod tests;
 mod widgets;
@@ -308,6 +309,7 @@ mod imp {
                     detect_at_room,
                     ellipsize,
                     is_preformatted: false,
+                    one_line_tables: self.format.get() != ContentFormat::Natural,
                 },
                 false,
                 &mut sender_name,

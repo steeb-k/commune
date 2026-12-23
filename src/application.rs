@@ -296,6 +296,11 @@ mod imp {
                 ),
             );
 
+            // Before any label exists for a screen reader to ask about; see
+            // the module.
+            #[cfg(target_os = "linux")]
+            crate::utils::label_a11y_guard::install();
+
             // Capture the Java VM while we are still on the thread GTK gave a
             // `JNIEnv` to. The secret store needs it from a tokio worker, which
             // has no env of its own and cannot borrow this one, so this has to

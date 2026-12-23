@@ -154,6 +154,8 @@ mod imp {
 
             self.list.bind_model(Some(&sorted), |item| {
                 let row = adw::ActionRow::builder().activatable(true).build();
+                // The title is a name, not markup.
+                row.set_use_markup(false);
 
                 if let Some(room) = item.downcast_ref::<Room>() {
                     let avatar = Avatar::new();

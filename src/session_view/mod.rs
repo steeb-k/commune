@@ -67,7 +67,7 @@ mod imp {
         #[template_child]
         sidebar: TemplateChild<Sidebar>,
         #[template_child]
-        content: TemplateChild<Content>,
+        pub(super) content: TemplateChild<Content>,
         #[template_child]
         media_viewer: TemplateChild<MediaViewer>,
         /// The current session.
@@ -851,6 +851,37 @@ impl SessionView {
     /// Select the given room.
     pub(crate) fn select_room(&self, room: Room) {
         self.imp().select_room(room);
+    }
+
+    /// Put the keyboard focus in what is shown beside the sidebar: the
+    /// composer, when that is a room.
+    ///
+    /// The composer of a room that was just made is not there to take it:
+    /// until the room's power levels have arrived the toolbar shows that
+    /// there is no permission to write. So the focus goes to the page, and
+    /// the composer is tried again for three seconds, for as long as the
+    /// focus is still where this put it.
+    pub(crate) async fn focus_content(&self) {
+        let content = &self.imp().content;
+        let focus = || self.root().and_then(|root| root.focus());
+
+        if content.focus_composer() {
+            return;
+        }
+        content.focus_page();
+        let ours = focus();
+
+        for _ in 0..30 {
+            glib::timeout_future(std::time::Duration::from_millis(100)).await;
+
+            if focus() != ours {
+                // The user has put it somewhere.
+                return;
+            }
+            if content.focus_composer() {
+                return;
+            }
+        }
     }
 
     /// Select the room with the given identifier in this view, if it exists.

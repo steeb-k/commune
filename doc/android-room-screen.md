@@ -698,6 +698,19 @@ MSC2530, in the specification since 1.10: `body` is the caption and
 `AttachmentConfig`. The same call turns on the send queue's upload-progress
 reporting.
 
+**A caption is Markdown, as a message is** (23 December 2026). It used to go
+out as plain text in both applications, so `**bold**` arrived with its
+asterisks while the same words in the composer arrived bold.
+`caption_content()` in the core's `timeline.rs` is the one place a caption
+becomes content: trimmed, nothing when blank, and through
+`TextMessageEventContent::markdown()` — which leaves a caption with no markup
+in it without a `formatted_body`. `send_attachment_captioned()` always reads
+it as Markdown, like `send_composed()`; the desktop's toolbar passes its
+Markdown switch. The facade's signature did not change. A caption has no
+mentions: neither caption field completes one. Seen from the desktop in the
+rig — the event on the server has `formatted_body` with `<strong>` and
+`<em>` — and **not seen from Android**.
+
 The copy under `cache/outgoing/` is deleted when the send call returns
 (third round of 22 December 2026): the core has read the file by then and
 the send queue keeps its own copy for retries. It used to stay, and it took
@@ -1098,17 +1111,84 @@ it. The lines and the header tint are drawn behind the cells from the text
 color at a quarter and a twelfth strength, so they read in both bubbles.
 Rows of different lengths are filled up with empty cells.
 
-**The desktop** builds a `GtkGrid` in `widget_for_table()` in `widgets.rs`.
-Each cell is `widget_for_html_nodes()` over the cell's children, so a cell
-is drawn by the same code as the rest of the message and may hold anything
-a message may, another table included. The table is not in a scrolled
-window, deliberately: a `GtkScrolledWindow` that scrolls one way asks for
-its child's height at the child's natural width, and a cell that then
-wrapped would be cut off. The labels wrap by character if they must, so the
-grid can always be made as narrow as the bubble. The lines are CSS
-(`.message-table` in `_room_history.scss`). Where a single line is wanted —
-a reply's quote — `table_line_text()` gives the caption, or else the first
-row with ` │ ` between its cells.
+**The desktop** builds a `MessageTable` in `widget_for_table()` in
+`widgets.rs`. Each cell is `widget_for_html_nodes()` over the cell's
+children, so a cell is drawn by the same code as the rest of the message and
+may hold anything a message may, another table included. The lines are CSS
+(`.message-table` in `_room_history.scss`). Where a single line is wanted,
+`table_line_text()` gives the caption, or else the first row with ` │ `
+between its cells.
+
+`MessageTable` (`text/table.rs`) is a widget with its own layout, since
+23 December's second pass. It was a `GtkGrid` for half a day, and the pass
+found what that costs:
+
+* **A grid crushes.** It shares the width out until every column is a letter
+  wide, so in a narrow window words broke in the middle ("hold-s a") and the
+  one long cell was twenty-nine lines high.
+* **A grid that is not stretched warns.** With `halign: start` GTK asks a
+  widget how wide it would be at the height it was given, and a grid's
+  smallest height with no width named is larger than its height at the width
+  it has — `Trying to measure GtkGrid … for height of 61, but it needs at
+  least 106`, 193 times in one session.
+* **A `GtkScrolledWindow` around it cuts cells off**, as the first version of
+  this section said: one that scrolls sideways only asks its child for a
+  height without naming a width.
+
+So the table measures and places its own cells:
+
+* A column is never narrower than twelve characters while a cell in it has
+  more to say, nor so narrow that a cell would wrap into more than about four
+  lines; a cell that fits in less is as wide as it is. A column never asks
+  for more than forty-eight characters. `ColumnRequests::add_cell()`.
+* With room for what every column would like, each gets it and the table is
+  as wide as that — it does not stretch to the message. With less, what there
+  is beyond the narrowest widths goes to the columns in proportion to how
+  much more each wanted, so the column with the sentence gets the room and
+  the column of numbers stays narrow. `ColumnRequests::widths_for()`, which
+  has the unit tests.
+* **With less than the narrowest widths the table scrolls sideways in
+  place**, under a scrollbar of its own that appears only then. The cells
+  keep their narrowest widths and are moved by a `GtkAdjustment`; the widget
+  clips them. A sideways scroll, or a scroll with Shift held, moves the
+  table, and any other scroll is left to the room. Its height for a width
+  includes the scrollbar when there is one, which is the thing a scrolled
+  window could not say.
+* Its height with no width named is its height at its natural width, which
+  is the least it is ever high; that is what makes the `halign: start`
+  question answerable and the warning go away.
+
+Seen in the hidden rig on 23 December 2026 (`f3d_tables4`, `f3d_tables5`,
+`f3d_tables_narrow`, `f3d_bubbles2` in the QA folder's `shots/`): an
+eight-column table in a 1100-pixel window scrolls under its own bar, a click
+in the bar's trough brings the last column in, and its long cell is five
+lines of whole words; at 560 pixels the same table scrolls, the two-column
+table has shrunk to fit with its long column wrapped, and no word is broken;
+a table in a quote has its own left line; bubbles on, each is inside its
+bubble. No `Trying to measure` line in the log across all of it. Scrolled
+only by a click on the scrollbar: the wheel, a touchpad and Shift with the
+wheel were **not tried**, as the rig has a pointer that clicks and nothing
+else.
+
+Not done: the keyboard cannot scroll a wide table, the scroll is not kinetic,
+and right-to-left is laid out left-to-right.
+
+**A table in a quote** (`<blockquote>` holding nothing but a table) lost its
+left line under the quote's bar, because the widget returned for the quote
+was the table itself and both rules drew on one node. `widget_for_html_block()`
+wraps a bare table in a bin for the bar.
+
+**The message quoted above a reply shows a table as its one line.** The
+first version of this section named "a reply's quote" as the place for the
+one-line form, and only the composer's reply bar did it: the timeline's quote
+is drawn in the `Compact` format, which leaves text whole, so the grid was
+drawn in full inside the quote. It reads as one line there now
+(`HtmlWidgetConfig::one_line_tables`, set for every format but `Natural`).
+A quote is there to say which message is being answered; its text is short
+enough to show whole, but a grid in it was the largest thing in the reply
+and pushed the reply itself off the screen. The rest of a quoted message is
+drawn as before, and a click on the quote still goes to the message with
+the whole table.
 
 **What did not need changing.** The room list's preview, the notification
 and Copy Text all read the plain `body` in both applications, which is
@@ -1118,4 +1198,6 @@ whatever the sender's client wrote there.
 `"table"` in `SUPPORTED_BLOCK_ELEMENTS`, the extra `.chain()` in the
 sanitizer configuration, and the `MatrixElement::Table` arm in
 `widget_for_html_block()`. Everything else is appended at the end of
-`widgets.rs` and `tests.rs`.
+`widgets.rs` and `tests.rs`, or is in `table.rs`, which is ours alone. The
+`Blockquote` arm wraps a bare table, and `HtmlWidgetConfig` has a field
+upstream's does not.

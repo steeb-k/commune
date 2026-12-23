@@ -72,10 +72,32 @@ and search lists use widgets of their own and are untouched.
   own bubble it only narrows the line a little from the far side, which is
   invisible in practice.
 
+## A bubble says how low it can be
+
+Since 23 December 2026 `MessageContent` (`message_row/content.rs`) measures
+itself instead of leaving it to `AdwBin`'s layout manager, which it removes
+in `constructed()`. A bubble is not stretched over the line, and for such a
+widget GTK asks "how wide at this height?" after checking the height against
+the least the widget says it can ever be. A `GtkGrid` answers that with its
+height at its narrowest, every label one word wide — and a reply is a grid,
+and so is a message of several blocks. So with bubbles on, every such row
+logged `Trying to measure ContentMessageContent … for height of 82, but it
+needs at least 1358` each time it was allocated. Nothing was drawn wrong;
+the log filled. The content now says its least height is its height at its
+natural width, and for a height below what its child claims it gives the
+width with no height named. `request_mode()` is the child's, which the
+layout manager used to say for it: without that a wrapped message is given
+the height of an unwrapped one, and the first try at this drew a table over
+the message below it.
+
+Seen in the rig: bubbles on and off across seven rooms with replies, tables,
+pictures and files, no warning, and the bubbles of pictures as they were.
+
 ## Rebase guide
 
 Everything here is additive. If upstream reshapes `MessageRow`'s grid, the
-things to carry over are: the two classes, the halign trio in
+things to carry over are: `MessageContent`'s `measure()`, `request_mode()`
+and `size_allocate()`, the two classes, the halign trio in
 `update_bubbles()`, and the own-bubble exception in `update_header()`. The
 SCSS block is keyed on `message-row.bubble` and moves wherever
 `_room_history.scss` goes.

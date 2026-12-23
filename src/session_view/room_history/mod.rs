@@ -1299,8 +1299,15 @@ mod imp {
                             return;
                         }
 
-                        imp.listview
-                            .scroll_to(n_items - 1, gtk::ListScrollFlags::FOCUS, None);
+                        // Counted again: the room may have been changed
+                        // for one with fewer items since this was queued,
+                        // and GTK logs a critical for a row that is not
+                        // there.
+                        let n_items = imp.grouping_model().n_items();
+                        if n_items > 0 {
+                            imp.listview
+                                .scroll_to(n_items - 1, gtk::ListScrollFlags::FOCUS, None);
+                        }
                     }
                 ));
             }
@@ -2530,6 +2537,14 @@ impl RoomHistory {
     /// Building one for an event that was already on screen is what clicking
     /// the notification for a brand new message used to do, and it left the
     /// room silently frozen at the moment it was opened.
+    /// Put the keyboard focus in the composer.
+    ///
+    /// Returns `false` when the composer cannot take it, which is the case
+    /// while the room's permissions are not known yet.
+    pub(crate) fn focus_composer(&self) -> bool {
+        self.imp().message_toolbar.grab_focus()
+    }
+
     pub(crate) fn focus_on_event(&self, event_id: OwnedEventId) {
         let imp = self.imp();
         let Some(room) = imp.room() else {

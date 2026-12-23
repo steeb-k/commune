@@ -12,7 +12,7 @@ use ruma::html::{
 use sourceview::prelude::*;
 use tracing::debug;
 
-use super::{SUPPORTED_BLOCK_ELEMENTS, inline_html::InlineHtmlBuilder};
+use super::{SUPPORTED_BLOCK_ELEMENTS, inline_html::InlineHtmlBuilder, table::MessageTable};
 use crate::{
     components::{AtRoom, CustomEmoticon, LabelWithWidgets, Pill},
     prelude::*,
@@ -22,6 +22,7 @@ use crate::{
 
 /// The immutable config fields to build a HTML widget tree.
 #[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)] // Four independent switches, not a state.
 pub(super) struct HtmlWidgetConfig<'a> {
     /// The room where the message constructed by this widget was sent.
     ///
@@ -36,6 +37,12 @@ pub(super) struct HtmlWidgetConfig<'a> {
     ///
     /// Whitespaces are untouched in preformatted text.
     pub(super) is_preformatted: bool,
+    /// Whether a table is drawn as the one line that stands for it, while
+    /// the rest of the message is drawn whole.
+    ///
+    /// This is for the message quoted above a reply: its text is shown in
+    /// full, but a grid there would be the loudest thing in the reply.
+    pub(super) one_line_tables: bool,
 }
 
 /// Construct a new label for displaying a message's content.
@@ -300,6 +307,14 @@ fn widget_for_html_block(
         }
         MatrixElement::Blockquote => {
             let w = widget_for_html_nodes(node.children(), config, add_ellipsis, &mut None)?;
+            // A table draws its own left line where the quote draws its
+            // bar, so a quote that is nothing but a table gets a node of
+            // its own for the bar.
+            let w = if w.is::<MessageTable>() {
+                adw::Bin::builder().child(&w).build().upcast()
+            } else {
+                w
+            };
             w.add_css_class("quote");
             w
         }
@@ -581,7 +596,7 @@ fn widget_for_table(
 ) -> Option<gtk::Widget> {
     let nodes = table_nodes(node);
 
-    if config.ellipsize {
+    if config.ellipsize || config.one_line_tables {
         // A single line is wanted: the caption, or else the first row.
         let (mut text, more) = table_line_text(&nodes)?;
 
@@ -637,21 +652,17 @@ fn widget_for_table(
 
 /// Build the grid for the given rows of a table.
 fn grid_for_table_rows(rows: Vec<TableRowNodes>, config: HtmlWidgetConfig<'_>) -> gtk::Widget {
-    let grid = gtk::Grid::builder()
-        .halign(gtk::Align::Start)
-        .css_classes(["message-table"])
-        .build();
-
     // The rows need not be of the same length: `colspan` and `rowspan` are
     // not kept. A short row is filled up with empty cells, so the lines of
     // the table are whole.
     let columns = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+    let table = MessageTable::new(columns);
 
-    for (row_pos, row) in rows.into_iter().enumerate() {
+    for row in rows {
         let row_is_header = row.is_header;
         let mut cells = row.cells.into_iter();
 
-        for column_pos in 0..columns {
+        for _ in 0..columns {
             let cell = cells.next();
             let is_header = cell
                 .as_ref()
@@ -672,17 +683,11 @@ fn grid_for_table_rows(rows: Vec<TableRowNodes>, config: HtmlWidgetConfig<'_>) -
                 bin.add_css_class("header");
             }
 
-            grid.attach(
-                &bin,
-                column_pos.try_into().unwrap_or(i32::MAX),
-                row_pos.try_into().unwrap_or(i32::MAX),
-                1,
-                1,
-            );
+            table.append_cell(&bin);
         }
     }
 
-    grid.upcast()
+    table.upcast()
 }
 
 /// The single line that stands for a table where only one line is shown:
