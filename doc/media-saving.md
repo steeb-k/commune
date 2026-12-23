@@ -390,11 +390,11 @@ they were: the viewers' cached copy when there is one, which is not the
 caller's to delete, or a file under `media-export/`, which is. It still runs
 on a task of its own (`spawn_tokio!`), because the desktop awaits it from
 GLib's main loop, so dropping it stops nothing, as before. A file already
-under `media-export/` is not trusted and is replaced by a rename, where it used
-to be overwritten in place. When the streamed request is answered with a
-failure status the fetch falls back to the SDK's in-memory one, as the
-viewer's does, written to `media-export/` without touching the SDK's media
-store.
+under `media-export/` is never handed out again: every export is written to a
+name of its own (see the fixes at the end of this section). When the streamed
+request is answered with a failure status the fetch falls back to the SDK's
+in-memory one, as the viewer's does, written to `media-export/` without
+touching the SDK's media store.
 
 **A download that stops short is resumed** — where the homeserver allows it,
 which stock Synapse does not; see the end of this section. What the
@@ -437,7 +437,8 @@ Decisions:
   hash matched. The hash is therefore computed over every byte of the
   ciphertext in one go, whichever fetch wrote it: a part that went bad on the
   disk between two fetches fails it exactly as a bad download does, and what
-  fails it is removed, never resumed. The price is one more local pass over
+  fails it is removed, never resumed. (What the caller is told differs: see
+  the fixes at the end of this section.) The price is one more local pass over
   the file (it is read and written again) and, for its duration, the file on
   the disk twice. Plaintext that has not been checked no longer exists
   outside that last pass. The key is checked before the download begins, so a
@@ -464,7 +465,9 @@ Decisions:
   goes straight to the rename or the decryption, without a request.
 * **Two fetches of one media do not share.** The second gets a
   `.partial-<pid>-<n>` file of its own that resumes nothing and is removed
-  when it stops, which is the behavior from before this round.
+  when it stops, which is the behavior from before this round. In the cache
+  both then rename onto the one name, which is the same bytes twice; among
+  the exports each has a name of its own.
 * **`Accept-Encoding: identity`** goes on every streamed request, so that the
   offsets of a range are offsets into the media and not into a compressed
   copy of it.
@@ -487,6 +490,108 @@ for is appended and then reported as a download that ended short, to be
 continued by the next try, rather than followed by a second request in the
 same call. The `media-export/` directory gets the same partial files and the
 same bounds as the cache, counted separately.
+
+### Fixes after a review — fourth round of 22 December 2026
+
+An independent read of the above found five defects, two of them in this
+round's code and three older ones it had walked past. All in
+`commune-core/src/matrix/media.rs` but the last.
+
+* **A write that fails ends the partial file.** The loop used to flush
+  whatever the body had brought, however the body ended — including when what
+  ended it was a failed _write_. A `tokio::fs::File` accepts a buffer, writes
+  it on another thread, and reports a failure of that write as the answer to
+  the _next_ one, once; a `BufWriter` keeps what it could not hand over. So
+  the flush after the error wrote the later pieces directly behind a piece
+  that had only partly reached the disk, and the file — its length right, a
+  part missing in the middle — was kept and continued with `Range`. For a
+  plain media nothing would ever have noticed. `write_body` now tells the two
+  ends apart (`BodyError::Network`, `BodyError::Local`): a body that fails,
+  stalls or ends short is flushed and kept, as designed; after any failed
+  write, flush or `sync_data` nothing more is written and the partial file is
+  discarded, so the next fetch starts from nothing. The same holds for the
+  decryption pass, which already wrote to a file that is removed when it
+  fails. A disk that is full therefore loses the progress of the download
+  that filled it; that is the price of not guessing.
+* **A hash that fails after a resume is not "gone".** Every failure of the
+  decryption pass used to come back as `MediaExportError::Gone`, which a save
+  of a room counts as failed and saving new media takes as "gone for good"
+  and never tries again. But a file put together from more than one fetch —
+  continued at an offset, or found whole from an earlier fetch — can fail the
+  hash because of the putting together: the part on the disk went bad, or the
+  homeserver sent the rest of something else. The partial file is discarded
+  either way; the caller is now told `Unreachable`, so it tries again, and
+  that try is one fetch from byte zero whose verdict is final. A mismatch on
+  a file fetched in one piece is `Gone`, as before, and so is a key that
+  cannot be used at all. This cannot loop: the second try has nothing to
+  resume.
+* **Every export is a file of its own.** `fetch_media_for_export` used to
+  write `media-export/<name>` and hand that path to the caller to copy and
+  remove. A save of a room fetches three files at a time, and two events that
+  carry the same `mxc:` — a forwarded picture — were handed the same path:
+  the slower one found its file removed by the faster, the copy failed with
+  "not found", and the job stalled blaming the folder. The finished file is
+  now `<name>.export-<pid>-<n>`, unique to the call (`export_file_name`),
+  while the partial file is still named after the media, so an export that
+  stopped is resumed as before. An export whose caller went away before
+  removing it used to stay forever; `tidy_exports` removes every finished
+  file in `media-export/` that is more than 24 hours old, on the first export
+  of a process and at most hourly after that. Nothing says which exports are
+  still being copied, so their age is what protects them, as it does the
+  per-fetch partial files. Files of the old bare names are swept by the same
+  rule.
+* **A plain and an encrypted request do not share a file.** The SDK's key for
+  a request (`UniqueKey for MediaSource`) is the `mxc:` URI alone, and the
+  cache file was named after it. A plain request for the URI of an encrypted
+  attachment gets ciphertext, an encrypted one gets the attachment, and under
+  one name each could be served the other's — and continue the other's
+  partial file. `media_file_name` is now the one place every writer of the
+  cache takes its name from (`get_media_file`, `fetch_media_file` and the
+  streamed fetch each used to spell it out), and it adds `_plain` to a plain
+  file and `_enc_<16 hex digits>` to anything encrypted, the digits being a
+  SHA-256 over the attachment's description — key, IV and ciphertext hash —
+  so two descriptions of one URI that disagree are two files as well. A plain
+  thumbnail keeps its old name, which is every avatar. **The SDK's own media
+  store is not changed** and still keys by the URI alone; the streamed fetch
+  still asks it first, for media this session sent.
+
+  The cost, once: every full-size file cached by an earlier build is under a
+  name nothing looks for anymore, so it is fetched again when next wanted,
+  and the old file stays on the disk until the cache is cleared (Android
+  clears it by itself when it wants the room). Nothing reads or removes the
+  old names, so an old and a new file side by side are harmless; an old
+  `.partial-resume` goes with the daily sweep. Not sweeping the old files was
+  a choice — they end in `_file`, so they could be found — because deleting
+  from the cache on an upgrade is not something to do unasked.
+* **A shared file's name is cut by bytes.** Android,
+  `MediaFiles.safeName`. The name given to a file handed to another
+  application was cut to 120 characters, and a file system counts 255
+  _bytes_: 86 characters of Chinese or Japanese are more than that, and
+  opening or sharing such a file failed. It is now cut to 200 bytes of UTF-8,
+  from the end of what stands before the extension, between two code points.
+  The old cut kept the end of the name; the new one keeps the beginning and
+  the extension.
+
+Known limits, left as they are:
+
+* **Two processes on one cache.** On the desktop two instances of the
+  application share a cache directory. The advisory lock keeps a second
+  process from writing a partial file the first is writing, but the steps
+  around it are not atomic: between one process looking for a partial file
+  and locking it, the other may finish and rename it, or the sweep of one may
+  remove what the other is about to claim. The outcome is a download that
+  starts again from zero or an error worth another try, not a wrong file —
+  the rename is of a file that was whole. Android is one process.
+* **The lock can outlive the fetch that held it.** A write that was already
+  handed to the blocking pool when a fetch was dropped keeps its handle, and
+  with it the lock, until it finishes. A fetch of the same media started in
+  that instant finds the file taken and gets a file of its own that resumes
+  nothing — one download from zero that could have been continued.
+* **The SDK's store is still keyed by the URI alone**, as said above.
+  `get_media_file` and `fetch_media_file` fetch through it and the streamed
+  fetch asks it before the homeserver, so a plain and an encrypted request
+  for one URI can still meet _there_; what the file names fix is the files.
+* **A full disk forgets the download that filled it**, as said above.
 
 ## Rebase guide
 

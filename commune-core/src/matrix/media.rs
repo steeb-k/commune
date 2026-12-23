@@ -342,14 +342,8 @@ impl From<StickerEventContent> for MediaMessage {
 ///
 /// Returns `None` if the fetch failed.
 pub async fn get_media_file(client: &Client, request: MediaRequestParameters) -> Option<PathBuf> {
-    use matrix_sdk::media::UniqueKey;
-
     let dir = DataType::Cache.dir_path().join("media");
-    let file_name: String = request
-        .unique_key()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
+    let file_name = media_file_name(&request);
     let path = dir.join(&file_name);
 
     if path.exists() {
@@ -402,14 +396,8 @@ pub async fn fetch_media_file(
     client: &Client,
     request: MediaRequestParameters,
 ) -> Result<PathBuf, MediaExportError> {
-    use matrix_sdk::media::UniqueKey;
-
     let dir = DataType::Cache.dir_path().join("media");
-    let file_name: String = request
-        .unique_key()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
+    let file_name = media_file_name(&request);
     let path = dir.join(&file_name);
 
     if path.exists() {
@@ -1129,44 +1117,22 @@ where
 
     partial.keep_unfinished(resumable);
     let file = partial.begin(offset, &meta).map_err(write_failed)?;
-    let mut writer = tokio::io::BufWriter::with_capacity(WRITE_BUFFER, file);
 
     let mut meter = ProgressMeter::resumed(offset, meta.total);
     report(meter.start());
 
-    let received = async {
-        let mut chunks = std::pin::pin!(chunks);
-        loop {
-            let Ok(next) = tokio::time::timeout(stall, chunks.next()).await else {
-                return Err(MediaExportError::Unreachable(
-                    "The download stopped moving".to_owned(),
-                ));
-            };
-            let Some(chunk) = next else {
-                break;
-            };
-            let chunk = chunk.map_err(MediaExportError::Unreachable)?;
-            let bytes = chunk.as_ref();
-            if bytes.is_empty() {
-                continue;
-            }
-
-            writer.write_all(bytes).await.map_err(write_failed)?;
-
-            if let Some(step) = meter.advance(bytes.len() as u64) {
-                report(step);
-            }
+    let file = match write_body(chunks, file, &mut meter, &report, stall).await {
+        Ok(file) => file,
+        // What arrived is on its way to the disk, for the next fetch to go
+        // on from.
+        Err(BodyError::Network(network_error)) => return Err(network_error),
+        Err(BodyError::Local(write_error)) => {
+            // Nobody can say anymore what the file holds: see
+            // `write_body()`. No later fetch may build on it.
+            partial.discard();
+            return Err(write_failed(write_error));
         }
-
-        Ok(())
-    }
-    .await;
-
-    // However the body ended, what arrived of it goes to the disk: it is
-    // what the next fetch goes on from.
-    let flushed = writer.flush().await;
-    received?;
-    flushed.map_err(write_failed)?;
+    };
 
     if let Some(total) = meta.total
         && meter.received < total
@@ -1177,10 +1143,12 @@ where
         )));
     }
 
-    let file = writer.into_inner();
     // A file this path is worth taking for is worth having on the disk
     // before its name says it is whole.
-    file.sync_data().await.map_err(write_failed)?;
+    if let Err(sync_error) = file.sync_data().await {
+        partial.discard();
+        return Err(write_failed(sync_error));
+    }
     drop(file);
 
     // The partial file is whole now. Say so beside it, so that a fetch that
@@ -1194,13 +1162,28 @@ where
         None => partial.commit(&path).await.map_err(write_failed)?,
         Some(info) => match decrypt_file(partial.path(), dir, file_name, info).await {
             Ok(()) => partial.discard(),
-            Err(decrypt_error) => {
-                if matches!(decrypt_error, MediaExportError::Gone(_)) {
-                    // Not what the sender encrypted. No later fetch may
-                    // build on it.
-                    partial.discard();
-                }
-                return Err(decrypt_error);
+            // The ciphertext is whole and on the disk; the next fetch goes
+            // straight to decrypting it.
+            Err(DecryptError::Local(write_error)) => return Err(write_failed(write_error)),
+            Err(DecryptError::Mismatch(reason)) => {
+                // Not what the sender encrypted. No later fetch may build
+                // on it.
+                partial.discard();
+                return Err(if offset > 0 {
+                    // Put together from more than one fetch, so what is
+                    // wrong may be the putting together — a part that went
+                    // bad on the disk, a homeserver that sent the rest of
+                    // something else — and not the media. The next fetch
+                    // starts from nothing, in one piece, and its verdict
+                    // is the one that counts.
+                    error!("A resumed media file does not match its hash: {reason}");
+                    MediaExportError::Unreachable(format!(
+                        "The file did not match its hash after the download was resumed, \
+                         and will be downloaded again: {reason}"
+                    ))
+                } else {
+                    undecryptable(&reason)
+                });
             }
         },
     }
@@ -1208,6 +1191,90 @@ where
     report(meter.finish());
 
     Ok(path)
+}
+
+/// Why the body of an answer did not all get to the file.
+#[derive(Debug)]
+enum BodyError {
+    /// The body failed, or stopped moving. What had arrived before that
+    /// was written, in order and without a gap.
+    Network(MediaExportError),
+    /// The file could not be written. What it holds now is not known.
+    Local(std::io::Error),
+}
+
+/// Write the pieces of a body to `file` as they come, counting them on
+/// `meter` and telling `report`, and hand the file back once everything
+/// that arrived has been given to it.
+///
+/// When the *body* fails or stalls, what had arrived is still flushed: it
+/// is what the next fetch goes on from. When a *write* fails, nothing more
+/// is written, and the caller must not keep the file. The reason is how the
+/// two layers here report an error. A [`tokio::fs::File`] takes a buffer,
+/// says it is written, and writes it on another thread; if that write
+/// fails, possibly after a part of the buffer reached the disk, the error
+/// is what the *next* write is answered with, and it is reported once. A
+/// [`tokio::io::BufWriter`] keeps what it was not able to hand over. A
+/// flush after the error would therefore put the pieces that came later
+/// right behind a piece that is only partly there, and the file would have
+/// its full length with a part missing in the middle — which a `Range`
+/// request counting from that length would never repair, and which nothing
+/// checks in a media that is not encrypted.
+async fn write_body<S, B, W>(
+    chunks: S,
+    file: W,
+    meter: &mut ProgressMeter,
+    report: &(dyn Fn((u64, Option<u64>)) + Sync),
+    stall: Duration,
+) -> Result<W, BodyError>
+where
+    S: Stream<Item = Result<B, String>>,
+    B: AsRef<[u8]>,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut writer = tokio::io::BufWriter::with_capacity(WRITE_BUFFER, file);
+
+    let received = async {
+        let mut chunks = std::pin::pin!(chunks);
+        loop {
+            let Ok(next) = tokio::time::timeout(stall, chunks.next()).await else {
+                return Err(BodyError::Network(MediaExportError::Unreachable(
+                    "The download stopped moving".to_owned(),
+                )));
+            };
+            let Some(chunk) = next else {
+                break;
+            };
+            let chunk = chunk.map_err(|read_error| {
+                BodyError::Network(MediaExportError::Unreachable(read_error))
+            })?;
+            let bytes = chunk.as_ref();
+            if bytes.is_empty() {
+                continue;
+            }
+
+            writer.write_all(bytes).await.map_err(BodyError::Local)?;
+
+            if let Some(step) = meter.advance(bytes.len() as u64) {
+                report(step);
+            }
+        }
+
+        Ok(())
+    }
+    .await;
+
+    if let Err(BodyError::Local(write_error)) = received {
+        // Not flushed, and what the writer still holds goes with it.
+        return Err(BodyError::Local(write_error));
+    }
+
+    // The writes all went through so far, so what is left goes after them.
+    // A failure here is one of the file again, and outranks the body's.
+    writer.flush().await.map_err(BodyError::Local)?;
+    received?;
+
+    Ok(writer.into_inner())
 }
 
 /// The error for a file that could not be written.
@@ -1225,6 +1292,16 @@ fn undecryptable(reason: &dyn std::fmt::Display) -> MediaExportError {
     MediaExportError::Gone(format!("The file could not be decrypted: {reason}"))
 }
 
+/// Why [`decrypt_file()`] did not produce a file.
+#[derive(Debug)]
+enum DecryptError {
+    /// A file could not be read or written. The ciphertext is as it was.
+    Local(std::io::Error),
+    /// The ciphertext is not what the sender encrypted: its hash is
+    /// another, or the description of the attachment cannot be used.
+    Mismatch(String),
+}
+
 /// Decrypt the attachment in the file at `source` to `file_name` in `dir`.
 ///
 /// The file only appears under its name once the hash of the whole of
@@ -1235,39 +1312,45 @@ async fn decrypt_file(
     dir: &Path,
     file_name: &str,
     info: matrix_sdk::encryption::MediaEncryptionInfo,
-) -> Result<(), MediaExportError> {
+) -> Result<(), DecryptError> {
     use matrix_sdk_base::crypto::AttachmentDecryptor;
     use tokio::io::AsyncReadExt;
 
     let mut reader = ChunkFeed::default();
     let feed = reader.clone();
     let mut decryptor = AttachmentDecryptor::new(&mut reader, info)
-        .map_err(|decryptor_error| undecryptable(&decryptor_error))?;
+        .map_err(|decryptor_error| DecryptError::Mismatch(decryptor_error.to_string()))?;
 
-    let mut source = tokio::fs::File::open(source).await.map_err(write_failed)?;
+    let mut source = tokio::fs::File::open(source)
+        .await
+        .map_err(DecryptError::Local)?;
     let partial = PartialFile::new(dir, file_name);
     let file = tokio::fs::File::create(partial.path())
         .await
-        .map_err(write_failed)?;
+        .map_err(DecryptError::Local)?;
     let mut writer = tokio::io::BufWriter::with_capacity(WRITE_BUFFER, file);
 
     let mut ciphertext = vec![0; WRITE_BUFFER];
     let mut plaintext = vec![0; WRITE_BUFFER];
     loop {
-        let count = source.read(&mut ciphertext).await.map_err(write_failed)?;
+        let count = source
+            .read(&mut ciphertext)
+            .await
+            .map_err(DecryptError::Local)?;
         if count == 0 {
             break;
         }
         feed.refill(&ciphertext[..count]);
 
         while !feed.is_empty() {
+            // The feed never fails, so an error here is the decryptor's.
             let count = decryptor
                 .read(&mut plaintext)
-                .map_err(|read_error| undecryptable(&read_error))?;
+                .map_err(|read_error| DecryptError::Mismatch(read_error.to_string()))?;
             writer
                 .write_all(&plaintext[..count])
                 .await
-                .map_err(write_failed)?;
+                .map_err(DecryptError::Local)?;
         }
     }
 
@@ -1275,18 +1358,20 @@ async fn decrypt_file(
     // decryptor answers it with the verdict on the hash.
     decryptor
         .read(&mut [0])
-        .map_err(|hash_error| undecryptable(&hash_error))?;
+        .map_err(|hash_error| DecryptError::Mismatch(hash_error.to_string()))?;
     drop(decryptor);
 
-    writer.flush().await.map_err(write_failed)?;
+    // Whatever fails from here on, the partial file is removed as it is
+    // dropped, so a write that went wrong leaves nothing to trust.
+    writer.flush().await.map_err(DecryptError::Local)?;
     let file = writer.into_inner();
-    file.sync_data().await.map_err(write_failed)?;
+    file.sync_data().await.map_err(DecryptError::Local)?;
     drop(file);
 
     partial
         .commit(&dir.join(file_name))
         .await
-        .map_err(write_failed)
+        .map_err(DecryptError::Local)
 }
 
 /// Where a fetch puts the file.
@@ -1308,17 +1393,150 @@ impl Destination {
             Self::Export => "media-export",
         })
     }
+
+    /// The name the finished file of the media kept under `file_name` gets
+    /// in this destination.
+    ///
+    /// In the cache that is the name itself, which is how the next fetch
+    /// finds it. An export gets a name of its own every time, see
+    /// [`export_file_name()`]. A partial file is named after `file_name` in
+    /// both, which is what lets an export that stopped be resumed.
+    fn final_name(self, file_name: &str) -> String {
+        match self {
+            Self::Cache => file_name.to_owned(),
+            Self::Export => export_file_name(file_name),
+        }
+    }
 }
 
-/// The name of the file the media for the given request is kept under.
+/// What sets the name of a finished export apart from the name of the media
+/// it is a copy of. Like [`PARTIAL_MARKER`], no name in the cache carries it.
+const EXPORT_MARKER: &str = ".export-";
+
+/// A name for one export of the media kept under `file_name`, which no
+/// other export of this process or another shares.
+///
+/// Whoever asks for an export is handed a file to copy and then remove. Two
+/// who ask for the same media at once — a save of a room fetches three
+/// files at a time, and a room can hold one file twice — used to be handed
+/// the same path, and the one who was slower found that the other had
+/// removed it. So every export is a file of its own.
+fn export_file_name(file_name: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    format!(
+        "{file_name}{EXPORT_MARKER}{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed),
+    )
+}
+
+/// Remove the finished files in the directory of exports `dir` that were
+/// last written longer ago than `max_age`, returning how many went.
+///
+/// An export is removed by whoever asked for it, once it is copied. One
+/// whose asker went away first — the future was dropped between the fetch
+/// and the removal, or the process was killed — would stay forever. Nothing
+/// says which files are still being copied, so the age is what protects
+/// them, as it protects a [`PartialFile`]: a copy does not take a day.
+///
+/// Partial files are not touched; [`tidy_partials()`] has rules of its own
+/// for them. Everything else in the directory is an export, including the
+/// ones earlier builds wrote under the bare name of the media.
+fn tidy_exports(dir: &Path, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().contains(PARTIAL_MARKER))
+        .filter(|entry| {
+            entry.metadata().is_ok_and(|metadata| {
+                metadata.is_file()
+                    && metadata
+                        .modified()
+                        .is_ok_and(|modified| modified.elapsed().unwrap_or_default() >= max_age)
+            })
+        })
+        .filter(|entry| std::fs::remove_file(entry.path()).is_ok())
+        .count()
+}
+
+/// How long there is at least between two sweeps of the exports by
+/// [`tidy_exports_sometimes()`].
+const EXPORT_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
+
+/// Sweep the directory of exports with [`tidy_exports()`] if that has not
+/// been done for a while: on the first export of the process, which is what
+/// clears away what a killed process left, and then now and again, for the
+/// ones a long-lived process leaves itself.
+fn tidy_exports_sometimes() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+    {
+        let mut last = LAST.lock().expect("mutex is not poisoned");
+        if last.is_some_and(|last| last.elapsed() < EXPORT_SWEEP_INTERVAL) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+
+    tokio::task::spawn_blocking(|| {
+        let removed = tidy_exports(&Destination::Export.dir(), STALE_PARTIAL_AGE);
+        if removed > 0 {
+            warn!("Removed {removed} exported media files that nobody took");
+        }
+    });
+}
+
+/// The name of the file the media for the given request is kept under, in
+/// the cache and — with something added, for a partial file or an export —
+/// beside it. Every writer of the cache names its file with this.
+///
+/// The SDK's key for a request is the `mxc:` URI and the format, whether
+/// the source is encrypted or not. That is not enough for a file: a plain
+/// request for the URI of an encrypted attachment is answered with the
+/// ciphertext, and under one name that ciphertext would be handed to
+/// whoever asks for the attachment, or the attachment's plaintext to whoever
+/// asks for the bytes at the URI — and a partial file of the one would be
+/// continued by the other. So the name also says which it is, and for an
+/// encrypted source it carries a digest of what decrypts it — the key, the
+/// IV and the hash of the ciphertext — so that two descriptions of one URI
+/// that disagree do not share a file either.
+///
+/// A plain thumbnail keeps the name it always had, which is every avatar:
+/// nothing encrypted is ever asked for in that format through a plain
+/// source and found under the same key.
 fn media_file_name(request: &MediaRequestParameters) -> String {
     use matrix_sdk::media::UniqueKey;
+    use sha2::{Digest, Sha256};
 
-    request
+    let mut name: String = request
         .unique_key()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect()
+        .collect();
+
+    match &request.source {
+        MediaSource::Plain(_) => {
+            if matches!(request.format, MediaFormat::File) {
+                name.push_str("_plain");
+            }
+        }
+        MediaSource::Encrypted(file) => {
+            // A description that cannot be written down still gets a name
+            // of its own kind; it will not decrypt either.
+            let described = serde_json::to_vec(file).unwrap_or_default();
+            let digest = Sha256::digest(&described);
+            name.push_str("_enc_");
+            name.push_str(&hex::encode(&digest[..8]));
+        }
+    }
+
+    name
 }
 
 /// Fetch the media for the given request into the same file
@@ -1409,7 +1627,8 @@ async fn fetch_whole(
             MediaExportError::from_sdk(&fetch_error)
         })?;
 
-    write_whole_file(&destination.dir(), &media_file_name(&request), bytes)
+    let final_name = destination.final_name(&media_file_name(&request));
+    write_whole_file(&destination.dir(), &final_name, bytes)
         .await
         .map_err(write_failed)
 }
@@ -1433,10 +1652,13 @@ async fn fetch_streamed(
     }
 
     let dir = destination.dir();
+    // What the partial file is named after, so that the next fetch of the
+    // same media finds it, and what the finished file is called, which for
+    // an export is a name nobody else has.
     let file_name = media_file_name(&request);
-    let path = dir.join(&file_name);
-    // A file in the cache is the media. One among the exports is whatever
-    // an earlier save left behind, and is replaced.
+    let final_name = destination.final_name(&file_name);
+    let path = dir.join(&final_name);
+    // A file in the cache is the media. An export is always made anew.
     let is_there = || destination == Destination::Cache && path.exists();
 
     if is_there() {
@@ -1444,6 +1666,9 @@ async fn fetch_streamed(
     }
 
     tidy_partials_once(&dir);
+    if destination == Destination::Export {
+        tidy_exports_sometimes();
+    }
 
     // What the SDK already holds needs no request. An error here only means
     // that the store cannot say, which the request below settles.
@@ -1456,7 +1681,7 @@ async fn fetch_streamed(
         if let Some(progress) = progress {
             progress.progress(0, Some(size));
         }
-        let path = write_whole_file(&dir, &file_name, bytes)
+        let path = write_whole_file(&dir, &final_name, bytes)
             .await
             .map_err(write_failed)?;
         if let Some(progress) = progress {
@@ -1515,7 +1740,7 @@ async fn fetch_streamed(
             answer,
             partial,
             &dir,
-            &file_name,
+            &final_name,
             encryption(),
             progress,
             STREAM_STALL,
@@ -1620,7 +1845,7 @@ async fn fetch_streamed(
         },
         partial,
         &dir,
-        &file_name,
+        &final_name,
         encryption(),
         progress,
         STREAM_STALL,
@@ -1774,6 +1999,12 @@ impl MediaExportError {
 /// each being held in memory whole, and one that stopped short is resumed
 /// by the next try where the homeserver allows it. It runs on a task of its
 /// own, so this may be awaited anywhere and dropping it stops nothing.
+///
+/// A file that is the caller's to delete is the caller's alone: every call
+/// gets one under a name of its own ([`export_file_name()`]), so two saves
+/// of the same media at once cannot remove each other's. One that is never
+/// removed — the caller was dropped before it got that far — is swept away
+/// a day later by [`tidy_exports()`].
 pub async fn fetch_media_for_export(
     client: &Client,
     request: MediaRequestParameters,
@@ -2403,6 +2634,96 @@ mod tests {
             &dir.0,
             "abc",
             total,
+            Some(copy(&info)),
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+
+        // What failed was put together from two fetches, so it is not the
+        // media that is known to be bad: the caller is told to try again,
+        // not that the file is gone.
+        assert!(
+            matches!(error, MediaExportError::Unreachable(_)),
+            "{error:?}"
+        );
+        assert!(dir.names().is_empty());
+
+        // And trying again starts from nothing and gets it.
+        let path = resume_stream_to_file(
+            |offset| {
+                assert_eq!(offset, 0);
+                pieces(&ciphertext, 4_099)
+            },
+            &dir.0,
+            "abc",
+            total,
+            Some(info),
+            None,
+            STALL,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), sample(700_003));
+        assert_eq!(dir.names(), ["abc"]);
+    }
+
+    #[tokio::test]
+    async fn damaged_whole_partial_is_worth_another_try() {
+        let dir = TestDir::new();
+        let (mut ciphertext, info) = encrypt(&sample(100_000));
+        ciphertext[70_000] ^= 1;
+
+        // Everything arrived, an earlier fetch says, and it is not what
+        // the sender encrypted.
+        std::fs::write(dir.0.join(RESUME_NAMES[0]), &ciphertext).unwrap();
+        let meta = ResumeMeta {
+            total: Some(ciphertext.len() as u64),
+            ..Default::default()
+        };
+        std::fs::write(
+            dir.0.join(RESUME_NAMES[1]),
+            serde_json::to_vec(&meta).unwrap(),
+        )
+        .unwrap();
+
+        let error = resume_stream_to_file(
+            |_| stream::empty::<Result<Vec<u8>, String>>(),
+            &dir.0,
+            "abc",
+            None,
+            Some(info),
+            None,
+            STALL,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            matches!(error, MediaExportError::Unreachable(_)),
+            "{error:?}"
+        );
+        assert!(dir.names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn hash_mismatch_in_one_piece_is_final() {
+        let dir = TestDir::new();
+        let (mut ciphertext, info) = encrypt(&sample(100_000));
+        ciphertext[70_000] ^= 1;
+
+        // From a homeserver that serves ranges, but in one fetch from
+        // byte zero: there is nothing a second try would do differently.
+        let error = resume_stream_to_file(
+            |offset| {
+                assert_eq!(offset, 0);
+                pieces(&ciphertext, 8_192)
+            },
+            &dir.0,
+            "abc",
+            Some(ciphertext.len() as u64),
             Some(info),
             None,
             STALL,
@@ -2412,6 +2733,301 @@ mod tests {
 
         assert!(matches!(error, MediaExportError::Gone(_)), "{error:?}");
         assert!(dir.names().is_empty());
+    }
+
+    /// A file that takes what it is given and says so, except for one
+    /// write, the way a [`tokio::fs::File`] reports the failure of the
+    /// write before.
+    struct FlakyFile {
+        /// Which call of `poll_write` fails, counted from one.
+        fails_on: usize,
+        /// The sizes of what the calls so far were given.
+        calls: Arc<Mutex<Vec<usize>>>,
+    }
+
+    impl tokio::io::AsyncWrite for FlakyFile {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(buf.len());
+
+            std::task::Poll::Ready(if calls.len() == self.fails_on {
+                Err(std::io::Error::other("no space left on device"))
+            } else {
+                Ok(buf.len())
+            })
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_written_after_a_write_failed() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let file = FlakyFile {
+            fails_on: 2,
+            calls: calls.clone(),
+        };
+        let mut meter = ProgressMeter::new(None);
+
+        // Pieces smaller than the buffer, so that the write that fails is
+        // of gathered pieces and leaves others gathered behind it.
+        let result = write_body(
+            pieces(&sample(800_000), 100_000),
+            file,
+            &mut meter,
+            &|_| {},
+            STALL,
+        )
+        .await;
+
+        assert!(matches!(result, Err(BodyError::Local(_))));
+        // The write that failed was the last thing the file was asked
+        // for. A flush here would be a third call, of the pieces that came
+        // after the ones that may or may not be on the disk.
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+    }
+
+    #[tokio::test]
+    async fn failed_body_is_still_flushed() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let file = FlakyFile {
+            fails_on: usize::MAX,
+            calls: calls.clone(),
+        };
+        let mut meter = ProgressMeter::new(None);
+
+        let result = write_body(
+            cut_short(&sample(100_000), 50_000),
+            file,
+            &mut meter,
+            &|_| {},
+            STALL,
+        )
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(BodyError::Network(MediaExportError::Unreachable(_)))
+        ));
+        // Less than one buffer arrived, so only a flush can have written.
+        assert_eq!(calls.lock().unwrap().iter().sum::<usize>(), 50_000);
+    }
+
+    #[tokio::test]
+    async fn failed_write_discards_what_was_kept() {
+        let dir = TestDir::new();
+        let data = sample(700_003);
+        let path = dir.0.join(RESUME_NAMES[0]);
+        let meta_path = dir.0.join(RESUME_NAMES[1]);
+        let meta = ResumeMeta {
+            total: Some(data.len() as u64),
+            ..Default::default()
+        };
+
+        // What an earlier fetch left, and a handle on it that cannot be
+        // written through: every write of this fetch fails.
+        std::fs::write(&path, &data[..300_001]).unwrap();
+        std::fs::write(&meta_path, serde_json::to_vec(&meta).unwrap()).unwrap();
+        assert!(claimed_partials().insert(path.clone()));
+        let partial = ResumablePartial {
+            lock: Some(std::fs::File::open(&path).unwrap()),
+            path,
+            meta_path,
+            resumable: true,
+            fate: PartialFate::Keep,
+        };
+        let answer = StreamedAnswer {
+            chunks: pieces(&data[300_001..], 4_099),
+            offset: 300_001,
+            meta,
+            resumable: true,
+        };
+
+        let error = write_answer_to_file(answer, partial, &dir.0, "abc", None, None, STALL)
+            .await
+            .unwrap_err();
+
+        // Worth another try, which must start from nothing: what the file
+        // holds after a write that failed is anybody's guess.
+        assert!(
+            matches!(error, MediaExportError::Unreachable(_)),
+            "{error:?}"
+        );
+        assert!(dir.names().is_empty(), "{:?}", dir.names());
+    }
+
+    /// A request for the file at `uri`, encrypted as `info` says when it
+    /// is given.
+    fn file_request(uri: &str, info: Option<&MediaEncryptionInfo>) -> MediaRequestParameters {
+        let source = match info {
+            None => MediaSource::Plain(uri.into()),
+            Some(info) => {
+                let mut file = serde_json::to_value(info).unwrap();
+                file["url"] = uri.into();
+                MediaSource::Encrypted(serde_json::from_value(file).unwrap())
+            }
+        };
+
+        MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        }
+    }
+
+    #[test]
+    fn plain_and_encrypted_requests_do_not_share_a_file() {
+        use matrix_sdk::media::UniqueKey;
+
+        let uri = "mxc://example.org/AbCdEf123";
+        let (_, info) = encrypt(&sample(100));
+        let (_, other_info) = encrypt(&sample(100));
+
+        let plain = file_request(uri, None);
+        let encrypted = file_request(uri, Some(&info));
+        let other = file_request(uri, Some(&other_info));
+        // The SDK cannot tell them apart, which is the whole trouble.
+        assert_eq!(plain.unique_key(), encrypted.unique_key());
+
+        let names = [
+            media_file_name(&plain),
+            media_file_name(&encrypted),
+            media_file_name(&other),
+        ];
+        assert_ne!(names[0], names[1]);
+        assert_ne!(names[0], names[2]);
+        assert_ne!(names[1], names[2]);
+
+        // The same request always has the same name.
+        assert_eq!(media_file_name(&file_request(uri, Some(&info))), names[1]);
+
+        // None is the name an earlier build used for either, and none can
+        // be taken for a partial file or an export.
+        let old_name = "mxc___example_org_AbCdEf123_file";
+        for name in &names {
+            assert!(name.starts_with(old_name), "{name}");
+            assert_ne!(name, old_name);
+            assert!(
+                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "{name}"
+            );
+        }
+
+        // An avatar is found where it always was.
+        let thumbnail = MediaRequestParameters {
+            source: MediaSource::Plain(uri.into()),
+            format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(
+                UInt::from(64_u32),
+                UInt::from(64_u32),
+            )),
+        };
+        let sanitized: String = thumbnail
+            .unique_key()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        assert_eq!(media_file_name(&thumbnail), sanitized);
+    }
+
+    #[test]
+    fn every_export_has_a_name_of_its_own() {
+        let first = Destination::Export.final_name("abc");
+        let second = Destination::Export.final_name("abc");
+
+        assert_ne!(first, second);
+        for name in [&first, &second] {
+            assert!(name.starts_with(&format!("abc{EXPORT_MARKER}")), "{name}");
+            assert!(!name.contains(PARTIAL_MARKER), "{name}");
+        }
+
+        // The cache has one name for one media: that is how it is found.
+        assert_eq!(Destination::Cache.final_name("abc"), "abc");
+    }
+
+    #[tokio::test]
+    async fn two_exports_of_the_same_media_do_not_share_a_file() {
+        let dir = TestDir::new();
+        let data = sample(300_000);
+
+        // What `fetch_streamed()` does for an export, twice at once: the
+        // partial file is named after the media, the finished file is not.
+        let export = |data: Vec<u8>| {
+            let dir = dir.0.clone();
+            async move {
+                let partial = ResumablePartial::claim(&dir, "abc").unwrap();
+                let answer = StreamedAnswer {
+                    chunks: pieces(&data, 4_099),
+                    offset: 0,
+                    meta: ResumeMeta {
+                        total: Some(data.len() as u64),
+                        ..Default::default()
+                    },
+                    resumable: true,
+                };
+                let final_name = Destination::Export.final_name("abc");
+
+                write_answer_to_file(answer, partial, &dir, &final_name, None, None, STALL).await
+            }
+        };
+        let (first, second) = tokio::join!(export(data.clone()), export(data.clone()));
+        let (first, second) = (first.unwrap(), second.unwrap());
+
+        assert_ne!(first, second);
+        assert_eq!(dir.names().len(), 2, "{:?}", dir.names());
+
+        // The one who is done first removes their file, as a save does,
+        // and the other's is still there to copy.
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(std::fs::read(&second).unwrap(), data);
+    }
+
+    #[test]
+    fn exports_nobody_took_are_swept_by_age() {
+        let dir = TestDir::new();
+        // One of this build, one of an earlier build, and the partial
+        // files of a fetch and of a decryption, which are not its to judge.
+        std::fs::write(dir.0.join(format!("abc{EXPORT_MARKER}1-2")), b"whole").unwrap();
+        std::fs::write(dir.0.join("def"), b"whole").unwrap();
+        kept_partial(&dir, "ghi", 4);
+        std::fs::write(
+            dir.0
+                .join(format!("abc{EXPORT_MARKER}1-3{PARTIAL_MARKER}1-4")),
+            b"half",
+        )
+        .unwrap();
+
+        // Too young not to be in somebody's hands.
+        assert_eq!(tidy_exports(&dir.0, STALE_PARTIAL_AGE), 0);
+        assert_eq!(dir.names().len(), 5);
+
+        assert_eq!(tidy_exports(&dir.0, Duration::ZERO), 2);
+        assert_eq!(
+            dir.names(),
+            [
+                "abc.export-1-3.partial-1-4",
+                "ghi.partial-resume",
+                "ghi.partial-resume.meta"
+            ]
+        );
+
+        // A directory that is not there is not an error.
+        assert_eq!(tidy_exports(&dir.0.join("missing"), Duration::ZERO), 0);
     }
 
     #[tokio::test]
@@ -2931,9 +3547,7 @@ mod tests {
         reason = "one session, so one test: the steps share the login"
     )]
     async fn streamed_fetch_against_a_homeserver() {
-        use matrix_sdk::{
-            SessionMeta, SessionTokens, authentication::matrix::MatrixSession, media::UniqueKey,
-        };
+        use matrix_sdk::{SessionMeta, SessionTokens, authentication::matrix::MatrixSession};
         use sha2::{Digest, Sha256};
 
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
@@ -2965,12 +3579,10 @@ mod tests {
             format: MediaFormat::File,
         };
         let cache_path = |request: &MediaRequestParameters| {
-            let file_name: String = request
-                .unique_key()
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                .collect();
-            DataType::Cache.dir_path().join("media").join(file_name)
+            DataType::Cache
+                .dir_path()
+                .join("media")
+                .join(media_file_name(request))
         };
         let partials = |path: &Path| {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -3221,7 +3833,14 @@ mod tests {
 
         match (var("COMMUNE_TEST_EXPECT").as_str(), fetched) {
             ("ok", Ok(path)) => {
-                assert_eq!(path, dir.join(&file_name));
+                if export {
+                    // A file of this export's own, and nothing else.
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    assert!(name.starts_with(&format!("{file_name}{EXPORT_MARKER}")));
+                    assert_eq!(path.parent(), Some(dir.as_path()));
+                } else {
+                    assert_eq!(path, dir.join(&file_name));
+                }
                 assert_eq!(beside().len(), 1);
                 // A piece at a time, so that the memory this process is
                 // seen to take is the fetch's and not the check's.

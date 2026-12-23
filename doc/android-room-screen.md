@@ -546,7 +546,9 @@ the file is hard-linked (copied where that fails) to
 `cache/shared/<key>/<its own name>` and served by the existing `updates`
 `FileProvider`, which gained a third `cache-path`, `shared/`. The media cache
 itself is not exposed. What is there for more than a day is removed the next
-time something is offered.
+time something is offered. The name is made one path segment and cut to 200
+bytes of UTF-8 — bytes, because that is what a file system counts and a name
+in Chinese has three to a character — keeping the extension (`safeName`).
 
 The media grid under Room Details draws small copies too
 (`get_history_media_preview`, 360) where it used to fetch every original to

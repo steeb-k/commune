@@ -111,15 +111,76 @@ object MediaFiles {
         }
     }
 
+    /// How many bytes a shared file's name may take. A file system allows
+    /// 255 for one name, in bytes and not in characters, and the name is
+    /// UTF-8 there: a character of Chinese or Japanese is three of them.
+    /// The rest is left for whatever a receiver appends to it.
+    private const val MAX_NAME_BYTES = 200
+
+    /// The longest ending after the last dot that is still taken for an
+    /// extension, and kept when the name is cut.
+    private const val MAX_EXTENSION_BYTES = 16
+
     /// The name as a single path segment, whatever the sender called it.
-    private fun safeName(name: String): String {
+    internal fun safeName(name: String): String {
         val cleaned = name
             .map { if (it == '/' || it == '\\' || it.code < 0x20) '_' else it }
             .joinToString("")
             .trim()
             .trimStart('.')
-            .takeLast(120)
-        return cleaned.ifBlank { "commune-media" }
+        return fitToBytes(cleaned, MAX_NAME_BYTES).ifBlank { "commune-media" }
+    }
+
+    /// `name` cut to at most `limit` bytes of UTF-8. What goes is the end of
+    /// what stands before the extension: the extension is what the receiver
+    /// tells the kind of file by.
+    internal fun fitToBytes(name: String, limit: Int): String {
+        if (utf8Size(name) <= limit) return name
+
+        val dot = name.lastIndexOf('.')
+        val extension = if (dot > 0) name.substring(dot) else ""
+        // An ending that long is a part of the name, not an extension.
+        val kept = if (utf8Size(extension) <= minOf(MAX_EXTENSION_BYTES, limit / 2)) extension else ""
+        val stem = if (kept.isEmpty()) name else name.substring(0, dot)
+
+        return takeBytes(stem, limit - utf8Size(kept)).trimEnd() + kept
+    }
+
+    /// How many bytes one code point takes in UTF-8. A surrogate without
+    /// its other half counts as three, which is never too few.
+    private fun utf8Size(codePoint: Int): Int = when {
+        codePoint < 0x80 -> 1
+        codePoint < 0x800 -> 2
+        codePoint < 0x10000 -> 3
+        else -> 4
+    }
+
+    /// How many bytes `text` takes in UTF-8, at most.
+    private fun utf8Size(text: String): Int {
+        var bytes = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            bytes += utf8Size(codePoint)
+            index += Character.charCount(codePoint)
+        }
+        return bytes
+    }
+
+    /// The longest beginning of `text` that takes no more than `limit`
+    /// bytes of UTF-8 and ends between two code points, so that no
+    /// character — an emoji is two `Char`s — is cut in half.
+    private fun takeBytes(text: String, limit: Int): String {
+        var bytes = 0
+        var end = 0
+        while (end < text.length) {
+            val codePoint = text.codePointAt(end)
+            val size = utf8Size(codePoint)
+            if (bytes + size > limit) break
+            bytes += size
+            end += Character.charCount(codePoint)
+        }
+        return text.substring(0, end)
     }
 
     /// A size in bytes as a person reads it.
