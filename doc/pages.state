@@ -4,11 +4,11 @@
 # Written by hooks/doc-freshness --fix and --published. The commit line
 # is how the hook tells a moving marker from a hash the prose cites on
 # purpose: it only ever rewrites the hash it last wrote.
-commit 5f5fecbb
-count 4029
-sha256 23d242e81ba6c045c557b897c165926d2075ecb566b18dbb15566dcae62d1f92 doc/client-comparison.html
-sha256 e432e6806d18d65c2293425fa35569ca19aeee1c0f6e94d67fb51c0d790534e4 doc/spec-gaps.html
-sha256 db0544a43e520aa0b2b6eabb3fc4ea37e49e58088229ea1791338703628e5c93 doc/upstream-defects.html
+commit b51a03e9
+count 4043
+sha256 467a0f2095603bd9f2456630b27ff7596e04e28d7908af186c497f4fc6fc3872 doc/client-comparison.html
+sha256 0f6b58eb299af8cfd6215ff1e22a827077f405102f84aa3b1455bf8a978dd1f3 doc/spec-gaps.html
+sha256 2387318f1a4fe244707561135f95da26bfbd2cb3bf0b8426ca21d57717768bce doc/upstream-defects.html
 sha256 1108c49e91929bd3b19ab4901ec94e771edff94f8fd97211c04d103e813eff53 doc/eyeball-run.html
 sha256 678ab4fb4dbc7ca245a44533c3f48712409e6690cb5092a3bd6ee399317eec27 doc/eyeball-android-run.html
 sha256 3d9b3ccd64f4ed8fc1fc64a4c8ebeadf2973e3808bd1b56d1a584ff8b6024a93 doc/eyeball-track3-run.html
