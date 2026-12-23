@@ -42,6 +42,19 @@ class SyncService : Service() {
         return START_STICKY
     }
 
+    /// Android 15 gives a `dataSync` foreground service about six hours in
+    /// any twenty-four while the application stays in the background, and
+    /// then calls this; a service still running a few seconds later is
+    /// failed by the system, which takes the process with it. Stopping is
+    /// all there is to do here. Background sync is then off until the
+    /// application is next opened (doc/android-notifications.md, "The six
+    /// hours").
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        android.util.Log.w("SyncService", "foreground time limit reached, stopping")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     companion object {
         private const val CHANNEL_ID = "sync"
         private const val ONGOING_ID = 1

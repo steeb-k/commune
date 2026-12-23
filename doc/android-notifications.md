@@ -760,3 +760,62 @@ accounts (the application could not be cut off from the server on the
 emulator — the sync won every race, so the stand-in was never what went
 up); the pusher of an account whose session fails to restore, which a
 replaced endpoint's clean-up cannot reach.
+
+## From the review of 22 December 2026
+
+An independent read of the notification code after the multi-account work.
+What it found and what was done:
+
+* **A zero count from before the push took the push's notification down.**
+  `Notifier.update()` reads a count of zero as "read on every device" and
+  cancels. A room-list snapshot older than the pushed message also says
+  zero, and in a process a push started the first snapshot is exactly that:
+  restored from the store, a second or three after the stand-in went up. The
+  message then waited for a sync, which is to say for the phone to be picked
+  up. `predatesAnnounced()` now leaves the notification alone when the
+  room's latest event is not one that was announced and is stamped before
+  the newest that was, for ten minutes at most. Not run: it needs a real
+  push into a stopped process.
+* **A fast clock muted a room.** `claim()` refuses anything stamped more than
+  a minute before the newest announced message, and kept the newest as the
+  maximum seen, so one message stamped five minutes ahead silenced five
+  minutes of honest ones. The stored time is now never later than the
+  phone's own. A phone whose own clock runs a minute fast still has the
+  problem with its stand-ins.
+* **The quiet minute was only a minute.** A first sync slower than that, or
+  an encrypted room whose old messages become readable when the session is
+  verified, announced the backlog after all. The login time is kept, and
+  `beforeLogin()` records without announcing anything stamped before it.
+  The minute now starts only from `beginSettling()`, which a login calls;
+  it used to start for any account the bookkeeping had no entry for, which
+  on an upgrade was an account with every room read.
+* **A failed logout was taken for a logout.** `logout()` swallowed the error
+  and went to the Welcome page with the session still syncing and notifying
+  behind it. It now says "Could not log out" and stays, and the distributor
+  is disconnected only after the logout has succeeded. Logging out with no
+  connection is therefore not possible, as on the desktop.
+* **Action intents told apart by a hash alone** now carry the account and
+  room as data.
+
+### The six hours
+
+`SyncService` is a `dataSync` foreground service, and from Android 15 the
+system allows one about six hours in twenty-four while the application is
+in the background, then calls `onTimeout()` and fails a service that is
+still running a few seconds later. There was no override. There is one now
+and it stops the service, so the process is not killed for it — but
+**background sync then stops until the application is opened again.** This
+is from the platform's documentation as the reviewer remembered it, not
+from a run, and it is the likeliest explanation on the list for
+notifications that arrive only when the phone is picked up in
+background-sync mode. The fix is a decision: another service type, or
+UnifiedPush as the only supported way to be told while closed.
+
+### Left as found
+
+A push for a room the session does not know yet posts its stand-in at six
+seconds and withdraws it at eight. A Connect that registers one account's
+pusher and fails the other's leaves the first behind. `update()` asks the
+system for the active notifications several times per unread room, on the
+main thread. The `Push` service is exported and need not be. The pusher's
+data carries the user ID through the push gateway.

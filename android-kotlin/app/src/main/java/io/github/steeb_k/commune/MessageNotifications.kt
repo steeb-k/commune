@@ -117,6 +117,19 @@ internal fun roomNotificationId(roomId: String): Int = roomId.hashCode()
 /// has to be in what it does compare.
 private fun requestCode(account: String, roomId: String): Int = "$account|$roomId".hashCode()
 
+/// What makes one room's action intents different from another's to the
+/// system, beyond the request code: that is a 32-bit hash, and two rooms
+/// that shared one would share a pending intent, so that the older
+/// notification's Reply went to the newer room. The receivers are named
+/// explicitly and never read it.
+private fun roomIntentData(account: String, roomId: String): android.net.Uri =
+    android.net.Uri.Builder()
+        .scheme("commune-notification")
+        .authority("room")
+        .appendPath(account)
+        .appendPath(roomId)
+        .build()
+
 private fun activeRoomNotification(
     manager: NotificationManager,
     account: String,
@@ -236,17 +249,25 @@ internal object AnnouncedMessages {
 
     fun settling(context: Context, account: String): Boolean {
         if (account.isEmpty()) return false
-        val prefs = prefs(context)
-        val sinceKey = "$account||since"
-        val since = prefs.getLong(sinceKey, -1L)
-        val now = System.currentTimeMillis()
-        if (since < 0) {
-            val known = prefs.all.keys.any { it.startsWith("$account|") }
-            prefs.edit().putLong(sinceKey, if (known) 0L else now).apply()
-            return !known
-        }
-        return now - since < 60_000
+        val since = prefs(context).getLong("$account||since", 0L)
+        return System.currentTimeMillis() - since < 60_000
     }
+
+    /// Whether something stamped with the given time is the account's
+    /// backlog from before it was signed in to on this device, which is
+    /// never news however late it turns up: a first sync that takes longer
+    /// than the quiet minute, or an encrypted room whose old messages only
+    /// become readable once the session is verified. Zero is no time at
+    /// all, and decides nothing.
+    fun beforeLogin(context: Context, account: String, timestamp: Long): Boolean {
+        if (account.isEmpty() || timestamp <= 0L) return false
+        val since = prefs(context).getLong("$account||since", 0L)
+        return since > 0L && timestamp < since - SKEW_MS
+    }
+
+    /// When the newest message announced for the room was sent, or zero.
+    fun newest(context: Context, account: String, roomId: String): Long =
+        prefs(context).getLong(key(account, roomId, "ts"), 0L)
 
     @Volatile
     private var lastAccount: String? = null
@@ -293,7 +314,14 @@ internal object AnnouncedMessages {
             .orEmpty()
         if (eventId in ids || timestamp < newest - SKEW_MS) return false
         prefs.edit()
-            .putLong(key(account, roomId, "ts"), maxOf(newest, timestamp))
+            // Never later than now: a homeserver whose clock runs fast, or
+            // one that stamps the future on purpose, would otherwise raise
+            // the bar above every honest message that follows and mute the
+            // room for as long as it stayed unread.
+            .putLong(
+                key(account, roomId, "ts"),
+                maxOf(newest, minOf(timestamp, System.currentTimeMillis())),
+            )
             .putString(key(account, roomId, "ids"), (ids + eventId).takeLast(MAX_IDS).joinToString("\n"))
             .apply()
         true
@@ -429,7 +457,8 @@ internal fun postRoomMessage(
         Intent(context, MarkReadReceiver::class.java)
             .putExtra("room_id", roomId)
             .putExtra("account", account)
-            .setAction(MarkReadReceiver.ACTION),
+            .setAction(MarkReadReceiver.ACTION)
+                .setData(roomIntentData(account, roomId)),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -469,7 +498,8 @@ internal fun postRoomMessage(
                 .putExtra("room_id", roomId)
                 .putExtra("account", account)
                 .putExtra("room_name", roomName)
-                .setAction(ReplyReceiver.ACTION),
+                .setAction(ReplyReceiver.ACTION)
+                .setData(roomIntentData(account, roomId)),
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         builder.addAction(

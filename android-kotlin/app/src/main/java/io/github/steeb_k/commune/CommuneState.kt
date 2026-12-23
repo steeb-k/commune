@@ -2468,14 +2468,25 @@ class CommuneState(context: Context) {
                     } catch (_: Exception) {
                     }
                 }
-                // The distributor's registration is the device's, and
-                // another account still signed in goes on using it.
-                if (!others && pushMode == PushManager.MODE_UNIFIEDPUSH) {
-                    PushManager.disconnect(appContext)
-                }
                 try {
                     app.logout()
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    // The session is still here: the core keeps one whose
+                    // logout the homeserver did not answer. Going to the
+                    // Welcome page regardless left it syncing and
+                    // notifying behind a page that said nobody was signed
+                    // in, and signed in again at the next start.
+                    val why = failure.message?.removePrefix("msg=") ?: "no answer from the homeserver"
+                    main.post { toast("Could not log out: $why") }
+                    PushManager.reconcile(appContext, force = true)
+                    return@runBlocking
+                }
+                // The distributor's registration is the device's, and
+                // another account still signed in goes on using it. After
+                // the logout, which may fail and leave everything as it
+                // was.
+                if (!others && pushMode == PushManager.MODE_UNIFIEDPUSH) {
+                    PushManager.disconnect(appContext)
                 }
                 val next = remainingSession(gone)
                 main.post { leftSession(next) }

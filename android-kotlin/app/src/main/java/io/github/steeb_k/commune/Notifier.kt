@@ -150,9 +150,34 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 }
                 continue
             }
+            if (count == 0L && room.roomId != visibleRoomId && room.roomId != callRoomId &&
+                id in shown && predatesAnnounced(account, room)
+            ) {
+                // A zero from before the message the shade is showing: the
+                // push announced it and the sync has not caught up. Taking
+                // it for "read everywhere" removed the notification a
+                // push had just posted, in a process the push itself
+                // started, and the message waited for the phone to be
+                // picked up.
+                continue
+            }
             if (count == 0L || room.roomId == visibleRoomId || room.roomId == callRoomId) {
                 val had = AnnouncedMessages.forget(context, account, room.roomId)
                 if (had || id in shown) manager.cancel(account, id)
+                continue
+            }
+            // The account's backlog from before it was signed in to here,
+            // turning up after the quiet minute: recorded, not announced.
+            if (AnnouncedMessages.beforeLogin(
+                    context, account, room.latestEventTimestamp.toLong(),
+                )
+            ) {
+                room.latestEventId?.let {
+                    AnnouncedMessages.claim(
+                        context, account, room.roomId, it, room.latestEventTimestamp.toLong(),
+                    )
+                }
+                AnnouncedMessages.setKnown(context, account, room.roomId, count)
                 continue
             }
 
@@ -231,6 +256,23 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 }
             }
         }
+    }
+
+    /// Whether the room as the list has it is older than what was last
+    /// announced for it: its latest event is not one that was announced,
+    /// and is stamped before the newest that was. Bounded at ten minutes
+    /// from that message, so a room whose list entry never names a latest
+    /// event cannot keep a notification up for good after it was read on
+    /// another device.
+    private fun predatesAnnounced(account: String, room: FfiRoom): Boolean {
+        val newest = AnnouncedMessages.newest(context, account, room.roomId)
+        if (newest == 0L) return false
+        val latest = room.latestEventId
+        if (latest != null && AnnouncedMessages.announced(context, account, room.roomId, latest)) {
+            return false
+        }
+        if (room.latestEventTimestamp.toLong() >= newest) return false
+        return System.currentTimeMillis() - newest < 600_000
     }
 
     /// `replacing` is the event whose payload stand-in these words take the
