@@ -987,6 +987,10 @@ external fun uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_clear_thread_listener(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_clear_typing_listener(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_confirm_verification(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_connection_state(
@@ -1480,6 +1484,10 @@ external fun uniffi_commune_core_fn_method_coreapp_clear_member_list_listener(`p
 external fun uniffi_commune_core_fn_method_coreapp_clear_pinned_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_commune_core_fn_method_coreapp_clear_thread_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_commune_core_fn_method_coreapp_clear_timeline_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_commune_core_fn_method_coreapp_clear_typing_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_commune_core_fn_method_coreapp_confirm_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
 ): Long
@@ -2174,6 +2182,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_clear_thread_listener() != 18100.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener() != 44090.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_typing_listener() != 41352.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_confirm_verification() != 49493.toShort()) {
@@ -4560,6 +4574,20 @@ public interface CoreAppInterface {
     fun `clearThreadListener`()
     
     /**
+     * Stop feeding the timeline listener: the room was closed, or its
+     * account is no longer the one on screen. Until this existed the task
+     * went on converting the whole item list on every update of the room
+     * last opened, and kept its session and room alive.
+     */
+    fun `clearTimelineListener`()
+    
+    /**
+     * Stop feeding the typing listener, as
+     * [`Self::clear_timeline_listener()`] does the timeline's.
+     */
+    fun `clearTypingListener`()
+    
+    /**
      * Confirm that the emojis matched.
      */
     suspend fun `confirmVerification`(`flowId`: kotlin.String)
@@ -6319,6 +6347,40 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_clear_thread_listener(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Stop feeding the timeline listener: the room was closed, or its
+     * account is no longer the one on screen. Until this existed the task
+     * went on converting the whole item list on every update of the room
+     * last opened, and kept its session and room alive.
+     */override fun `clearTimelineListener`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_clear_timeline_listener(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Stop feeding the typing listener, as
+     * [`Self::clear_timeline_listener()`] does the timeline's.
+     */override fun `clearTypingListener`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_clear_typing_listener(
         it,
         _status)
 }

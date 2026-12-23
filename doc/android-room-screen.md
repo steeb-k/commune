@@ -847,3 +847,52 @@ Nothing upstream has. The facade additions are one block ahead of the
 fields on `FfiEventKind::Media` and `upload_progress` on the event item.
 `Timeline::send_voice` takes the waveform and `send_attachment_with` the
 caption; `send_attachment` is `send_attachment_captioned` with none.
+
+## From the review of 22 December 2026
+
+Eight findings of an independent read of the timeline and account code, all
+confirmed against the sources. None of it has been run on a device: the
+changes compile, the Rust tests pass, and that is all.
+
+* **The room list's forwarders end with their listener.** `watch_room()`
+  spawns eight tasks a room, and each one noticed that the listener was gone
+  only when its own subscriber next fired. Every arming of the room-list
+  listener — start, login, account switch — and every account's pump for the
+  notifier left a set behind, and after a logout the latest-event watcher, which
+  owns the SDK's room, kept that account's client and store alive. Each now
+  selects on `notify_tx.closed()` as well, and so does the task that watches the
+  list for new rooms.
+* **`clear_timeline_listener()` and `clear_typing_listener()` exist.**
+  `closeRoom()` calls both, which covers an account switch (it closes the room
+  first) and a logout with another account left; `leftSession()` calls them for
+  the last account. `openRoom()` arms both as before. `finishLogin()` does not
+  clear them: adding an account does not close a room.
+* **A pagination's outcome is its own.** `paginate_backwards()` and
+  `paginate_forwards()` of the core's timeline return whether the request
+  succeeded, and `FfiPagination::Failed` is built from that rather than from the
+  timeline's state, which both directions of a focused timeline write.
+* **A timeline's category watch ends when the timeline is dropped**, rather than
+  at the room's next change of category.
+* **Canceling a jump always frees the core's focused timeline.** A fetch that
+  finished in the core as it was canceled here threw `CancellationException`
+  past the cleanup, and `closeFocus()` returned before
+  `clearFocusedListener()` when nothing was on screen. The cancellation now
+  posts the cleanup itself, `closeFocus()` clears the core's slot first, and a
+  failed fetch clears it too.
+* **A room-list delivery says which arming it is from.** `roomListListener()`
+  makes a fresh listener for every arming, numbered from `roomListArming`, and
+  one that is no longer current is dropped on the main thread. The pinned list
+  got `pinnedVisit`, the guard `threadVisit` is for a thread.
+* **The pause after a failed page lasts its five seconds.** `olderBackingOff`
+  keeps a timeline update from clearing `olderExhausted` meanwhile; only the
+  timer, or leaving the room, ends it.
+* **A mention is a whole name.** `composer_chunks()` found `@Name` by searching
+  the text, so `@Alex` and `bob@Al.example` both mentioned somebody called Al.
+  `is_whole_mention()` now requires that the name is not followed by a letter or
+  a digit, and that the `@` does not follow one, nor `.`, `_`, `-` or `+` — the
+  characters an address's local part ends in. So `...@Al` is no longer a
+  mention either; a space before the `@` is what the completion writes. Two
+  members under one name: the first given, as before. A member with an empty
+  name is skipped rather than found at every `@`. The Kotlin side still chooses
+  candidates with `contains`, which is only a filter: the core decides. The test
+  is `a_mention_is_a_whole_name_and_not_part_of_a_word_or_an_address`.

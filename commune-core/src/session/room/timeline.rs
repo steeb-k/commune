@@ -214,6 +214,8 @@ pub enum TimelineFocusKind {
 
 #[derive(Debug)]
 struct TimelineInner {
+    /// The task of [`Timeline::watch_category()`], ended with the timeline.
+    category_watch: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
     /// The room API of the SDK.
     matrix_room: matrix_sdk::room::Room,
     /// The session the room belongs to, for what a reaction records.
@@ -260,6 +262,19 @@ impl TimelineInner {
         }
         if matches!(self.focus, TimelineFocusKind::Event { .. }) {
             self.has_reached_end.set_if_not_eq(false);
+        }
+    }
+}
+
+impl Drop for TimelineInner {
+    fn drop(&mut self) {
+        if let Some(handle) = self
+            .category_watch
+            .get_mut()
+            .expect("mutex is not poisoned")
+            .take()
+        {
+            handle.abort();
         }
     }
 }
@@ -312,6 +327,7 @@ impl Timeline {
 
         Self {
             inner: Arc::new(TimelineInner {
+                category_watch: std::sync::Mutex::new(None),
                 matrix_room,
                 focus,
                 id_prefix,
@@ -343,16 +359,32 @@ impl Timeline {
             .store(current == RoomCategory::ServerNotice, Ordering::Relaxed);
 
         let weak = Arc::downgrade(&self.inner);
-        RUNTIME.spawn(async move {
-            while let Some(category) = categories.next().await {
-                let Some(inner) = weak.upgrade() else {
-                    break;
-                };
-                inner
-                    .is_server_notice_room
-                    .store(category == RoomCategory::ServerNotice, Ordering::Relaxed);
-            }
-        });
+        let handle = RUNTIME
+            .spawn(async move {
+                while let Some(category) = categories.next().await {
+                    let Some(inner) = weak.upgrade() else {
+                        break;
+                    };
+                    inner
+                        .is_server_notice_room
+                        .store(category == RoomCategory::ServerNotice, Ordering::Relaxed);
+                }
+            })
+            .abort_handle();
+
+        // The task only looks at its weak reference when the category
+        // changes, which for most rooms is never: a thread, the pinned
+        // events or a focused timeline that was closed left it parked for
+        // as long as the room lived. Dropping the timeline ends it.
+        if let Some(previous) = self
+            .inner
+            .category_watch
+            .lock()
+            .expect("mutex is not poisoned")
+            .replace(handle)
+        {
+            previous.abort();
+        }
     }
 
     /// What this timeline shows.
@@ -605,8 +637,11 @@ impl Timeline {
     /// application loads batches until its caller says stop, which is
     /// [`Self::paginate_backwards_while()`]. A failure puts the timeline in
     /// the error state, which the state observable reports.
-    pub async fn paginate_backwards(&self) {
-        self.paginate_backwards_while(|| false).await;
+    ///
+    /// Returns `false` when the request failed: the state is shared with
+    /// the other direction, so it cannot say which of the two did.
+    pub async fn paginate_backwards(&self) -> bool {
+        self.paginate_backwards_while(|| false).await
     }
 
     /// Load events at the start of the timeline, batch after batch, until
@@ -615,13 +650,17 @@ impl Timeline {
     /// Nothing is loaded when the current state does not allow it. The
     /// timeline is loading at its start for the whole of the walk, not
     /// for each batch of it.
-    pub async fn paginate_backwards_while(&self, mut continue_fn: impl FnMut() -> bool) {
+    ///
+    /// Returns `false` when a request of this walk failed, and `true`
+    /// otherwise, including when nothing was loaded.
+    pub async fn paginate_backwards_while(&self, mut continue_fn: impl FnMut() -> bool) -> bool {
         if !self.can_paginate_backwards() {
-            return;
+            return true;
         }
         let Some(matrix_timeline) = self.matrix_timeline().await else {
-            return;
+            return true;
         };
+        let mut succeeded = true;
 
         let inner = &self.inner;
         inner.is_loading_start.set_if_not_eq(true);
@@ -642,6 +681,7 @@ impl Timeline {
                 Err(paginate_error) => {
                     error!("Could not load timeline: {paginate_error}");
                     inner.state.set_if_not_eq(LoadingState::Error);
+                    succeeded = false;
                     break;
                 }
             }
@@ -655,6 +695,8 @@ impl Timeline {
         if inner.state.get() != LoadingState::Error {
             inner.state.set_if_not_eq(LoadingState::Ready);
         }
+
+        succeeded
     }
 
     /// Whether more events can be loaded at the end of the timeline with
@@ -673,21 +715,25 @@ impl Timeline {
     /// Load one batch of events at the end of the timeline, if the current
     /// state allows it; what [`Self::paginate_backwards()`] is to the
     /// start.
-    pub async fn paginate_forwards(&self) {
-        self.paginate_forwards_while(|| false).await;
+    pub async fn paginate_forwards(&self) -> bool {
+        self.paginate_forwards_while(|| false).await
     }
 
     /// Load events at the end of the timeline, batch after batch, until
     /// the given function says to stop or the end is reached.
     ///
     /// Nothing is loaded when the current state does not allow it.
-    pub async fn paginate_forwards_while(&self, mut continue_fn: impl FnMut() -> bool) {
+    ///
+    /// Returns `false` when a request of this walk failed, and `true`
+    /// otherwise, including when nothing was loaded.
+    pub async fn paginate_forwards_while(&self, mut continue_fn: impl FnMut() -> bool) -> bool {
         if !self.can_paginate_forwards() {
-            return;
+            return true;
         }
         let Some(matrix_timeline) = self.matrix_timeline().await else {
-            return;
+            return true;
         };
+        let mut succeeded = true;
 
         let inner = &self.inner;
         inner.is_loading_end.set_if_not_eq(true);
@@ -708,6 +754,7 @@ impl Timeline {
                 Err(paginate_error) => {
                     error!("Could not load timeline: {paginate_error}");
                     inner.state.set_if_not_eq(LoadingState::Error);
+                    succeeded = false;
                     break;
                 }
             }
@@ -721,6 +768,8 @@ impl Timeline {
         if inner.state.get() != LoadingState::Error {
             inner.state.set_if_not_eq(LoadingState::Ready);
         }
+
+        succeeded
     }
 
     /// Send the given receipt through this timeline, its type already

@@ -268,9 +268,22 @@ class CommuneState(context: Context) {
         app.setConnectionListener(connectionListener)
     }
 
-    private val roomListListener = object : RoomListListener {
+    /// Which arming of the room-list listener is the current one. A
+    /// delivery says nothing of the account it is about, and one from the
+    /// previous account's task that was already on its way when the
+    /// listener was armed again could land after the new account's first
+    /// list, and show the old account's rooms under the new one.
+    private val roomListArming = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /// A listener for the room list, to arm the core with: a fresh one for
+    /// every arming, which is what lets a late delivery to the last one be
+    /// told from this one's.
+    private fun roomListListener(): RoomListListener = object : RoomListListener {
+        private val arming = roomListArming.incrementAndGet()
+
         override fun onUpdate(rooms: List<FfiRoom>) {
             main.post {
+                if (arming != roomListArming.get()) return@post
                 this@CommuneState.rooms = rooms
                 // The open room rides along with its list entry, so a
                 // category flip (accepted invite) reaches the screen.
@@ -397,7 +410,7 @@ class CommuneState(context: Context) {
         val lastActive = AppPrefs.activeSession(appContext)
         lastActive?.let { app.setActiveSession(it) }
 
-        app.setRoomListListener(roomListListener)
+        app.setRoomListListener(roomListListener())
         app.setAccountRoomsListener(accountRoomsListener)
 
         watchConnection()
@@ -414,7 +427,7 @@ class CommuneState(context: Context) {
                             // session was ready first, which need not be
                             // the chosen one: arm them again now that
                             // every session has been restored.
-                            app.setRoomListListener(roomListListener)
+                            app.setRoomListListener(roomListListener())
                             watchConnection()
                         }
                         // Known as soon as a session is ready, which is
@@ -556,7 +569,7 @@ class CommuneState(context: Context) {
         // left to the once-a-minute pace of the unforced reconciliation.
         PushManager.reconcile(appContext, force = true)
         // The old listener task died with the old session.
-        app.setRoomListListener(roomListListener)
+        app.setRoomListListener(roomListListener())
         watchConnection()
         watchVerifications()
         watchCalls()
@@ -627,7 +640,7 @@ class CommuneState(context: Context) {
         profileAvatarPath = null
         settings = null
         savedScroll.clear()
-        app.setRoomListListener(roomListListener)
+        app.setRoomListListener(roomListListener())
         watchConnection()
         watchVerifications()
         watchCalls()
@@ -894,6 +907,10 @@ class CommuneState(context: Context) {
     var olderExhausted by mutableStateOf(false)
         private set
 
+    /// Whether `olderExhausted` is the pause after a failed request rather
+    /// than the start of the room: only its timer ends that.
+    private var olderBackingOff = false
+
     /// Which opening of a room the request in flight belongs to, so that
     /// one that ends after the room was left changes nothing.
     private var roomVisit = 0
@@ -920,8 +937,12 @@ class CommuneState(context: Context) {
                         // Not again at once: the timeline would ask for
                         // the same page for as long as the top is in view.
                         olderExhausted = true
+                        olderBackingOff = true
                         main.postDelayed({
-                            if (visit == roomVisit) olderExhausted = false
+                            if (visit == roomVisit) {
+                                olderBackingOff = false
+                                olderExhausted = false
+                            }
                         }, 5_000)
                     }
                 }
@@ -958,6 +979,7 @@ class CommuneState(context: Context) {
         roomVisit++
         paginatingOlder = false
         olderExhausted = false
+        olderBackingOff = false
         roomNotifMode = FfiRoomNotificationMode.DEFAULT
         loadRoomNotificationMode()
         timeline = emptyList()
@@ -1012,7 +1034,10 @@ class CommuneState(context: Context) {
                             // The SDK starts a timeline over after a gap
                             // it could not fill, and its start is unknown
                             // again; the start item is how it says so.
-                            if (items.isNotEmpty() &&
+                            // Not during the pause after a failure, which
+                            // every event received would otherwise end,
+                            // each with a request that fails again.
+                            if (!olderBackingOff && items.isNotEmpty() &&
                                 items.first() !is FfiTimelineItem.TimelineStart
                             ) {
                                 olderExhausted = false
@@ -1053,6 +1078,13 @@ class CommuneState(context: Context) {
         openRoom = null
         roomVisit++
         paginatingOlder = false
+        olderBackingOff = false
+        // Nothing shows them now, and the core would go on converting
+        // every update of the room for a listener that drops it — and,
+        // across an account switch or a logout, keep that account's
+        // session alive to do it.
+        app.clearTimelineListener()
+        app.clearTypingListener()
         notifier.visibleRoomId = null
         timeline = emptyList()
         typingUsers = emptyList()
@@ -1366,6 +1398,13 @@ class CommuneState(context: Context) {
                 app.openFocusedTimeline(roomId, eventId, listener)
                 null
             } catch (e: kotlinx.coroutines.CancellationException) {
+                // The call can have finished in the core just as it was
+                // canceled here, and then nothing below runs: let go of
+                // the timeline it opened, unless a newer focus is using
+                // the slot or about to.
+                main.post {
+                    if (focusedEventId == null && !jumpSeeking) app.clearFocusedListener()
+                }
                 throw e
             } catch (e: Exception) {
                 coreMessage(e, "Could not load that message")
@@ -1380,6 +1419,8 @@ class CommuneState(context: Context) {
                 }
                 jumpSeeking = false
                 if (failure != null) {
+                    // Whatever a canceled call before this one left open.
+                    app.clearFocusedListener()
                     toast(failure)
                     return@post
                 }
@@ -1404,13 +1445,16 @@ class CommuneState(context: Context) {
         focusJob = null
         focusVisit++
         jumpSeeking = false
+        // Whether or not this side got as far as showing one: a fetch
+        // canceled as it finished leaves a timeline open in the core that
+        // nothing here knows of.
+        app.clearFocusedListener()
         if (focusedEventId == null) return
         focusedEventId = null
         focusItems = emptyList()
         jumpTarget = null
         paginatingFocusOlder = false
         paginatingFocusNewer = false
-        app.clearFocusedListener()
         clearSelection()
     }
 
@@ -2586,6 +2630,10 @@ class CommuneState(context: Context) {
         appContext.stopService(
             android.content.Intent(appContext, SyncService::class.java)
         )
+        // The last account is gone, and a listener left armed would keep
+        // its session alive behind the login page.
+        app.clearTimelineListener()
+        app.clearTypingListener()
         openRoom = null
         rooms = emptyList()
         ownUserId = null
@@ -3201,8 +3249,15 @@ class CommuneState(context: Context) {
         app.clearMemberListListener()
     }
 
+    /// Which opening of the pinned list a delivery belongs to, as
+    /// `threadVisit` is for a thread: one from the list of the room before
+    /// must not fill this room's.
+    private var pinnedVisit = 0
+
     fun openPinned() {
         val room = openRoom ?: return
+        pinnedVisit++
+        val visit = pinnedVisit
         pinnedOpen = true
         pinnedItems = emptyList()
 
@@ -3211,7 +3266,7 @@ class CommuneState(context: Context) {
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
                     main.post {
-                        if (pinnedOpen) pinnedItems = items
+                        if (pinnedOpen && visit == pinnedVisit) pinnedItems = items
                     }
                 }
             },
@@ -3219,6 +3274,7 @@ class CommuneState(context: Context) {
     }
 
     fun closePinned() {
+        pinnedVisit++
         pinnedOpen = false
         // A sheet armed in the pinned list must not open over the room on
         // the way back, as `closeThread()` already saw to for threads.

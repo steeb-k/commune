@@ -1645,20 +1645,19 @@ async fn timeline_holding(
 /// that leaves it. Only a timeline focused on an event has anything newer
 /// to load; any other is at its end already.
 async fn paginate_one_batch_forwards(timeline: crate::session::Timeline) -> FfiPagination {
-    use crate::utils::LoadingState;
-
     RUNTIME
         .spawn(async move {
             if timeline.matrix_timeline().await.is_none() {
                 return FfiPagination::Failed;
             }
 
-            let was_loading = timeline.is_loading_end();
-            timeline.paginate_forwards().await;
+            // The request's own outcome: the timeline's state is shared
+            // with the other direction, whose failure it would report here.
+            let succeeded = timeline.paginate_forwards().await;
 
             if timeline.has_reached_end() {
                 FfiPagination::ReachedStart
-            } else if !was_loading && timeline.state() == LoadingState::Error {
+            } else if !succeeded {
                 FfiPagination::Failed
             } else {
                 FfiPagination::More
@@ -1671,8 +1670,6 @@ async fn paginate_one_batch_forwards(timeline: crate::session::Timeline) -> FfiP
 /// Load one batch of older events into the given timeline, and say where
 /// that leaves it.
 async fn paginate_one_batch(timeline: crate::session::Timeline) -> FfiPagination {
-    use crate::utils::LoadingState;
-
     // The timeline may still have to be built, which spawns onto the
     // runtime and so has to run on it.
     RUNTIME
@@ -1684,12 +1681,11 @@ async fn paginate_one_batch(timeline: crate::session::Timeline) -> FfiPagination
                 return FfiPagination::Failed;
             }
 
-            let was_loading = timeline.is_loading_start();
-            timeline.paginate_backwards().await;
+            let succeeded = timeline.paginate_backwards().await;
 
             if timeline.has_reached_start() {
                 FfiPagination::ReachedStart
-            } else if !was_loading && timeline.state() == LoadingState::Error {
+            } else if !succeeded {
                 FfiPagination::Failed
             } else {
                 FfiPagination::More
@@ -2489,6 +2485,21 @@ impl CoreApp {
         }
     }
 
+    /// Stop feeding the timeline listener: the room was closed, or its
+    /// account is no longer the one on screen. Until this existed the task
+    /// went on converting the whole item list on every update of the room
+    /// last opened, and kept its session and room alive.
+    pub fn clear_timeline_listener(&self) {
+        if let Some(previous) = self
+            .timeline_listener_handle
+            .lock()
+            .expect("mutex is not poisoned")
+            .take()
+        {
+            previous.abort();
+        }
+    }
+
     /// The current session's settings.
     #[must_use]
     pub fn session_settings(&self) -> Option<FfiSessionSettings> {
@@ -2693,6 +2704,19 @@ impl CoreApp {
             .lock()
             .expect("mutex is not poisoned")
             .replace(handle)
+        {
+            previous.abort();
+        }
+    }
+
+    /// Stop feeding the typing listener, as
+    /// [`Self::clear_timeline_listener()`] does the timeline's.
+    pub fn clear_typing_listener(&self) {
+        if let Some(previous) = self
+            .typing_listener_handle
+            .lock()
+            .expect("mutex is not poisoned")
+            .take()
         {
             previous.abort();
         }
@@ -7072,8 +7096,14 @@ fn composer_chunks(
         let Ok(user_id) = ruma::UserId::parse(&mention.user_id) else {
             continue;
         };
+        if mention.display_name.is_empty() {
+            continue;
+        }
         let at_name = format!("@{}", mention.display_name);
         for (start, _) in body.match_indices(&at_name) {
+            if !is_whole_mention(body, start, start + at_name.len()) {
+                continue;
+            }
             pills.push((
                 start,
                 start + at_name.len(),
@@ -7127,6 +7157,24 @@ fn composer_chunks(
     }
 
     chunks
+}
+
+/// Whether the `@Name` found at the given range of the text stands there
+/// as a whole word, and so is a mention rather than part of something
+/// else.
+///
+/// The name is found by searching the text for it, and a search alone took
+/// `@Alex` for a mention of somebody called Al, and the `@Al` of
+/// `bob@Al.example` for one too — each a pill, an `m.mentions` entry and a
+/// ping for a person nobody named. So the name must end where the word
+/// does, and the `@` must not continue a word or the local part of an
+/// address.
+fn is_whole_mention(body: &str, start: usize, end: usize) -> bool {
+    let before = body[..start].chars().next_back();
+    let after = body[end..].chars().next();
+
+    !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+        && !after.is_some_and(char::is_alphanumeric)
 }
 
 /// Whether our own user may send the given state event in the room.
@@ -8623,7 +8671,15 @@ async fn push_room_updates(session: &Session, listener: Arc<dyn RoomListListener
 
         let notify_tx = notify_tx.clone();
         RUNTIME.spawn(async move {
-            while let Some(diff) = stream.next().await {
+            loop {
+                let diff = tokio::select! {
+                    () = notify_tx.closed() => break,
+                    diff = stream.next() => diff,
+                };
+                let Some(diff) = diff else {
+                    break;
+                };
+
                 for room in diff_added_rooms(&diff) {
                     watch_room(&room, &notify_tx);
                 }
@@ -8673,9 +8729,17 @@ fn watch_room(room: &Room, notify_tx: &mpsc::UnboundedSender<()>) {
             let notify_tx = notify_tx.clone();
             let mut subscriber = $subscriber;
             RUNTIME.spawn(async move {
-                while subscriber.next().await.is_some() {
-                    if notify_tx.send(()).is_err() {
-                        break;
+                loop {
+                    tokio::select! {
+                        // The listener this feeds was replaced or its
+                        // account is gone: a quiet room would otherwise
+                        // never find out.
+                        () = notify_tx.closed() => break,
+                        next = subscriber.next() => {
+                            if next.is_none() || notify_tx.send(()).is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
             });
@@ -8706,12 +8770,22 @@ fn watch_room(room: &Room, notify_tx: &mpsc::UnboundedSender<()>) {
         let mut seen = latest_id(&matrix_room);
         let mut info = matrix_room.subscribe_info();
 
-        while info.next().await.is_some() {
-            let now = latest_id(&matrix_room);
-            if now != seen {
-                seen = now;
-                if notify_tx.send(()).is_err() {
-                    break;
+        loop {
+            tokio::select! {
+                // As above; this one also owns the SDK's room, and with
+                // it the client and store of an account that logged out.
+                () = notify_tx.closed() => break,
+                next = info.next() => {
+                    if next.is_none() {
+                        break;
+                    }
+                    let now = latest_id(&matrix_room);
+                    if now != seen {
+                        seen = now;
+                        if notify_tx.send(()).is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -10042,5 +10116,82 @@ mod edit_tests {
                 .as_ref()
                 .is_some_and(|sent| sent.user_ids.is_empty())
         );
+    }
+
+    /// A name is a mention only where it stands as a whole word: not as
+    /// the start of a longer name, and not inside an address.
+    #[test]
+    fn a_mention_is_a_whole_name_and_not_part_of_a_word_or_an_address() {
+        use crate::session::ComposerChunk;
+
+        let al = || FfiMention {
+            user_id: "@al:example.org".to_owned(),
+            display_name: "Al".to_owned(),
+        };
+        let mentions_in = |body: &str, mentions: &[FfiMention]| -> Vec<String> {
+            composer_chunks(body, mentions, &[], false)
+                .into_iter()
+                .filter_map(|chunk| match chunk {
+                    ComposerChunk::Mention { uri, .. } => Some(uri),
+                    _ => None,
+                })
+                .collect()
+        };
+        let al_only = &[al()];
+
+        for body in [
+            "@Alex is here",
+            "mail bob@Al.example",
+            "mail bob@Al",
+            "bob.smith+tag@Al",
+            "a_@Al",
+            "@Al2",
+            "@Alé",
+        ] {
+            assert!(mentions_in(body, al_only).is_empty(), "{body}");
+        }
+
+        for body in [
+            "@Al",
+            "hi @Al",
+            "hi @Al, you there?",
+            "(@Al)",
+            "@Al.",
+            "@Al's turn",
+            "line\n@Al\nline",
+            "é @Al",
+        ] {
+            assert_eq!(mentions_in(body, al_only).len(), 1, "{body}");
+        }
+
+        // Each occurrence is judged by itself.
+        assert_eq!(mentions_in("@Alex and @Al", al_only).len(), 1);
+
+        // Two members under one name: the first is the one mentioned, once.
+        let other_al = FfiMention {
+            user_id: "@al2:example.org".to_owned(),
+            display_name: "Al".to_owned(),
+        };
+        let both = [al(), other_al];
+        let found = mentions_in("hi @Al", &both);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("@al:example.org"), "{}", found[0]);
+        assert!(mentions_in("hi @Alex", &both).is_empty());
+
+        // A longer name that starts with a shorter one still wins.
+        let alex = FfiMention {
+            user_id: "@alex:example.org".to_owned(),
+            display_name: "Alex".to_owned(),
+        };
+        let found = mentions_in("hi @Alex", &[al(), alex]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("@alex:example.org"), "{}", found[0]);
+
+        // A member with no name is not found at every `@`.
+        let nameless = FfiMention {
+            user_id: "@none:example.org".to_owned(),
+            display_name: String::new(),
+        };
+        assert!(mentions_in("mail @ noon", &[nameless]).is_empty());
     }
 }
