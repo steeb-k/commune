@@ -919,3 +919,13 @@ changes compile, the Rust tests pass, and that is all.
   name is skipped rather than found at every `@`. The Kotlin side still chooses
   candidates with `contains`, which is only a filter: the core decides. The test
   is `a_mention_is_a_whole_name_and_not_part_of_a_word_or_an_address`.
+
+### Seen on the emulator after the review fixes
+
+22 December 2026, build `ec85ed3c`. With a thread of Parity Check open, a
+notification for Bob Only was tapped: Bob Only opened, and not the thread
+under its name. `mail x@alice.example then @alice ok` was sent with one
+mention, of alice, at the second place only. Bob's devices were removed on
+the server while Bob was the account on screen: the application went to
+alice's room list by itself. Not tried: a logout with no connection, and a
+link to a threaded reply in a room that is not open.
