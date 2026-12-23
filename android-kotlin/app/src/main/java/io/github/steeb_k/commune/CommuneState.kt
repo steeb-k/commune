@@ -67,6 +67,10 @@ sealed interface MediaLoad {
     data class Failed(val gone: Boolean) : MediaLoad
 }
 
+/// How far the fetch of a viewer page has got: the bytes that have arrived,
+/// out of `total` when the homeserver said how many there would be.
+data class MediaProgress(val received: Long, val total: Long?)
+
 /// One page of the media viewer: what tells it apart, what its bar says
 /// about it, the small picture to show while the file is on its way, and
 /// how the file is got once its page comes on screen.
@@ -134,6 +138,11 @@ class CommuneState(context: Context) {
     /// Set by the activity: hands the system camera app a file to fill,
     /// and queues the shot through `queueAttachmentsFromUris` like a pick.
     var takePhoto: (() -> Unit)? = null
+
+    /// Set by the activity: opens the system photo picker for pictures and
+    /// videos, and the camera app for a video.
+    var pickVisualMedia: (() -> Unit)? = null
+    var recordVideo: (() -> Unit)? = null
 
     /// Set by the activity: opens the QR scanner for verification.
     var scanQrCode: (() -> Unit)? = null
@@ -203,6 +212,9 @@ class CommuneState(context: Context) {
         private set
     /// Where the file of each viewer page stands, by the page's key.
     val viewerLoads = mutableStateMapOf<String, MediaLoad>()
+    /// How far the fetch of each page being fetched has got, once the core
+    /// has said. A page the core found on the device never gets an entry.
+    val viewerProgress = mutableStateMapOf<String, MediaProgress>()
     var roomDetailsOpen by mutableStateOf(false)
         private set
     var membersOpen by mutableStateOf(false)
@@ -231,6 +243,26 @@ class CommuneState(context: Context) {
     /// it must be re-armed whenever a new session replaces an old one —
     /// after a fresh login, not just at startup.
     private var savesWoken = false
+
+    /// Where the active session stands with its homeserver, as the core
+    /// last said: what the bar under the room list's header reads, beside
+    /// what the device says about its network.
+    var connection by mutableStateOf(io.github.steeb_k.commune.core.FfiConnectionState.CONNECTING)
+        private set
+
+    private val connectionListener = object : io.github.steeb_k.commune.core.ConnectionListener {
+        override fun onConnectionState(state: io.github.steeb_k.commune.core.FfiConnectionState) {
+            main.post { connection = state }
+        }
+    }
+
+    /// Follow the connection of the session that is active now. Like the
+    /// room-list listener, the core's task follows one session, so this is
+    /// called again whenever the account changes.
+    private fun watchConnection() {
+        connection = io.github.steeb_k.commune.core.FfiConnectionState.CONNECTING
+        app.setConnectionListener(connectionListener)
+    }
 
     private val roomListListener = object : RoomListListener {
         override fun onUpdate(rooms: List<FfiRoom>) {
@@ -309,6 +341,8 @@ class CommuneState(context: Context) {
         app = CoreApp()
 
         app.setRoomListListener(roomListListener)
+
+        watchConnection()
 
         thread {
             runBlocking {
@@ -443,6 +477,7 @@ class CommuneState(context: Context) {
         savedScroll.clear()
         // The old listener task died with the old session.
         app.setRoomListListener(roomListListener)
+        watchConnection()
         watchVerifications()
         watchCalls()
         loadProfile()
@@ -512,6 +547,7 @@ class CommuneState(context: Context) {
         settings = null
         savedScroll.clear()
         app.setRoomListListener(roomListListener)
+        watchConnection()
         watchVerifications()
         watchCalls()
         loadProfile()
@@ -667,7 +703,25 @@ class CommuneState(context: Context) {
     var spaceLoading by mutableStateOf(false)
         private set
 
+    /// The spaces the open one was reached through, outermost first, so
+    /// that Back from a subspace is its parent and not the room list.
+    private val spaceTrail = ArrayList<FfiRoom>()
+
     fun openSpace(space: FfiRoom) {
+        openSpace?.let { current ->
+            if (current.roomId != space.roomId) spaceTrail.add(current)
+        }
+        showSpace(space)
+    }
+
+    /// Back from a space: to the space it was opened from, when there is
+    /// one, and out of the space view otherwise.
+    fun spaceBack() {
+        val parent = spaceTrail.removeLastOrNull()
+        if (parent == null) closeSpace() else showSpace(parent)
+    }
+
+    private fun showSpace(space: FfiRoom) {
         openSpace = space
         spaceChildren = emptyList()
         spaceLoading = true
@@ -691,6 +745,7 @@ class CommuneState(context: Context) {
     fun closeSpace() {
         openSpace = null
         spaceChildren = emptyList()
+        spaceTrail.clear()
     }
 
     /// The open room's members, for the composer's mention completion.
@@ -796,6 +851,10 @@ class CommuneState(context: Context) {
         // A room opened from inside a space must replace the space view,
         // which outranks the room in the routing chain.
         closeSpace()
+        if (openRoom?.roomId != room.roomId) {
+            replyingTo = null
+            editing = null
+        }
         openRoom = room
         timelineScroll = TimelineScroll()
         roomVisit++
@@ -806,6 +865,11 @@ class CommuneState(context: Context) {
         timeline = emptyList()
         timelineLoading = true
         composerMembers = emptyList()
+        messagePermissions = null
+        loadMessagePermissions()
+        jumpTarget = null
+        jumpSeeking = false
+        highlightedEventId = null
         thread {
             runBlocking {
                 val members = app.roomMembers(room.roomId)
@@ -878,6 +942,14 @@ class CommuneState(context: Context) {
         closeHistory()
         clearSelection()
         closeEventSource()
+        // Files picked for this room are not carried into the next one.
+        cancelPendingAttachments()
+        cancelJump()
+        if (recordingVoice) stopVoiceRecording(send = false)
+        // Nor is a reply or an edit begun here: it named a message of this
+        // room, and the next room's composer was offering to answer it.
+        replyingTo = null
+        editing = null
         closeAddresses()
         closeServerAcl()
         closePermissions()
@@ -915,34 +987,170 @@ class CommuneState(context: Context) {
     var roomSearchBusy by mutableStateOf(false)
         private set
 
+
+    /// The term the results on screen were found for: what the result rows
+    /// highlight, and what tells "nothing searched yet" from "nothing
+    /// found". Null until a search has come back.
+    var roomSearchTerm by mutableStateOf<String?>(null)
+        private set
+
+    /// What went wrong with the last search, when something did.
+    var roomSearchError by mutableStateOf<String?>(null)
+        private set
+
     fun openRoomSearch() {
         roomSearchOpen = true
         roomSearchResults = emptyList()
+        roomSearchTerm = null
+        roomSearchError = null
     }
 
     fun closeRoomSearch() {
         roomSearchOpen = false
         roomSearchResults = emptyList()
+        roomSearchTerm = null
+        roomSearchError = null
+        roomSearchBusy = false
     }
 
     fun searchRoom(query: String) {
         val room = openRoom ?: return
+        if (query.isBlank()) return
         roomSearchBusy = true
+        roomSearchError = null
         thread {
             runBlocking {
+                var failure: String? = null
                 val results = try {
                     app.searchRoom(room.roomId, query)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    failure = coreMessage(e, "The search did not work")
                     emptyList()
                 }
                 main.post {
                     if (roomSearchOpen) {
                         roomSearchResults = results
+                        roomSearchTerm = query
+                        roomSearchError = failure
                         roomSearchBusy = false
                     }
                 }
             }
         }
+    }
+
+    // Going to a message: from a search result, from the pinned list.
+    //
+    // The facade has no timeline focused on an event, so the message is
+    // looked for in the room's own timeline and older history is pulled in
+    // until it turns up. That reaches anything a reader could have scrolled
+    // to, and nothing else: a message very far back, or a reply inside a
+    // thread (hidden from the room's timeline), is not found, and says so.
+
+    /// The event the room's timeline is to scroll to, once it holds it.
+    var jumpTarget by mutableStateOf<String?>(null)
+        private set
+
+    /// Whether older history is being pulled in to find a message.
+    var jumpSeeking by mutableStateOf(false)
+        private set
+
+    /// The message drawn highlighted, for a moment after it was gone to.
+    var highlightedEventId by mutableStateOf<String?>(null)
+        private set
+
+    /// How many pages of history a jump may pull in before it gives up.
+    private val jumpPageLimit = 40
+
+    fun jumpToEvent(eventId: String) {
+        val room = openRoom ?: return
+        if (roomSearchOpen) closeRoomSearch()
+        if (pinnedOpen) closePinned()
+        if (openThreadRoot != null) closeThread()
+        seekEvent(eventId, room.roomId, roomVisit, 0)
+    }
+
+    fun cancelJump() {
+        jumpSeeking = false
+        jumpTarget = null
+    }
+
+    private fun timelineHolds(eventId: String): Boolean =
+        timeline.any { it is FfiTimelineItem.Event && it.eventId == eventId }
+
+    private fun seekEvent(eventId: String, roomId: String, visit: Int, page: Int) {
+        if (visit != roomVisit) return
+        if (timelineHolds(eventId)) {
+            jumpSeeking = false
+            jumpTarget = eventId
+            return
+        }
+        if (page > 0 && !jumpSeeking) return // Cancelled.
+        val atStart = timeline.firstOrNull() is FfiTimelineItem.TimelineStart
+        if (atStart || page >= jumpPageLimit) {
+            jumpSeeking = false
+            toast(
+                if (atStart) {
+                    "That message is not in this room's timeline. It may be in a thread."
+                } else {
+                    "That message is too far back to go to from here"
+                }
+            )
+            return
+        }
+        jumpSeeking = true
+        // The timeline's own request for older history, if one is in
+        // flight, is waited out rather than raced.
+        if (paginatingOlder) {
+            main.postDelayed({ seekEvent(eventId, roomId, visit, page) }, 250)
+            return
+        }
+        paginatingOlder = true
+        thread {
+            val outcome = try {
+                runBlocking { app.paginateBackwards(roomId) }
+            } catch (_: Exception) {
+                FfiPagination.FAILED
+            }
+            // The page reaches the listener on its own path; a moment is
+            // given for it to land before the list is looked through again.
+            main.postDelayed({
+                if (visit != roomVisit) return@postDelayed
+                paginatingOlder = false
+                when (outcome) {
+                    FfiPagination.FAILED -> {
+                        if (jumpSeeking) {
+                            jumpSeeking = false
+                            toast("Could not load the history to find that message")
+                        }
+                    }
+                    FfiPagination.REACHED_START -> {
+                        olderExhausted = true
+                        if (timelineHolds(eventId)) {
+                            jumpSeeking = false
+                            jumpTarget = eventId
+                        } else if (jumpSeeking) {
+                            jumpSeeking = false
+                            toast(
+                                "That message is not in this room's timeline. " +
+                                    "It may be in a thread."
+                            )
+                        }
+                    }
+                    FfiPagination.MORE -> seekEvent(eventId, roomId, visit, page + 1)
+                }
+            }, 200)
+        }
+    }
+
+    /// The timeline scrolled to the message it was asked to: highlight it
+    /// for three seconds, as the desktop history does.
+    fun jumpLanded(eventId: String) {
+        if (jumpTarget == eventId) jumpTarget = null
+        highlightedEventId = eventId
+        main.postDelayed({
+            if (highlightedEventId == eventId) highlightedEventId = null
+        }, 3_000)
     }
 
     // The GIF picker — searches KLIPY through the core, previews cached
@@ -959,6 +1167,32 @@ class CommuneState(context: Context) {
     private var gifPage = 0
     val gifPreviews = mutableStateMapOf<String, ByteArray>()
 
+    /// The term the results on screen were found for; null until a search
+    /// has come back, which is what tells "search for something" from
+    /// "nothing found".
+    var gifSearchedTerm by mutableStateOf<String?>(null)
+        private set
+
+    /// What went wrong with the last GIF search, when something did.
+    var gifError by mutableStateOf<String?>(null)
+        private set
+
+    /// The tab the picker was last on — 0 stickers, 1 GIFs — or null when
+    /// it has never been opened, kept across launches. The picker decides
+    /// what null means once it knows whether there are any sticker packs.
+    var pickerTab by mutableStateOf(
+        appContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+            .getInt("picker_tab", -1).takeIf { it >= 0 }
+    )
+        private set
+
+    fun rememberPickerTab(tab: Int) {
+        if (pickerTab == tab) return
+        pickerTab = tab
+        appContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+            .edit().putInt("picker_tab", tab).apply()
+    }
+
     fun openGifPicker() {
         gifPickerOpen = true
     }
@@ -969,13 +1203,19 @@ class CommuneState(context: Context) {
         gifHasNext = false
         gifQuery = ""
         gifPage = 0
+        gifBusy = false
+        gifSearchedTerm = null
+        gifError = null
         gifPreviews.clear()
     }
 
     fun searchGifs(query: String) {
+        if (query.isBlank()) return
         gifQuery = query
         gifPage = 1
         gifResults = emptyList()
+        gifSearchedTerm = null
+        gifError = null
         gifPreviews.clear()
         fetchGifPage(replace = true)
     }
@@ -992,9 +1232,12 @@ class CommuneState(context: Context) {
         gifBusy = true
         thread {
             runBlocking {
+                var failure: String? = null
                 val result = try {
                     app.searchGifs(query, page.toUInt())
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    android.util.Log.w("Commune", "GIF search failed", e)
+                    failure = "Could not reach the GIF service. Check the connection and try again."
                     null
                 }
                 main.post {
@@ -1002,7 +1245,13 @@ class CommuneState(context: Context) {
                         if (result != null) {
                             gifResults = if (replace) result.gifs else gifResults + result.gifs
                             gifHasNext = result.hasNext
+                        } else {
+                            // A page that failed is not asked for again by
+                            // the grid's last row coming back into view.
+                            gifHasNext = false
                         }
+                        gifSearchedTerm = query
+                        gifError = failure
                         gifBusy = false
                     }
                 }
@@ -1123,18 +1372,25 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// The name of the file a media message carries: the event's
+    /// `filename` where it has one — the body is then a caption — and the
+    /// body otherwise.
+    fun mediaFileName(event: FfiTimelineItem.Event): String =
+        (event.kind as? FfiEventKind.Media)?.filename?.takeIf { it.isNotBlank() } ?: event.body
+
     fun saveEventMedia(event: FfiTimelineItem.Event) {
         val room = openRoom ?: return
         thread {
             runBlocking {
-                beginSave(event.body, 0, 1)
+                val name = mediaFileName(event)
+                beginSave(name, 0, 1)
                 val path = try {
                     app.getTimelineMedia(room.roomId, event.uniqueId)
                 } catch (_: Exception) {
                     null
                 }
                 val saved = path != null &&
-                    mediaSaver.save(path, event.body, null, event.eventId)
+                    mediaSaver.save(path, name, null, event.eventId)
                 endSave()
                 if (saved) {
                     toast("Saved to ${mediaSaver.folderLabel}")
@@ -1389,7 +1645,7 @@ class CommuneState(context: Context) {
 
     /// Join a room from the directory, flipping its row when the server
     /// confirms.
-    fun joinExploreRoom(room: FfiPublicRoom) {
+    fun joinExploreRoom(room: FfiPublicRoom, onFailed: () -> Unit = {}) {
         thread {
             runBlocking {
                 try {
@@ -1399,7 +1655,9 @@ class CommuneState(context: Context) {
                             if (it.roomId == room.roomId) it.copy(isJoined = true) else it
                         }
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not join the room"))
+                    main.post { onFailed() }
                 }
             }
         }
@@ -2322,7 +2580,8 @@ class CommuneState(context: Context) {
             runBlocking {
                 try {
                     app.sendSticker(room.roomId, sticker)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not send the sticker"))
                 }
             }
         }
@@ -2341,15 +2600,40 @@ class CommuneState(context: Context) {
     /// back with whether it is granted.
     var ensureMicPermission: ((onResult: (Boolean) -> Unit) -> Unit)? = null
 
+    /// The loudness of the recording so far, sampled ten times a second
+    /// from the recorder: what the waveform of the message is folded from.
+    private val recordingLevels = mutableListOf<Float>()
+
+    /// Whether the microphone has been asked for and the answer is still
+    /// out: a second tap on the button must not ask twice.
+    private var voiceStarting = false
+
+    private val sampleRecordingLevel = object : Runnable {
+        override fun run() {
+            val active = recorder ?: return
+            val amplitude = try {
+                active.maxAmplitude
+            } catch (_: Exception) {
+                0
+            }
+            recordingLevels += (amplitude / 32767f).coerceIn(0f, 1f)
+            main.postDelayed(this, 100)
+        }
+    }
+
     fun startVoiceRecording() {
-        if (recordingVoice) return
-        val begin = {
+        if (recordingVoice || voiceStarting) return
+        val begin = begin@{
+            voiceStarting = false
+            if (recordingVoice) return@begin
+            var newRecorder: android.media.MediaRecorder? = null
+            var file: java.io.File? = null
             try {
                 val dir = java.io.File(appContext.cacheDir, "outgoing")
                 dir.mkdirs()
-                val file = java.io.File(dir, "voice-${System.currentTimeMillis()}.ogg")
+                file = java.io.File(dir, "voice-${System.currentTimeMillis()}.ogg")
                 @Suppress("DEPRECATION")
-                val newRecorder = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                newRecorder = if (android.os.Build.VERSION.SDK_INT >= 31) {
                     android.media.MediaRecorder(appContext)
                 } else {
                     android.media.MediaRecorder()
@@ -2366,49 +2650,122 @@ class CommuneState(context: Context) {
                 recorder = newRecorder
                 recordingFile = file
                 recordingStarted = android.os.SystemClock.elapsedRealtime()
+                recordingLevels.clear()
                 recordingVoice = true
-            } catch (_: Exception) {
+                main.postDelayed(sampleRecordingLevel, 100)
+            } catch (e: Exception) {
+                android.util.Log.w("Commune", "Could not start the voice recording", e)
+                try {
+                    newRecorder?.release()
+                } catch (_: Exception) {
+                }
+                file?.delete()
                 recorder = null
                 recordingFile = null
+                toast("Could not start recording. Is the microphone in use?")
             }
         }
         val ask = ensureMicPermission
-        if (ask != null) {
-            ask { granted -> if (granted) begin() }
-        } else {
+        if (ask == null) {
             begin()
+            return
         }
+        voiceStarting = true
+        ask { granted ->
+            if (!granted) {
+                voiceStarting = false
+                toast("Recording a voice message needs the microphone permission")
+                return@ask
+            }
+            // The answer to the permission prompt is delivered while the
+            // window is still on its way back to the front, and a recorder
+            // started in that moment is started by an application the
+            // system does not yet count as being in the foreground: the
+            // first recording after the prompt came out unusable. Posting
+            // lets the window finish resuming; a permission that was
+            // already there is answered at once and loses nothing by it.
+            main.post {
+                if (uiVisible) {
+                    begin()
+                } else {
+                    main.postDelayed({ begin() }, 300)
+                }
+            }
+        }
+    }
+
+    /// Fold the sampled loudness into at most a hundred samples, each the
+    /// loudest of its stretch, scaled so that the loudest of all is 1 — the
+    /// shape the desktop's `normalize_waveform` hands the SDK.
+    private fun voiceWaveform(levels: List<Float>): List<Float> {
+        if (levels.isEmpty()) return emptyList()
+        val buckets = minOf(100, maxOf(30, levels.size))
+        val folded = List(buckets) { bucket ->
+            val from = bucket * levels.size / buckets
+            val to = maxOf(from + 1, (bucket + 1) * levels.size / buckets)
+            var loudest = 0f
+            for (index in from until minOf(to, levels.size)) {
+                loudest = maxOf(loudest, levels[index])
+            }
+            // Fewer samples than buckets: the nearest one stands in.
+            if (from >= levels.size) levels.last() else loudest
+        }
+        val peak = folded.max()
+        return if (peak <= 0f) folded else folded.map { it / peak }
     }
 
     fun stopVoiceRecording(send: Boolean) {
         val activeRecorder = recorder ?: return
         val file = recordingFile
         val durationMs = android.os.SystemClock.elapsedRealtime() - recordingStarted
+        main.removeCallbacks(sampleRecordingLevel)
+        val waveform = voiceWaveform(recordingLevels.toList())
+        recordingLevels.clear()
         recorder = null
         recordingFile = null
         recordingVoice = false
         try {
             activeRecorder.stop()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // The recorder throws from `stop()` when it was given no sound
+            // at all, and what it wrote is then not a file to send.
+            android.util.Log.w("Commune", "The voice recording did not finish", e)
             activeRecorder.release()
             file?.delete()
+            if (send) toast("The recording could not be saved, so nothing was sent")
             return
         }
         activeRecorder.release()
 
-        val room = openRoom
-        if (!send || room == null || file == null || durationMs < 500) {
+        if (!send) {
             file?.delete()
+            return
+        }
+        val room = openRoom
+        if (room == null || file == null) {
+            file?.delete()
+            toast("The voice message was not sent: the room is no longer open")
+            return
+        }
+        if (durationMs < 500) {
+            file.delete()
+            toast("That was too short to send. Hold on a little longer.")
+            return
+        }
+        if (!file.exists() || file.length() == 0L) {
+            file.delete()
+            toast("The recording came out empty, so nothing was sent")
             return
         }
         thread {
             runBlocking {
                 try {
-                    app.sendVoiceMessage(
+                    app.sendVoiceMessageWithWaveform(
                         room.roomId,
                         file.absolutePath,
                         "audio/ogg",
                         durationMs.toULong(),
+                        waveform,
                     )
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the voice message"))
@@ -2467,6 +2824,9 @@ class CommuneState(context: Context) {
 
     fun closePinned() {
         pinnedOpen = false
+        // A sheet armed in the pinned list must not open over the room on
+        // the way back, as `closeThread()` already saw to for threads.
+        actionSheetEvent = null
         pinnedItems = emptyList()
         app.clearPinnedListener()
     }
@@ -2564,9 +2924,10 @@ class CommuneState(context: Context) {
     fun closeThread() {
         threadVisit++
         openThreadRoot = null
-        // The thread screen has no action sheet of its own, and one armed
-        // by a long press there would open over the room on the way back.
+        // The sheet, and an edit armed from it, are the thread's: neither
+        // follows the reader back to the room.
         actionSheetEvent = null
+        if (editing != null) cancelComposerAction()
         threadItems = emptyList()
         threadLoading = false
         threadFailed = false
@@ -2577,6 +2938,59 @@ class CommuneState(context: Context) {
     fun showActionSheet(event: FfiTimelineItem.Event) {
         actionSheetEvent = event
         refreshQuickReactions()
+        // Power levels change; the sheet asks again each time it opens and
+        // draws from the last answer meanwhile.
+        loadMessagePermissions()
+    }
+
+    /// What our own member may do to messages in the open room: null until
+    /// the core has answered, and the sheet then offers only what was
+    /// always allowed.
+    var messagePermissions by mutableStateOf<
+        io.github.steeb_k.commune.core.FfiMessagePermissions?
+    >(null)
+        private set
+
+    fun loadMessagePermissions() {
+        val room = openRoom ?: return
+        thread {
+            runBlocking {
+                val answer = try {
+                    app.messagePermissions(room.roomId)
+                } catch (_: Exception) {
+                    return@runBlocking
+                }
+                main.post {
+                    if (openRoom?.roomId == room.roomId) messagePermissions = answer
+                }
+            }
+        }
+    }
+
+    /// Whether the given message is one we may remove.
+    fun canRemove(event: FfiTimelineItem.Event): Boolean {
+        if (event.eventId == null) return false
+        if (event.kind is FfiEventKind.Redacted) return false
+        val permissions = messagePermissions
+        return if (event.isOwn) {
+            permissions?.canRedactOwn ?: true
+        } else {
+            permissions?.canRedactOther ?: false
+        }
+    }
+
+    /// The current state of the message with the given ID, in whichever
+    /// list is on screen: the sheet holds the event as it was when it was
+    /// pressed, and its reactions and pin may have moved since.
+    fun currentEvent(event: FfiTimelineItem.Event): FfiTimelineItem.Event {
+        val list = when {
+            openThreadRoot != null -> threadItems
+            pinnedOpen -> pinnedItems
+            else -> timeline
+        }
+        return list.firstOrNull {
+            it is FfiTimelineItem.Event && it.uniqueId == event.uniqueId
+        } as? FfiTimelineItem.Event ?: event
     }
 
     fun dismissActionSheet() {
@@ -2706,8 +3120,8 @@ class CommuneState(context: Context) {
             runBlocking {
                 try {
                     app.sendReply(room.roomId, inReplyTo, body)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not send the reply"))
                 }
             }
         }
@@ -2736,21 +3150,21 @@ class CommuneState(context: Context) {
             runBlocking {
                 try {
                     app.editMessage(room.roomId, eventId, body, mentions, emoticons)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not edit the message"))
                 }
             }
         }
     }
 
-    fun redact(eventId: String) {
+    fun redact(eventId: String, reason: String? = null) {
         val room = openRoom ?: return
         thread {
             runBlocking {
                 try {
-                    app.redactEvent(room.roomId, eventId)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                    app.redactEventBecause(room.roomId, eventId, reason)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not remove the message"))
                 }
             }
         }
@@ -3096,14 +3510,17 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun acceptInvite() {
+    fun acceptInvite(onFailed: () -> Unit = {}) {
         val room = openRoom ?: return
         thread {
             runBlocking {
                 try {
                     app.changeRoomCategory(room.roomId, FfiTargetRoomCategory.NORMAL)
-                } catch (_: Exception) {
-                    // The sidebar reflects what actually happened.
+                } catch (e: Exception) {
+                    // The sidebar reflects what actually happened; the
+                    // invitation page is told, so it can offer Accept again.
+                    toast(coreMessage(e, "Could not accept the invitation"))
+                    main.post { onFailed() }
                 }
             }
         }
@@ -3123,14 +3540,144 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun toggleReaction(eventId: String, key: String) {
-        val room = openRoom ?: return
+    // Room actions that are not tied to the open room: the room list's
+    // long-press menu, Room Details, the invite page and the member
+    // profile all reach these.
+
+    /// Leave the given room, or space, closing whichever view shows it.
+    fun leaveRoom(roomId: String) {
+        if (openRoom?.roomId == roomId) closeRoom()
+        if (openSpace?.roomId == roomId) spaceBack()
         thread {
             runBlocking {
                 try {
-                    app.toggleReaction(room.roomId, eventId, key)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                    app.changeRoomCategory(roomId, FfiTargetRoomCategory.LEFT)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not leave the room"))
+                }
+            }
+        }
+    }
+
+    /// Mark the given room as unread; reading it takes the mark off.
+    fun markUnread(roomId: String) {
+        thread { runBlocking { try { app.markRoomUnread(roomId) } catch (_: Exception) {} } }
+    }
+
+    /// Put a matrix.to link to the given room on the clipboard.
+    fun copyRoomLink(roomId: String) {
+        thread {
+            runBlocking {
+                try {
+                    val link = app.roomPermalink(roomId)
+                    main.post { copyText("Room link", link, "Room link copied to clipboard") }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not build the link"))
+                }
+            }
+        }
+    }
+
+    /// Put the given text on the clipboard and say so.
+    fun copyText(label: String, text: String, notice: String) {
+        appContext.getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        toast(notice)
+    }
+
+    /// Hand a link to the given room to the system share sheet.
+    fun shareRoomLink(roomId: String) {
+        thread {
+            runBlocking {
+                try {
+                    val link = app.roomPermalink(roomId)
+                    main.post {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, link)
+                        appContext.startActivity(
+                            android.content.Intent.createChooser(send, null)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not build the link"))
+                }
+            }
+        }
+    }
+
+    /// Report the given room to the homeserver's administrator.
+    fun reportRoom(roomId: String, reason: String) {
+        thread {
+            runBlocking {
+                try {
+                    app.reportRoom(roomId, reason)
+                    toast("Room reported")
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not report the room"))
+                }
+            }
+        }
+    }
+
+    /// Report the given user to the homeserver's administrator.
+    fun reportUser(userId: String, reason: String) {
+        thread {
+            runBlocking {
+                try {
+                    app.reportUser(userId, reason)
+                    toast("User reported")
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not report the user"))
+                }
+            }
+        }
+    }
+
+    /// Set the notification mode of a room that need not be the open one.
+    fun setNotificationModeOf(roomId: String, mode: FfiRoomNotificationMode) {
+        if (openRoom?.roomId == roomId) roomNotifMode = mode
+        thread {
+            runBlocking {
+                try {
+                    app.setRoomNotificationMode(roomId, mode)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not change the notifications"))
+                }
+            }
+        }
+    }
+
+    /// Open the given room's details straight from the room list. Back
+    /// from them lands in the room, which is where they belong to.
+    fun openRoomDetailsOf(room: FfiRoom) {
+        openRoom(room)
+        roomDetailsOpen = true
+    }
+
+    /// Decline the open invite and ignore whoever sent it, which also
+    /// hides every other invite of theirs.
+    fun declineInviteAndIgnore(inviterId: String) {
+        declineInvite()
+        ignoreUser(inviterId)
+    }
+
+    fun toggleReaction(eventId: String, key: String) {
+        val room = openRoom ?: return
+        // A reply in a thread is not in the room's own timeline, and the
+        // SDK reacts through a timeline that holds the event.
+        val threadRoot = openThreadRoot
+        thread {
+            runBlocking {
+                try {
+                    if (threadRoot != null) {
+                        app.toggleThreadReaction(room.roomId, threadRoot, eventId, key)
+                    } else {
+                        app.toggleReaction(room.roomId, eventId, key)
+                    }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not send the reaction"))
                 }
             }
         }
@@ -3167,7 +3714,9 @@ class CommuneState(context: Context) {
                     // while both wait in the queue.
                     var file = java.io.File(dir, name)
                     var attempt = 1
-                    while (file.exists() || picked.any { it.path == file.absolutePath }) {
+                    while (file.exists() || picked.any { it.path == file.absolutePath } ||
+                        file.isDirectory
+                    ) {
                         file = java.io.File(dir, "${attempt++}-$name")
                     }
                     resolver.openInputStream(uri)?.use { input ->
@@ -3186,10 +3735,7 @@ class CommuneState(context: Context) {
             }
 
             // Show the preview first; sending is its confirm.
-            main.post {
-                attachmentQueue = attachmentQueue + picked
-                pendingAttachment = attachmentQueue.firstOrNull()
-            }
+            main.post { pendingAttachments = pendingAttachments + picked }
         }
     }
 
@@ -3662,7 +4208,7 @@ class CommuneState(context: Context) {
         val uniqueId = event.uniqueId
         return ViewerPage(
             key = uniqueId,
-            title = event.body,
+            title = mediaFileName(event),
             subtitle = viewerSubtitle(
                 event.senderDisplayName ?: event.sender,
                 event.timestamp.toLong(),
@@ -3681,7 +4227,9 @@ class CommuneState(context: Context) {
                 }
             },
         ) {
-            mediaLoad { app.fetchTimelineMedia(roomId, uniqueId) }
+            mediaLoad {
+                app.fetchTimelineMediaStreamed(roomId, uniqueId, viewerProgressListener(uniqueId))
+            }
         }
     }
 
@@ -3728,7 +4276,27 @@ class CommuneState(context: Context) {
                 }
             },
         ) {
-            mediaLoad { app.fetchHistoryMedia(roomId, eventId) }
+            mediaLoad {
+                app.fetchHistoryMediaStreamed(roomId, eventId, viewerProgressListener(eventId))
+            }
+        }
+    }
+
+    /// What the core tells how far the fetch of the viewer page `key` has
+    /// got. It calls from a thread of its own, about a hundred times for a
+    /// file of any size; a call that arrives after the page's fetch was
+    /// stopped is dropped.
+    private fun viewerProgressListener(
+        key: String,
+    ) = object : io.github.steeb_k.commune.core.MediaProgressListener {
+        private val generation = viewerGeneration
+
+        override fun onProgress(received: ULong, total: ULong?) {
+            main.post {
+                if (generation == viewerGeneration && viewerLoads[key] == MediaLoad.Loading) {
+                    viewerProgress[key] = MediaProgress(received.toLong(), total?.toLong())
+                }
+            }
         }
     }
 
@@ -3789,6 +4357,7 @@ class CommuneState(context: Context) {
         viewerJobs.values.forEach { it.cancel() }
         viewerJobs.clear()
         viewerLoads.clear()
+        viewerProgress.clear()
     }
 
     /// Fetch the file of a viewer page, unless it is being fetched or is
@@ -3803,11 +4372,15 @@ class CommuneState(context: Context) {
             else -> {}
         }
         viewerLoads[page.key] = MediaLoad.Loading
+        viewerProgress.remove(page.key)
         val generation = viewerGeneration
         viewerJobs[page.key] = viewerScope.launch {
             val result = page.load()
             main.post {
-                if (generation == viewerGeneration) viewerLoads[page.key] = result
+                if (generation == viewerGeneration) {
+                    viewerLoads[page.key] = result
+                    viewerProgress.remove(page.key)
+                }
             }
         }
     }
@@ -3843,9 +4416,11 @@ class CommuneState(context: Context) {
         openingFiles[uniqueId] = true
         val mime = (event.kind as? FfiEventKind.Media)?.mimeType
         viewerScope.launch {
-            val load = mediaLoad { app.fetchTimelineMedia(roomId, uniqueId) }
+            // Streamed to the cache rather than held in memory first; the
+            // bubble shows a spinner, so nobody is told how far it has got.
+            val load = mediaLoad { app.fetchTimelineMediaStreamed(roomId, uniqueId, null) }
             val problem = when (load) {
-                is MediaLoad.Ready -> MediaFiles.view(appContext, load.path, event.body, mime)
+                is MediaLoad.Ready -> MediaFiles.view(appContext, load.path, mediaFileName(event), mime)
                 is MediaLoad.Failed ->
                     if (load.gone) {
                         "This file is no longer available"
@@ -4714,17 +5289,11 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// The pending attachment preview: picked, not yet sent — the first of
-    /// the queue.
-    var pendingAttachment by mutableStateOf<PendingAttachment?>(null)
+    /// What has been picked and not yet sent, in the order picked: the
+    /// preview page shows all of it, and nothing goes until it is
+    /// confirmed there.
+    var pendingAttachments by mutableStateOf<List<PendingAttachment>>(emptyList())
         private set
-
-    /// Everything picked and not yet sent, the previewed one first.
-    private var attachmentQueue by mutableStateOf<List<PendingAttachment>>(emptyList())
-
-    /// How many files wait behind the previewed one.
-    val remainingAttachments: Int
-        get() = (attachmentQueue.size - 1).coerceAtLeast(0)
 
     data class PendingAttachment(
         val path: String,
@@ -4733,33 +5302,49 @@ class CommuneState(context: Context) {
         val size: Long,
     )
 
-    /// Send the previewed file, or with `all` every file waiting behind it
-    /// too, in order — each awaited before the next so the messages land
-    /// in the order the files were picked.
-    fun confirmPendingAttachment(all: Boolean = false) {
+    /// Take one file back out of what is about to be sent.
+    fun removePendingAttachment(path: String) {
+        pendingAttachments = pendingAttachments.filterNot { it.path == path }
+        java.io.File(path).delete()
+    }
+
+    /// Send everything on the preview page, in order — each awaited before
+    /// the next so the messages land in the order the files were picked.
+    /// The caption goes on the first of them: a caption is a field of one
+    /// message, and the first is the one a reader meets it on.
+    fun confirmPendingAttachments(caption: String) {
         val room = openRoom ?: return
-        val batch = if (all) attachmentQueue else attachmentQueue.take(1)
+        val batch = pendingAttachments
         if (batch.isEmpty()) return
-        attachmentQueue = attachmentQueue.drop(batch.size)
-        pendingAttachment = attachmentQueue.firstOrNull()
+        pendingAttachments = emptyList()
+        val words = caption.trim().takeIf { it.isNotEmpty() }
         thread {
-            for (pending in batch) {
+            batch.forEachIndexed { index, pending ->
                 try {
                     // What the GTK toolbar measures before sending —
                     // dimensions, a video's still — measured here.
                     val info = MediaMeasure.measure(appContext, pending.path, pending.mime, pending.size)
-                    runBlocking { app.sendAttachment(room.roomId, pending.path, pending.mime, info) }
+                    runBlocking {
+                        app.sendAttachmentCaptioned(
+                            room.roomId,
+                            pending.path,
+                            pending.mime,
+                            info,
+                            if (index == 0) words else null,
+                        )
+                    }
                 } catch (e: Exception) {
-                    toast(coreMessage(e, "Could not send the file"))
+                    toast(coreMessage(e, "Could not send ${pending.name}"))
                 }
             }
         }
     }
 
-    /// Drop the previewed file and everything waiting behind it.
-    fun cancelPendingAttachment() {
-        attachmentQueue = emptyList()
-        pendingAttachment = null
+    /// Drop everything on the preview page.
+    fun cancelPendingAttachments() {
+        val dropped = pendingAttachments
+        pendingAttachments = emptyList()
+        thread { dropped.forEach { java.io.File(it.path).delete() } }
     }
 
     /// Set by the activity: asks for the location permission.

@@ -96,6 +96,21 @@ fun SessionSetupScreen(state: CommuneState) {
                 label = { Text("Recovery Key") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+                // A key is not prose: nothing is capitalized or corrected,
+                // and the keyboard's own button submits it.
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onDone = {
+                        if (recoveryKey.isNotBlank() && !state.setupBusy && !state.recoveryBusy) {
+                            state.submitRecoveryKey(recoveryKey)
+                        }
+                    },
+                ),
             )
             Spacer(Modifier.height(12.dp))
             Button(

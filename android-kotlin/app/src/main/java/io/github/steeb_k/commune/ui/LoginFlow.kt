@@ -706,6 +706,11 @@ private fun PasswordPage(state: CommuneState, homeserver: String, onBack: () -> 
             value = username,
             onValueChange = { username = it },
             label = "Matrix Username",
+            // The e-mail keyboard, not because this is an address but
+            // because it is the one every keyboard agrees never to
+            // capitalize or correct: with the plain text type, some still
+            // began "Alice" for "alice" in spite of being asked not to.
+            keyboardType = KeyboardType.Email,
             imeAction = ImeAction.Next,
             onImeAction = { focus.moveFocus(FocusDirection.Down) },
         )

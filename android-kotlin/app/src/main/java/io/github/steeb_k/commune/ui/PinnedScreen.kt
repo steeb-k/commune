@@ -1,5 +1,6 @@
 // The pinned messages of a room: the same bubble timeline, focused on
-// what the room chose to keep — read-only, as the GTK pinned view is.
+// what the room chose to keep — read-only, as the GTK pinned view is. A
+// tap on one goes to it in the room.
 package io.github.steeb_k.commune.ui
 
 import androidx.compose.foundation.layout.Column
@@ -51,7 +52,18 @@ fun PinnedScreen(state: CommuneState, room: FfiRoom) {
                 modifier = Modifier.padding(16.dp),
             )
         } else {
-            Timeline(state, room, items = state.pinnedItems, modifier = Modifier.fillMaxSize())
+            // A tap on a pinned message goes to it in the room; a long
+            // press offers what can be done to it from here.
+            Timeline(
+                state,
+                room,
+                items = state.pinnedItems,
+                modifier = Modifier.fillMaxSize(),
+                onTapMessage = { event -> event.eventId?.let { state.jumpToEvent(it) } },
+            )
         }
     }
+
+    EventActionSheet(state, SheetPlace.Pinned)
+    EventSourceDialog(state)
 }

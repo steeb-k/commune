@@ -64,6 +64,8 @@ in the Android room,
 `doc/android-settings.md` for which Android setting is the application's and
 which is the account's, and for the login pages, the theme and the offline
 bar,
+`doc/android-rooms.md` for the Android room list, invitation page, Room
+Details, members, Explore, space page and share picker,
 `doc/media-saving.md` for the save folder, saving a whole room's media and
 saving new media as it arrives,
 and `doc/calls.md` for one-to-one

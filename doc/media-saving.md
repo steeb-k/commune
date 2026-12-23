@@ -358,6 +358,22 @@ MediaStore expires pending rows by itself after about a week.
 The viewer's save button (`CommuneState.saveViewerPage`,
 `doc/android-room-screen.md`) is one more caller of `MediaSaver.save()`.
 
+**A cached file can no longer be half a file.** Second round of 22 December
+2026, in the core, and it reaches every save. `fetch_media_for_export` hands
+back the viewers' cached copy when there is one, trusting that it exists; and
+`get_media_file` used to write that copy straight to its final name, so a
+process killed during the write left a truncated file that a later save
+copied out as if it were whole. Every writer of the media cache now writes
+beside the name and renames (`write_whole_file`, and the streamed fetch the
+viewer uses — `doc/android-room-screen.md`, "The download is streamed"). A
+truncated file an earlier build left is still there and still trusted;
+clearing the application's cache removes it.
+
+Not changed: a save of a room still fetches each file through the SDK into
+memory (`fetch_media_for_export`), not through the streamed fetch, and writes
+`media-export/` files directly — those are fetched afresh by every job and
+deleted once copied, so nothing ever trusts one that was cut short.
+
 ## Rebase guide
 
 `commune-core` is this fork's own crate and the Kotlin application has no

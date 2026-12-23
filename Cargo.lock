@@ -914,6 +914,7 @@ dependencies = [
  "jni 0.21.1",
  "linkify",
  "matrix-sdk",
+ "matrix-sdk-base",
  "matrix-sdk-store-encryption",
  "matrix-sdk-ui",
  "mime",

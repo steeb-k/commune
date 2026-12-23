@@ -177,18 +177,33 @@ Between the window appearing and the session saying who it is, the room
 list's header drew a "?" avatar and a "?" name. It draws a plain circle and a
 bar now (`SidebarHeader`).
 
-**Offline.** `OfflineBanner` in `SidebarScreen.kt` shows "Offline — waiting
-for a network connection" while `ConnectivityManager` reports no default
-network. That is the device's answer and not the session's. The core knows
-more — `Session::is_offline()` and `subscribe_is_offline()` in
-`commune-core/src/session/mod.rs` turn true when the homeserver stops
-answering on a working network, and `SessionState` separates the initial sync
-from ready — but neither is exposed through the facade, so there is no
-"Connecting…" state and no bar for an unreachable homeserver. What would be
-needed is a getter (`session_is_offline() -> bool`) and a listener
-(`set_connection_listener`, fed from `subscribe_is_offline()` and
-`subscribe_state()`), re-armed on an account switch like the room-list
-listener.
+**Offline.** `OfflineBanner` in `SidebarScreen.kt` says one of two things.
+"Offline — waiting for a network connection" while `ConnectivityManager`
+reports no default network: that is the device's answer. "Cannot reach the
+homeserver — retrying" while the device has a network and the session says it
+is offline: that is the core's, and it was added in the second round of 22
+December 2026. The device is asked first, because a session without a network
+is offline too and the first sentence is the more useful one.
+
+The core's answer crosses the facade as `FfiConnectionState` — `Connecting`,
+`Online` or `Offline` — from `connection_state()` and, on every change, from
+the listener given to `set_connection_listener`. It is made of two things the
+session already had, `Session::is_offline()` and `Session::state()`: offline
+wins, a session that is `Ready` and not offline is online, anything else is
+connecting. Nothing in the session changed; the facade only subscribes. Like
+the room-list listener, the task follows the session that is active when it
+is set, so `CommuneState.watchConnection()` is called at the same three places
+`setRoomListListener` is — start, and both account changes — and puts
+`connection` back to `CONNECTING` first.
+
+`Connecting` shows no bar. The room list has its own state for a session
+that has not delivered yet, and a bar that appeared on every cold start and
+left a second later would teach nobody anything. The state is on the facade
+for whoever wants a "Connecting…" later.
+
+How soon "Cannot reach the homeserver" appears is the session's timing, not
+the bar's: `is_offline` turns true when the reachability probe fails or after
+missed syncs, and false on the next sync that succeeds.
 
 ## More than one account
 

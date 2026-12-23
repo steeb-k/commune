@@ -279,10 +279,26 @@ are in `doc/eyeball-android.md` under the section of that date.
   to become one — and not from the pinned list, where a pinned reply would
   be taken for a root.
 
-Not done on Android: the thread screen has no action sheet of its own (a
-long press on a message inside a thread does nothing), its composer has no
-mention or emoticon completion and no draft, and read receipts sent while
-reading a thread are not the thread's own. The threads list is not drawn.
+* **The long-press sheet.** `ThreadScreen` composes `EventActionSheet` with
+  `SheetPlace.Thread` (second round of 22 December 2026): reactions, Edit,
+  Copy Text, Forward, Pin, Copy Message Link, Properties, Report and
+  Remove. No _Reply in Thread_ — it is one — and no _Reply_ or _Select_:
+  the thread's composer sends into the thread and has no reply to arm, and
+  the selection bar is the room's. A reaction goes through
+  `toggle_thread_reaction()` and the open thread's timeline, since the
+  room's own timeline does not hold a threaded reply. An edit armed from the
+  sheet shows over the thread's composer and is sent as an edit;
+  `closeThread()` drops it with the sheet.
+
+Not done on Android: media inside a thread cannot be fetched reliably or
+saved, and _Properties_ finds no source for a threaded reply — the facade
+looks both up in the room's live timeline, which hides the thread's replies
+(`doc/android-room-screen.md`, "The action sheet offers what will work").
+The thread's composer has no mention or emoticon completion and no draft, a
+message in a thread cannot be replied to individually, _Cancel_ and
+_Discard_ on a local echo inside a thread go through the room's timeline and
+do not find it, and read receipts sent while reading a thread are not the
+thread's own. The threads list is not drawn.
 
 ## Rebase guide
 

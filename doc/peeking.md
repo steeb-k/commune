@@ -118,6 +118,24 @@ button is pressed, backwards from the end of the room, and reversed for
 display. Pressing _Preview_ again after a failure retries, because `set_room`
 re-enters when the state is `Error`.
 
+## On Android
+
+Built 22 December 2026; `android-rooms.md` has the round. The facade's
+`peek_room(room_id)` is `Session::peek_room`, returning the sender's ID, the
+name to show them under, the plain body and the timestamp of each message,
+oldest first. `FfiPublicRoom` and `FfiSpaceChild` gained `can_peek`:
+world-readable and not encrypted, the first two of the three conditions
+above. The third — not already joined — is the caller's, which opens a
+joined room instead.
+
+There is no dialog with pages. `RemoteRoomSheet` in `ui/RoomActions.kt` is
+the bottom sheet a room that is not joined opens from Explore and from a
+space page; it has a Preview button when `can_peek`, and the messages are
+drawn into the sheet under the buttons, scrolled to the newest. A refusal
+reads "This room cannot be previewed from your homeserver. Joining still
+works." Everything under "What is deliberately not drawn" holds here too:
+sender, time and plain text, and no media out of a room that was not joined.
+
 ## Files
 
 | File | What |

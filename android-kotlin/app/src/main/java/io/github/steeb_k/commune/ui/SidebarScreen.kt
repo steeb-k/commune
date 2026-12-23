@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -42,12 +43,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import io.github.steeb_k.commune.CommuneState
 import io.github.steeb_k.commune.core.FfiRoom
 import io.github.steeb_k.commune.core.FfiRoomCategory
 import io.github.steeb_k.commune.core.FfiRoomHighlight
+import io.github.steeb_k.commune.core.FfiRoomNotificationMode
 import io.github.steeb_k.commune.core.FfiTargetRoomCategory
 
 /// The sidebar's section order and titles, as the GTK app shows them.
@@ -80,7 +83,7 @@ fun SidebarScreen(state: CommuneState) {
             },
         )
 
-        OfflineBanner()
+        OfflineBanner(state)
 
         if (searchOpen) {
             OutlinedTextField(
@@ -114,6 +117,12 @@ fun SidebarScreen(state: CommuneState) {
             return@Column
         }
 
+        // The names more than one room goes by: two direct chats with
+        // people called the same, which a row then tells apart by ID.
+        val sharedNames = remember(state.rooms) {
+            state.rooms.groupingBy { roomName(it) }.eachCount().filterValues { it > 1 }.keys
+        }
+
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             for ((category, title) in SECTIONS) {
                 val section = state.rooms
@@ -121,7 +130,15 @@ fun SidebarScreen(state: CommuneState) {
                     .filter {
                         query.isBlank() || roomName(it).contains(query.trim(), ignoreCase = true)
                     }
-                    .sortedByDescending { it.latestActivity }
+                    // Newest first, and by name where the activity says
+                    // nothing — an invitation often carries no timestamp,
+                    // and without a second key its place in the list moved
+                    // from one sync to the next.
+                    .sortedWith(
+                        compareByDescending<FfiRoom> { it.latestActivity }
+                            .thenBy { roomName(it).lowercase() }
+                            .thenBy { it.roomId }
+                    )
                 if (section.isEmpty()) continue
 
                 val isCollapsed = collapsed[category] == true
@@ -136,7 +153,10 @@ fun SidebarScreen(state: CommuneState) {
 
                 if (!isCollapsed) {
                     items(section.size, key = { section[it].roomId }) { index ->
-                        RoomRow(state, section[index]) { state.openRoom(section[index]) }
+                        val room = section[index]
+                        RoomRow(state, room, ambiguous = roomName(room) in sharedNames) {
+                            state.openRoom(room)
+                        }
                     }
                 }
             }
@@ -244,16 +264,18 @@ private fun AccountSwitcherSheet(state: CommuneState) {
     }
 }
 
-/// A slim bar under the header while the device has no network at all.
+/// A slim bar under the header while the session cannot talk to its
+/// homeserver, saying which of the two reasons it is.
 ///
-/// This is the device's answer, from `ConnectivityManager`, and not the
-/// session's: the core knows more — a homeserver that stopped answering
-/// while the network is fine — but its `Session::is_offline` is not
-/// exposed through the facade yet (doc/android-settings.md, "Offline").
-/// A network without validated internet access is not called offline
-/// here, because a homeserver on the local network is reachable over one.
+/// The device answers the first, from `ConnectivityManager`: no network
+/// at all. A network without validated internet access is not called
+/// offline here, because a homeserver on the local network is reachable
+/// over one. The core answers the second, through `state.connection`: a
+/// network is there and the homeserver still does not answer, or syncs
+/// keep failing. While the session is only starting up the bar stays
+/// away, as it does when all is well (doc/android-settings.md, "Offline").
 @Composable
-private fun OfflineBanner() {
+private fun OfflineBanner(state: CommuneState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val manager = remember {
         context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -287,9 +309,14 @@ private fun OfflineBanner() {
         }
     }
 
-    if (online) return
+    val message = when {
+        !online -> "Offline — waiting for a network connection"
+        state.connection == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE ->
+            "Cannot reach the homeserver — retrying"
+        else -> return
+    }
     Text(
-        "Offline — waiting for a network connection",
+        message,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onErrorContainer,
         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -564,68 +591,219 @@ private fun SectionHeader(
     }
 }
 
+/// Which dialog a room row's menu has opened.
+private enum class RowDialog { None, Leave, Report, Notifications }
+
+/// One room: its avatar, its name with the time of its latest message,
+/// and under them that message with the unread badge. A direct chat
+/// carries a person icon after its name, as the GTK sidebar marks it.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RoomRow(state: CommuneState, room: FfiRoom, onClick: () -> Unit) {
+private fun RoomRow(state: CommuneState, room: FfiRoom, ambiguous: Boolean, onClick: () -> Unit) {
     val name = roomName(room)
     var menuOpen by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf(RowDialog.None) }
+    val unread = room.highlight != FfiRoomHighlight.NONE
 
     Box {
-        RoomRowMenu(state, room, menuOpen, onDismiss = { menuOpen = false })
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoomListAvatar(state, room, size = 44.dp)
+            Spacer(Modifier.size(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The name and its icon share what the time leaves;
+                    // the name gives way first, and takes no more than it
+                    // needs when it is short.
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (room.isDirect) {
+                            Spacer(Modifier.size(6.dp))
+                            Icon(
+                                Icons.Filled.Person,
+                                contentDescription = "Direct chat",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    val time = shortTime(
+                        if (room.latestEventTimestamp > 0uL) {
+                            room.latestEventTimestamp
+                        } else {
+                            room.latestActivity
+                        }
+                    )
+                    if (time.isNotEmpty()) {
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            time,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (unread) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        roomPreview(room, ambiguous),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (room.notificationCount > 0uL) {
+                        Spacer(Modifier.size(8.dp))
+                        Badge(
+                            containerColor = if (room.highlight == FfiRoomHighlight.HIGHLIGHT) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        ) { Text(unreadBadge(room.notificationCount)) }
+                    } else if (!room.isRead) {
+                        Spacer(Modifier.size(8.dp))
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                }
+            }
+        }
+        // A DropdownMenu hangs from its parent's corner. This one's parent
+        // sits at the end of the row, so the menu opens there and leaves
+        // the name it is about in view; its parent used to be an empty box
+        // above the row, at the far left.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 16.dp, top = 8.dp),
+        ) {
+            RoomRowMenu(
+                state,
+                room,
+                open = menuOpen,
+                onDismiss = { menuOpen = false },
+                onDialog = { dialog = it },
+            )
+        }
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RoomAvatar(state, room, size = 40.dp)
-        Spacer(Modifier.size(12.dp))
-        Text(
-            name,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (room.highlight != FfiRoomHighlight.NONE) {
-                FontWeight.Bold
-            } else {
-                FontWeight.Normal
-            },
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-        )
 
-        if (room.notificationCount > 0uL) {
-            Badge { Text(room.notificationCount.toString()) }
-        } else if (!room.isRead) {
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
+    when (dialog) {
+        RowDialog.None -> {}
+        RowDialog.Leave -> LeaveRoomDialog(state, room, onDismiss = { dialog = RowDialog.None })
+        RowDialog.Report -> ReportRoomDialog(state, room, onDismiss = { dialog = RowDialog.None })
+        RowDialog.Notifications -> {
+            // Read when the dialog opens; nothing is selected until then.
+            val mode by androidx.compose.runtime.produceState<FfiRoomNotificationMode?>(
+                null,
+                room.roomId,
+            ) {
+                value = try {
+                    state.app.roomNotificationMode(room.roomId)
+                } catch (_: Exception) {
+                    FfiRoomNotificationMode.DEFAULT
+                }
+            }
+            RoomNotificationDialog(
+                current = mode,
+                onPick = { state.setNotificationModeOf(room.roomId, it) },
+                onDismiss = { dialog = RowDialog.None },
             )
         }
     }
 }
 
+/// The line under a room's name: its latest message, with who sent it
+/// where that is not obvious. An invitation says that it is one. A room
+/// that shares its name with another leads with the other person's ID.
+private fun roomPreview(room: FfiRoom, ambiguous: Boolean): String {
+    val who = room.directMemberId?.takeIf { ambiguous }
+    if (room.category == FfiRoomCategory.INVITED) {
+        return listOfNotNull(who, "Invitation").joinToString(" · ")
+    }
 
-/// The sidebar row's long-press menu: the category moves and mark-as-read,
-/// as the GTK sidebar's context menu offers them.
+    val body = room.latestEventBody?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() }
+    val message = when {
+        body == null -> null
+        room.latestEventIsOwn -> "You: $body"
+        // In a direct chat a message that is not ours is theirs.
+        room.isDirect -> body
+        else -> room.latestEventSender
+            ?.removePrefix("@")?.substringBefore(':')
+            ?.let { "$it: $body" } ?: body
+    }
+    return listOfNotNull(who, message).joinToString(" · ")
+}
+
+/// The room row's long-press menu: read state, notifications, the category
+/// moves, the link, the details, and the two ways out — the GTK sidebar's
+/// context menu.
 @Composable
 private fun RoomRowMenu(
     state: CommuneState,
     room: FfiRoom,
     open: Boolean,
     onDismiss: () -> Unit,
+    onDialog: (RowDialog) -> Unit,
 ) {
+    // What we are in and can read: everything but invitations, requests
+    // and rooms already left.
+    val joined = room.category != FfiRoomCategory.INVITED &&
+        room.category != FfiRoomCategory.KNOCKED &&
+        room.category != FfiRoomCategory.LEFT
+    val isSpace = room.category == FfiRoomCategory.SPACE
+
     DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
-        if (!room.isRead) {
+        if (joined && !isSpace) {
+            if (room.isRead) {
+                DropdownMenuItem(
+                    text = { Text("Mark as Unread") },
+                    onClick = {
+                        onDismiss()
+                        state.markUnread(room.roomId)
+                    },
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text("Mark as Read") },
+                    onClick = {
+                        onDismiss()
+                        state.markRead(room.roomId)
+                    },
+                )
+            }
             DropdownMenuItem(
-                text = { Text("Mark as Read") },
+                text = { Text("Notifications…") },
                 onClick = {
                     onDismiss()
-                    state.markRead(room.roomId)
+                    onDialog(RowDialog.Notifications)
                 },
             )
+            androidx.compose.material3.HorizontalDivider()
         }
         if (room.category == FfiRoomCategory.NORMAL || room.category == FfiRoomCategory.LOW_PRIORITY) {
             DropdownMenuItem(
@@ -654,25 +832,83 @@ private fun RoomRowMenu(
                 },
             )
         }
+        if (room.category == FfiRoomCategory.INVITED) {
+            DropdownMenuItem(
+                text = { Text("Accept Invitation") },
+                onClick = {
+                    onDismiss()
+                    state.changeRoomCategory(room.roomId, FfiTargetRoomCategory.NORMAL)
+                },
+            )
+        }
         DropdownMenuItem(
-            text = { Text("Leave Room") },
+            text = { Text("Copy Link") },
             onClick = {
                 onDismiss()
-                state.changeRoomCategory(room.roomId, FfiTargetRoomCategory.LEFT)
+                state.copyRoomLink(room.roomId)
             },
         )
+        if (joined && !isSpace) {
+            DropdownMenuItem(
+                text = { Text("Room Details") },
+                onClick = {
+                    onDismiss()
+                    state.openRoomDetailsOf(room)
+                },
+            )
+        }
+        androidx.compose.material3.HorizontalDivider()
+        // Any membership can be reported, an invitation above all
+        // (doc/reporting.md).
+        DropdownMenuItem(
+            text = { Text("Report Room…") },
+            onClick = {
+                onDismiss()
+                onDialog(RowDialog.Report)
+            },
+        )
+        when {
+            room.category == FfiRoomCategory.INVITED -> DropdownMenuItem(
+                text = { Text("Decline Invitation", color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    onDismiss()
+                    state.changeRoomCategory(room.roomId, FfiTargetRoomCategory.LEFT)
+                },
+            )
+            room.category == FfiRoomCategory.KNOCKED -> DropdownMenuItem(
+                text = { Text("Retract Request", color = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    onDismiss()
+                    state.changeRoomCategory(room.roomId, FfiTargetRoomCategory.LEFT)
+                },
+            )
+            joined -> DropdownMenuItem(
+                text = {
+                    Text(
+                        if (isSpace) "Leave Space…" else "Leave Room…",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onDialog(RowDialog.Leave)
+                },
+            )
+        }
     }
 }
 
 
 /// Name, optional topic, visibility, and encryption for private rooms —
-/// the GTK create dialog's essentials.
+/// the GTK create dialog's essentials. Encryption starts on for a private
+/// room, because it cannot be added to what was already said and nobody
+/// who wanted it should have to find a switch; a public room has none.
 @Composable
 private fun CreateRoomDialog(state: CommuneState, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var topic by remember { mutableStateOf("") }
     var isPublic by remember { mutableStateOf(false) }
-    var encrypted by remember { mutableStateOf(false) }
+    var encrypted by remember { mutableStateOf(true) }
     var isSpace by remember { mutableStateOf(false) }
     var alias by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -710,7 +946,7 @@ private fun CreateRoomDialog(state: CommuneState, onDismiss: () -> Unit) {
                         placeholder = { Text("my-room") },
                         singleLine = true,
                     )
-                } else {
+                } else if (!isSpace) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Switch(
                             checked = encrypted,
@@ -743,7 +979,10 @@ private fun CreateRoomDialog(state: CommuneState, onDismiss: () -> Unit) {
                 onClick = {
                     busy = true
                     error = null
-                    state.createRoom(name, topic, isPublic, encrypted, alias, isSpace) { failure ->
+                    // The switch is only on screen for a private room that
+                    // is not a space, and only then does it count.
+                    val encrypt = encrypted && !isPublic && !isSpace
+                    state.createRoom(name, topic, isPublic, encrypt, alias, isSpace) { failure ->
                         busy = false
                         if (failure == null) onDismiss() else error = failure
                     }

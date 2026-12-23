@@ -909,6 +909,27 @@ impl Timeline {
         mime: mime::Mime,
         measure: MediaMeasure,
     ) -> Result<(), TimelineError> {
+        self.send_attachment_captioned(path, mime, measure, None)
+            .await
+    }
+
+    /// Send the file at the given path as an attachment, with the given
+    /// caption.
+    ///
+    /// The caption goes out the way the specification writes one: it is the
+    /// body of the message, and the name of the file moves to `filename`.
+    /// A blank caption is no caption.
+    pub async fn send_attachment_captioned(
+        &self,
+        path: PathBuf,
+        mime: mime::Mime,
+        measure: MediaMeasure,
+        caption: Option<String>,
+    ) -> Result<(), TimelineError> {
+        let caption = caption
+            .map(|caption| caption.trim().to_owned())
+            .filter(|caption| !caption.is_empty())
+            .map(ruma::events::room::message::TextMessageEventContent::plain);
         let size = std::fs::metadata(&path)
             .ok()
             .and_then(|metadata| UInt::new(metadata.len()));
@@ -951,7 +972,7 @@ impl Timeline {
             _ => None,
         };
 
-        self.send_attachment_with(AttachmentSource::File(path), mime, info, thumbnail)
+        self.send_attachment_with(AttachmentSource::File(path), mime, info, thumbnail, caption)
             .await
     }
 
@@ -962,13 +983,16 @@ impl Timeline {
     /// does with its own recorder's file; the bytes are sent under the
     /// given name — the application's translated "Voice message" — since
     /// that is what other clients show. The waveform the toolbar measures
-    /// is the embedder's to add.
+    /// with the desktop's media stack is the embedder's to measure and hand
+    /// over: samples between 0 and 1, which the SDK writes as the
+    /// `org.matrix.msc1767.audio` block's `waveform`.
     pub async fn send_voice(
         &self,
         path: PathBuf,
         mime: mime::Mime,
         duration_ms: u64,
         filename: String,
+        waveform: Option<Vec<f32>>,
     ) -> Result<(), TimelineError> {
         let bytes = std::fs::read(&path);
         if let Err(remove_error) = std::fs::remove_file(&path) {
@@ -981,11 +1005,17 @@ impl Timeline {
         let info = AttachmentInfo::Voice(BaseAudioInfo {
             duration: Some(Duration::from_millis(duration_ms)),
             size: u64::try_from(bytes.len()).ok().and_then(UInt::new),
-            waveform: None,
+            waveform: waveform.filter(|samples| !samples.is_empty()),
         });
 
-        self.send_attachment_with(AttachmentSource::Data { bytes, filename }, mime, info, None)
-            .await
+        self.send_attachment_with(
+            AttachmentSource::Data { bytes, filename },
+            mime,
+            info,
+            None,
+            None,
+        )
+        .await
     }
 
     /// Send the given attachment, after asking the homeserver's upload
@@ -996,6 +1026,7 @@ impl Timeline {
         mime: mime::Mime,
         info: AttachmentInfo,
         thumbnail: Option<Thumbnail>,
+        caption: Option<ruma::events::room::message::TextMessageEventContent>,
     ) -> Result<(), TimelineError> {
         let matrix_timeline = self
             .matrix_timeline()
@@ -1013,6 +1044,7 @@ impl Timeline {
         let config = AttachmentConfig {
             info: Some(info),
             thumbnail,
+            caption,
             ..Default::default()
         };
 

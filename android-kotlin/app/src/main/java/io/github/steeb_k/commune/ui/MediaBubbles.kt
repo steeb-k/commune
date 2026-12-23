@@ -76,12 +76,25 @@ private fun declaredRatio(media: FfiEventKind.Media): Float? {
 /// the tallest allowed and as wide as that makes it. Knowing this before
 /// the picture is there is the whole point — the frame is the same size
 /// with a blurhash in it as with the picture.
-private fun Modifier.mediaFrame(ratio: Float, maxHeight: Dp = MAX_MEDIA_HEIGHT): Modifier =
+///
+/// `natural` is how wide the picture itself is, when the frame should not
+/// be drawn any wider than that: a small picture keeps its size instead of
+/// being blown up to the width of the bubble.
+private fun Modifier.mediaFrame(
+    ratio: Float,
+    maxHeight: Dp = MAX_MEDIA_HEIGHT,
+    natural: Dp? = null,
+): Modifier =
     layout { measurable, constraints ->
-        val widest = if (constraints.hasBoundedWidth) {
+        val bounded = if (constraints.hasBoundedWidth) {
             constraints.maxWidth
         } else {
             320.dp.roundToPx()
+        }
+        val widest = if (natural != null) {
+            minOf(bounded, natural.roundToPx())
+        } else {
+            bounded
         }
         val tallest = maxHeight.roundToPx()
         var width = widest
@@ -106,6 +119,30 @@ private fun mayAnimate(media: FfiEventKind.Media, name: String): Boolean {
     val lower = name.lowercase()
     return mime == null && (lower.endsWith(".gif") || lower.endsWith(".webp"))
 }
+
+/// The narrowest a small picture is drawn, so that it can still be seen
+/// and pressed, and the widest a sticker is.
+private val MIN_PICTURE_WIDTH = 96.dp
+private val MAX_STICKER_WIDTH = 160.dp
+
+/// How wide a picture is drawn at most, from the width it declares: a
+/// pixel of the picture to a density-independent pixel of the screen, so a
+/// 64-pixel emoji-sized image stays small and a photo, which is always
+/// wider than the bubble, still fills it. A sticker stops at sticker size
+/// whatever it declares. Null when the event declares no width.
+private fun naturalWidth(media: FfiEventKind.Media): Dp? {
+    val declared = media.width?.toInt()?.takeIf { it > 0 }
+    return when {
+        media.isSticker -> minOf(declared ?: Int.MAX_VALUE, MAX_STICKER_WIDTH.value.toInt()).dp
+        declared == null -> null
+        else -> declared.dp
+    }?.coerceAtLeast(MIN_PICTURE_WIDTH)
+}
+
+/// The name of the file behind a media message: its `filename`, and the
+/// body only where the event has none.
+private fun fileName(event: FfiTimelineItem.Event): String =
+    (event.kind as? FfiEventKind.Media)?.filename?.takeIf { it.isNotBlank() } ?: event.body
 
 /// What a frame says when its media did not come.
 @Composable
@@ -170,7 +207,7 @@ internal fun ImageBubble(
             return@LaunchedEffect
         }
         path = small
-        if (mayAnimate(media, event.body)) {
+        if (mayAnimate(media, fileName(event))) {
             val original = try {
                 state.app.getTimelineMedia(room.roomId, event.uniqueId)
             } catch (e: CancellationException) {
@@ -190,7 +227,7 @@ internal fun ImageBubble(
             .padding(bottom = 4.dp)
             .then(
                 when {
-                    ratio != null -> Modifier.mediaFrame(ratio)
+                    ratio != null -> Modifier.mediaFrame(ratio, natural = naturalWidth(media))
                     // No declared size: a stand-in until the picture says
                     // what shape it is. This is the one case that still
                     // moves the timeline, once.
@@ -208,11 +245,12 @@ internal fun ImageBubble(
             }
         }
         if (current != null) {
-            // Media fills the bubble and scales up to it, as the GTK
-            // history presents it — small originals included.
+            // Media fills its frame. The frame is the bubble's width for
+            // anything as wide as a photo and the picture's own width for
+            // a small one, which used to be scaled up to the bubble.
             MediaImage(
                 current,
-                contentDescription = event.body,
+                contentDescription = media.caption ?: fileName(event),
                 modifier = if (ratio != null) {
                     Modifier.matchParentSize()
                 } else {
@@ -284,7 +322,7 @@ internal fun VideoBubble(
         poster?.let {
             MediaImage(
                 it,
-                contentDescription = event.body,
+                contentDescription = media.caption ?: fileName(event),
                 modifier = Modifier.matchParentSize(),
                 targetSizePx = PREVIEW_SIZE,
                 fill = true,
@@ -367,7 +405,7 @@ internal fun FileBubbleRow(
         Spacer(Modifier.size(6.dp))
         Column(modifier = Modifier.weight(1f, fill = false)) {
             Text(
-                event.body,
+                fileName(event),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,

@@ -362,7 +362,9 @@ bubble or the grid was already showing — and a `load`. A picture page draws
 the preview at once with a small spinner and puts the original over it when it
 is decoded, never blinking to black between the two; a page with nothing to
 show says "Loading" and the declared size. A video or audio page shows the
-still, "Downloading · 58.0 MB" and Cancel, then becomes the player. A page
+still, "Downloading · 58.0 MB" and Cancel — a bar and "12.3 of 58.0 MB" once
+the homeserver begins to answer, see "The download is streamed" below — then
+becomes the player. A page
 that failed says whether the file is gone or could not be downloaded, with Try
 Again. Swiping to a neighbor that has not been fetched shows the same thing
 rather than a black page. Only the page on screen asks for its original; the
@@ -384,19 +386,92 @@ do not take from the picture being looked at.
   this: it spawns tasks that outlive their caller, and answers `None` for
   every kind of failure. The new calls answer with `FfiMediaFetch`, the type
   the save of a room already had.
-* **There is no progress bar, and that is the core's limit.** The SDK's
+* **There was no progress bar, and that was the core's limit.** The SDK's
   `get_media_content` returns the whole file as a `Vec<u8>` and offers no
-  stream, so neither `get_media_file` nor the new `fetch_media_file` has a
-  byte count to pass on, and both hold the file in memory before writing it.
-  The size the sender declared stands in. A real bar means the core fetching
-  media itself — an authenticated, streamed request written to disk as it
-  comes, with decryption for an encrypted source — which is a change to what
-  both applications run on and was not made here.
-* **`fetch_media_file` writes under another name and renames.**
-  `get_media_file` writes straight to the path its `exists()` check trusts, so
-  a write cut short leaves half a file that is taken for the whole one ever
-  after. The new function could not afford that, since it is the one that gets
-  cancelled. `get_media_file` itself is as it was.
+  stream, so neither `get_media_file` nor `fetch_media_file` has a byte count
+  to pass on, and both hold the file in memory before writing it. That was
+  the state of the first round; the second, below, is the core fetching the
+  file itself.
+* **Every media file is written under another name and renamed.**
+  `get_media_file` used to write straight to the path its `exists()` check
+  trusts, so a process killed during the write left half a file that was taken
+  for the whole one ever after. `fetch_media_file` never did; since the second
+  round neither does `get_media_file` — both go through `write_whole_file` and
+  its `PartialFile`. Nothing else about `get_media_file` changed.
+
+**The download is streamed, and says how far it has got.** Second round, also
+22 December 2026, also never seen on a screen. `fetch_media_file_streamed` in
+`commune-core/src/matrix/media.rs` reads the homeserver's answer a piece at a
+time and writes it — decrypted on the way — to a `….partial-<pid>-<n>` file
+beside the cache file, which is renamed into place only when it is whole. The
+facade has it as `fetch_timeline_media_streamed` and
+`fetch_history_media_streamed`, each taking an optional
+`MediaProgressListener` (`on_progress(received, total)`); the viewer's pages
+and `openTimelineFile` call those now. `fetch_timeline_media` and
+`fetch_history_media` are still there and unchanged, and nothing in the
+Kotlin application calls them any more.
+
+In the viewer, `CommuneState.viewerProgress` holds what the listener last
+said for each page being fetched, and `LoadingNotice` reads it: a spinner and
+the declared size until the core says anything, then a bar that fills over
+"Downloading · 12.3 of 58.0 MB" (`MediaFiles.formatProgress`, both numbers in
+the unit of the total). A homeserver that does not announce a length — one
+that compresses its answer — gets the spinner and what has arrived, measured
+against the size the sender declared when that is plausible. The small ring
+over a picture's preview fills the same way.
+
+Decisions:
+
+* **The request is the SDK's in everything but how its body is read.** It is
+  built by the same ruma request types the SDK's `DefaultMediaFetcher` uses,
+  with the same test for which endpoint — the authenticated
+  `/_matrix/client/v1/media/download/…` where the homeserver supports it, the
+  legacy `/_matrix/media/v3/download/…` where it does not — and sent on
+  `Client::http_client()` with `Client::access_token()`, so the proxy, the
+  TLS roots of `commune_core::tls` and the user agent are the session's own.
+  There is no second HTTP client.
+* **Anything but a successful answer is handed back to the SDK.** A 401
+  wants a token refresh, a 429 wants a wait, and a 404 wants its Matrix error
+  read; the SDK's request does all three. So a streamed fetch that is answered
+  with a failure status drops the answer and calls `fetch_media_file`, before
+  a byte has been written. So does a thumbnail request and a session with no
+  access token. The cost is one extra request on a failure.
+* **An encrypted file is decrypted as it streams, by the SDK's decryptor.**
+  `matrix_sdk_base::crypto::AttachmentDecryptor` is what the SDK itself uses;
+  it wraps a blocking reader and reads an empty read as the end of the
+  attachment, checking the SHA-256 of the ciphertext there. `ChunkFeed` hands
+  it one piece of the answer at a time and is never read while empty until the
+  stream has ended. Plaintext reaches the partial file before the hash is
+  known, which is why the rename waits for the verdict: a mismatch removes the
+  partial file and answers `Gone`. `matrix-sdk-base` became a named dependency
+  of `commune-core` for this one type; it was already in the tree at the same
+  revision, and the application names it too.
+* **Dropping the call leaves nothing.** `PartialFile` removes its file when
+  it is dropped uncommitted, so a cancelled fetch, a failed one and a hash
+  mismatch all clean up the same way. A process killed outright cannot, so the
+  first streamed fetch of a process removes `….partial-…` files more than a
+  day old.
+* **A stall is an error, a long download is not.** There is no limit on the
+  whole fetch. Sixty seconds without the answer beginning, or without a next
+  piece, ends it as `Unreachable`, which the viewer shows with Try Again. An
+  answer that ends short of its announced length is `Unreachable` too.
+* **What is streamed stays out of the SDK's media store.** The store keeps
+  media as blobs in SQLite, and `get_media_content(…, true)` puts every file
+  it fetches there as well as in the cache directory — a second copy of a
+  58 MB video. The streamed path writes the file and nothing else. It does
+  read the store first: a file this session sent is already there, and is
+  written out from it without a request.
+* **The listener is called about a hundred times**, not once per piece:
+  `ProgressMeter` reports every 1 % of the total, never less than 64 KiB or
+  more than 1 MiB apart, plus the start and the end. It is called on a thread
+  of the core, and `CommuneState` posts to the main thread and drops a report
+  whose viewer has gone.
+
+Not done: a download that was cut off starts again from nothing. Resuming
+would need a `Range` request and, for an encrypted file, the cipher and the
+hash carried across — the SDK's decryptor cannot be started in the middle.
+Saving a room (`fetch_media_for_export`) and the bubbles' small copies
+(`get_media_file`) still fetch through the SDK into memory.
 
 **The viewer has a bar.** Back, the file name, "3 of 12 · alice · 22 Dec 2026,
 14:03", save and share. It is up when the viewer opens; a single tap puts it
@@ -422,7 +497,193 @@ draw a cell, and a tap on a cell opens the viewer at once.
 
 Rebase guide for this section: nothing upstream has. After a facade change
 regenerate the bindings; `getTimelineMediaPreview`, `fetchTimelineMedia`,
-`getHistoryMediaPreview` and `fetchHistoryMedia` are in the committed
-`core/commune_core.kt`, and so are the five new fields of
-`FfiEventKind.Media`. Anyone narrowing `updates_paths.xml` keeps `shared/` or
+`getHistoryMediaPreview`, `fetchHistoryMedia`, the two `…Streamed` calls and
+`MediaProgressListener` are in the committed `core/commune_core.kt`, and so
+are the five new fields of `FfiEventKind.Media`. On an SDK bump, read
+`DefaultMediaFetcher` in the SDK's `media.rs` against
+`media_download_request`: the endpoint test is copied from it, and
+`AttachmentDecryptor`'s empty-read-is-the-end rule is what `ChunkFeed` is
+built around. Anyone narrowing `updates_paths.xml` keeps `shared/` or
 opening a file and sharing from the viewer stop resolving.
+
+## The composer, the action sheet and attachments — second round of 22 December 2026
+
+The same heavy-use pass, the part of it that is the room's bottom half and
+what a long press opens. **Compiled; none of it has been seen on a screen.**
+The checks are in `doc/eyeball-android.md` under this date.
+
+### The action sheet offers what will work
+
+`EventActionSheet` takes a `SheetPlace` — `Room`, `Thread` or `Pinned` — and is
+composed by all three screens. It used to be composed by the room alone, so a
+long press in a thread or in the pinned list armed `actionSheetEvent` and
+showed nothing until the way back, where the sheet opened over the wrong
+list; `closePinned()` now clears it as `closeThread()` did.
+
+What each entry asks before it is offered:
+
+* _Remove…_ — `CommuneState.canRemove`: one's own message when
+  `can_redact_own`, anybody's when `can_redact_other`. It was offered on own
+  messages only, so a moderator could not moderate. The answer is
+  `message_permissions()` on the facade, three booleans out of the room's
+  `Permissions`, fetched when the room opens and again each time the sheet
+  does. Until the first answer own messages are removable and nobody else's
+  is.
+* _Pin_ / _Unpin_ — `can_pin`, and not offered at all until the core has said
+  so. It was offered to everybody and failed for most.
+* _Report…_ — other people's messages only.
+* _Copy Text_ — a text message's body, or a media message's caption. The body
+  of a picture without a caption is its file name.
+* _Edit_ — own text messages, in the room and in a thread.
+* _Reply_, _Reply in Thread_, _Select_ — the room only. A thread's composer
+  sends into the thread and has no reply of its own; selection is the room's
+  bar.
+* _Save_ — the room only. `get_timeline_media()` finds an item by its unique
+  ID in the room's live timeline, and an item of a thread or of the pinned
+  list has a different one there. By the same reading, **pictures, videos,
+  files and voice messages inside a thread or the pinned list cannot be
+  fetched reliably** — the ID is not found, or is some other message's.
+  Found by reading the code while wiring the sheet, not seen on a device and
+  not fixed here: it wants the media calls to take the timeline they are
+  asked about, which is the facade's media half and somebody else's change
+  in flight. _Properties_ has the same
+  root (`event_source()` reads the live timeline) and says "not available"
+  for a threaded reply.
+* _Show in Room_ — the pinned list only; the same jump a tap makes.
+* _Try Sending Again_ and _Discard_ — a local echo; the first once it has
+  failed (`doc/failed-sends.md`).
+* The quick reactions — not in the pinned list, whose timeline the facade
+  cannot react through. In a thread they go through
+  `toggle_thread_reaction()`, because a reply in a thread is not in the
+  room's own timeline and the SDK reacts through a timeline that holds the
+  event.
+
+The order is by how often a thing is reached for — Reply, Reply in Thread,
+Edit, Copy Text, Forward, Select, Save, Pin, Copy Message Link, Properties,
+Report — with the destructive entry last and in the error color, and every
+row has an icon. The sheet opens whole (`skipPartiallyExpanded`); it used to
+open at half height with the lower entries under the fold and nothing to say
+so. Where even the screen is too short the list scrolls and an arrow over a
+fade says there is more. The sheet reads the message through
+`currentEvent()`, so a pin or a reaction that lands while it is open shows.
+
+_Remove…_ asks first (`RemoveDialog`), with an optional reason when the
+message is somebody else's; `redact_event_because()` carries it. The
+selection bar's _Remove_ goes through the same dialog and the same
+`canRemove`. What the timeline shows afterwards is unchanged and was already
+right: the core delivers a redacted item as `FfiEventKind.Redacted` and the
+bubble reads "Message removed" in italics, where the desktop reads the same.
+
+### The composer
+
+* **Reply and Edit put the cursor in the entry.** `Composer` takes a
+  `focusRequest` — the unique ID of the armed reply or edit — and asks for
+  focus and the keyboard when it changes, twice: at once, which is enough
+  after a swipe, and again 350 ms later, when the action sheet has gone. The
+  sheet is a window of its own, the room's window has no focus while it
+  leaves, and a keyboard asked for by a window without focus does not come.
+* **A completed mention is drawn as a pill.** It is still the characters
+  `@Name` in the entry — that is what `send` and `sendEdit` find a mention
+  by — styled through a `VisualTransformation` with an identity offset
+  mapping (`mentionRanges`). A backspace into one removes all of it
+  (`wholeMentionDelete`): half a mention was sent as plain text. A real pill
+  — an inline object that is not characters — is not something
+  `OutlinedTextField` over a `TextFieldValue` can hold; that would be a
+  different field.
+* **`:shortcode` completes emoji**, from the table the reaction chooser reads
+  (`assets/emoji.json`, `gen-emoji-data.py`). The table has names and
+  keywords, not shortcodes, so a name is matched with its spaces as
+  underscores (`:thumbs_up`), then by keyword, and some forty shortcodes
+  people type from habit (`:+1:`, `:tada:`, `:joy:`) are an alias map in
+  `RoomScreen.kt`. A shortcode typed whole, closing colon included, becomes
+  its emoji unless one of the account's own emoticons has that name. The
+  packs' emoticons complete in the same row, first.
+* **Completion follows the cursor**, not the end of the text.
+* **The attach menu** has icons and five entries: _Photos and Videos_ (the
+  system photo picker, `PickMultipleVisualMedia`, up to twenty, no storage
+  permission), _Take Photo_, _Record Video_ (`CaptureVideo`, into the same
+  `outgoing/camera/` directory through the same FileProvider; the manifest's
+  `<queries>` gained `VIDEO_CAPTURE`), _Attach File_ and _Share Location_.
+
+### The preview page
+
+Everything picked lands on one page (`AttachmentPreviewPage`, a full-window
+dialog) in place of the "Send File? (4 picked)" dialog that stepped through
+them: each file with its picture or a video's first frame, its name and size
+and a button that takes it back out, then one caption field and Send.
+`CommuneState.pendingAttachments` is the list; the queue and its "Send All"
+are gone. Where the sections above and the older entries of
+`doc/eyeball-android.md` say "Send File?", `pendingAttachment` or "Send All",
+this page is what they now mean.
+
+The caption goes on the **first** file. A caption is a field of one message —
+MSC2530, in the specification since 1.10: `body` is the caption and
+`filename` the name — and `send_attachment_captioned()` hands it to the SDK's
+`AttachmentConfig`. The same call turns on the send queue's upload-progress
+reporting.
+
+### Delivery state
+
+A local echo says how far it has got under its words (`SendStateLine`): a
+clock and "Sending…" while it waits in the queue — where a message written
+offline sits — and "Not sent" in the error color with _Retry_ and _Discard_
+once it has failed, for both kinds of failure. A media echo shows the upload
+as a bar with a percentage when the queue reports one
+(`FfiTimelineItem.Event.upload_progress`, from
+`EventSendState::NotSentYet { progress }`) and carries _Cancel_, which is
+`discard_local_echo()`: the SDK's redaction of a local echo aborts its send
+handle, upload included.
+
+Own bubbles no longer print the sender's name: on one's own side, in one's
+own color, with the time before it, it read as a mirrored "09:14 alice". The
+time alone stays.
+
+### What a media bubble prints
+
+`FfiEventKind.Media` gained `filename`, `caption`, `is_voice`, `is_sticker`
+and `waveform`. The caption is ruma's `caption()`: present only when the event
+has a `filename` that differs from its body. The bubble prints the caption
+and nothing else — the body of a picture without one is its file name, which
+used to be printed under it as though it were a caption. File rows, the
+viewer's title, saving and opening use `filename`.
+
+A picture is drawn no wider than it is: a pixel of the picture to a
+density-independent pixel, 96 dp at least, so a small image keeps its size
+and a photo still fills the bubble. This reverses a deliberate choice — the
+frame used to scale small originals up to the bubble, as the GTK history
+does — because a 48-pixel image blown up to 320 dp was the complaint. A
+sticker stops at 160 dp and has no bubble behind it.
+
+A location prints no body: it is the raw `geo:` URI, and the map says it. A
+code block has a copy button in its corner (`RichText.kt`).
+
+### Going to a message
+
+A search result, a tap on a pinned message and _Show in Room_ all call
+`CommuneState.jumpToEvent()`. **The facade has no timeline focused on an
+event** — `Room::focused_timeline()` exists in the core and nothing exports
+it — so the message is looked for in the room's own timeline and older
+history is pulled in, up to forty pages, until it turns up; a bar over the
+composer says "Looking for the message…" with a Cancel. The timeline then
+scrolls it a third of the way down, lets go of the bottom, and tints it for
+three seconds. This is the desktop's preference for the live timeline
+(`doc/search.md`) without its fallback: a message further back than forty
+pages, or a reply inside a thread — hidden from the room's timeline — is not
+reached, and a toast says which. The fallback wants a focused-timeline
+listener on the facade with pagination both ways.
+
+### Shields
+
+One shield for a run of messages from the same sender with the same verdict,
+not one a bubble; smaller, and a tap opens a dialog that says what it means.
+`doc/message-shields.md` has the reasoning.
+
+### Rebase guide, for this round
+
+Nothing upstream has. The facade additions are one block ahead of the
+"Updates" section of `facade.rs` — `FfiMessagePermissions`,
+`message_permissions`, `redact_event_because`, `send_attachment_captioned`,
+`send_voice_message_with_waveform`, `toggle_thread_reaction` — plus five
+fields on `FfiEventKind::Media` and `upload_progress` on the event item.
+`Timeline::send_voice` takes the waveform and `send_attachment_with` the
+caption; `send_attachment` is `send_attachment_captioned` with none.

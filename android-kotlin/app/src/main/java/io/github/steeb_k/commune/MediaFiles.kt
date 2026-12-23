@@ -130,6 +130,29 @@ object MediaFiles {
         else -> "$bytes B"
     }
 
+    /// How far a download has got, as "12.3 of 23.9 MB": both numbers in
+    /// the unit the total reads best in, so the first is not a row of
+    /// changing units on its way up.
+    fun formatProgress(received: Long, total: Long): String {
+        val (unit, name, digits) = when {
+            total >= 1024L * 1024 * 1024 -> Triple(1024.0 * 1024.0 * 1024.0, "GB", 1)
+            total >= 1024 * 1024 -> Triple(1024.0 * 1024.0, "MB", 1)
+            total >= 1024 -> Triple(1024.0, "KB", 0)
+            else -> Triple(1.0, "B", 0)
+        }
+        val format = "%.${digits}f"
+        return "${format.format(received / unit)} of ${format.format(total / unit)} $name"
+    }
+
+    /// The share of a download that has arrived, from 0 to 1, or `null`
+    /// when there is no total to measure it against.
+    fun progressFraction(received: Long, total: Long?): Float? =
+        if (total == null || total <= 0) {
+            null
+        } else {
+            (received.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
+        }
+
     /// A duration in milliseconds as a clock reads it: 0:07, 3:25, 1:02:03.
     fun formatDuration(millis: Long): String {
         val seconds = (millis + 500) / 1000

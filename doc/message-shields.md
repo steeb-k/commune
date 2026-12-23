@@ -43,3 +43,25 @@ coming. The `matrix-sdk-base` crate joined the dependencies for the
 * The cause sentences live in one function each in `content.rs` and
   `mod.rs`; if the SDK grows a new `UtdCause` or shield code, the match
   breaks loudly and the new arm writes itself.
+
+## On Android: one shield for a run
+
+The Kotlin bubble drew the shield on every message, as the desktop row does,
+and in a room with somebody whose device is unverified that is every bubble
+of theirs: a column of red marks that stopped meaning anything. The premise
+above — "most messages draw nothing, which is what keeps the two that do
+readable" — is the design, and that screen had lost it. So, second round of
+22 December 2026 (compiled, not yet seen):
+
+* **The verdict is unchanged** and still computed per message; nothing is
+  hidden from `FfiTimelineItem.Event.shield`.
+* **It is drawn once for a run**: on a message whose predecessor in the list
+  is from a different sender, is not a message, or carries a different
+  verdict (`Timeline` in `ui/RoomScreen.kt`, `showShield`). A change of
+  verdict in the middle of a run — a message sent in the clear among
+  encrypted ones — therefore still shows.
+* **It is smaller and less saturated**, and a tap opens a dialog with the
+  code's sentence and what the mark does and does not mean, where it used to
+  raise a toast.
+
+The desktop row is untouched.

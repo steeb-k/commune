@@ -275,3 +275,19 @@ virtual pointer and screenshots. It is how the desktop half of
 `doc/media-saving.md` was run on 17 December 2026 without touching the desktop
 of the person at the machine. Its `README.md` has the commands and the five
 things that had to be found out the hard way.
+
+## The streamed media fetch, against the server
+
+`commune-core/src/matrix/media.rs` has one test that is ignored unless asked
+for, `streamed_fetch_against_a_homeserver`. It borrows a session — a homeserver
+URL, a user ID, a device ID and an access token from a login made with `curl` —
+and fetches one media the server already holds, so it reads and sends nothing.
+It checks what no unit test can: that the request the core builds itself is
+answered, that the length the homeserver announces is the length of the file,
+that the bytes are the ones the SDK's own fetch returns, that a fetch stopped
+halfway leaves no file and no partial file, and that a media the server does
+not have is `Gone`. The variables it wants are in the comment above it.
+
+It cannot check an encrypted media: a session borrowed by token has none of
+the room's keys. The decryption is covered by the unit tests beside it, which
+encrypt with the SDK's own `AttachmentEncryptor`.

@@ -31,3 +31,15 @@ for later.
 The action is `event.retry-send` in `event_actions/group.rs` beside
 `event.cancel-send`, and one menu item in `context_menu.blp`. If upstream
 reshapes the actions group, those two are the whole feature.
+
+## On Android
+
+`SendStateLine` in `ui/RoomScreen.kt`, second round of 22 December 2026,
+compiled and not yet seen. A local echo shows a clock and "Sending…" while
+it waits, and "Not sent" with _Retry_ and _Discard_ once it has failed —
+both error states, for the reason above. _Retry_ is `retry_sends()`, which
+re-enables the send queue and respawns its tasks, so it retries everything
+unsent in every room and not the one message: the facade has no per-item
+`unwedge()`. The long-press sheet carries _Try Sending Again_ and _Discard_
+for the same echo. A media echo also shows its upload and can be cancelled;
+`doc/android-room-screen.md`, "Delivery state".

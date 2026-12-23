@@ -1,5 +1,7 @@
 package io.github.steeb_k.commune.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -140,20 +142,52 @@ private fun headingStyle(level: Int, base: TextStyle): TextStyle {
     )
 }
 
+/// A code block: the code in a box that scrolls sideways, and a button in
+/// its corner that copies the whole of it — selecting text inside a
+/// message is not something a long press does here, so without the button
+/// the only way to the code was to copy the entire message.
 @Composable
 private fun CodeBlock(text: String, style: TextStyle) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        Text(
-            text,
-            style = style.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            softWrap = false,
+        Box(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                // Room for the button, so the first line is not under it.
+                .padding(start = 8.dp, end = 36.dp, top = 6.dp, bottom = 6.dp),
+        ) {
+            Text(
+                text,
+                style = style.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                softWrap = false,
+            )
+        }
+        androidx.compose.material3.Icon(
+            androidx.compose.material.icons.Icons.Outlined.ContentCopy,
+            contentDescription = "Copy code",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(2.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f))
+                .clickable {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(text.trimEnd('\n')))
+                    // Android 13 and later show their own confirmation.
+                    if (android.os.Build.VERSION.SDK_INT < 33) {
+                        android.widget.Toast
+                            .makeText(context, "Code copied", android.widget.Toast.LENGTH_SHORT)
+                            .show()
+                    }
+                }
+                .padding(6.dp)
+                .size(16.dp),
         )
     }
 }

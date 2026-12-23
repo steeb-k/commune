@@ -149,6 +149,21 @@ messages" would sometimes be a lie.
    `PinnedEventsRoom` trait that no longer exists — if the pin moves backwards,
    this is where it breaks.
 
+## On Android
+
+`ui/PinnedScreen.kt`. Second round of 22 December 2026, compiled and not yet
+seen: a tap on a pinned message goes to it in the room
+(`CommuneState.jumpToEvent()`, see `doc/android-room-screen.md`, "Going to a
+message"), and a long press opens the action sheet in its `Pinned` form —
+Copy Text, Forward, Unpin, Copy Message Link, Show in Room, Properties,
+Report, Remove. It used to arm a sheet the screen never drew,
+which then opened over the room on the way back. No reactions there: the
+facade reacts through the live timeline or the open thread's, not the
+pinned one.
+
+_Pin_ and _Unpin_ are offered only where `message_permissions()` says our
+member may send `m.room.pinned_events`. They were offered to everybody.
+
 ## Not done
 
 * **No preview of the pinned message in the timeline row.** See above.

@@ -31,6 +31,13 @@ order and the unordered ones follow by activity.
   rather than half-shipping it. The row on the spec-gaps page stays
   partial for exactly this.
 
+## On Android
+
+Not done. `FfiRoom` does not carry `tag_order`, and the Kotlin room list
+sorts every section, Favorites included, by latest activity and then by
+name (`android-rooms.md`). Reading the order would be one field on the
+record and one more key in the comparator in `ui/SidebarScreen.kt`.
+
 ## Rebase guide
 
 The property and `update_tag_order` live in `session/room/mod.rs` beside

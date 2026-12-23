@@ -73,6 +73,16 @@ class MainActivity : ComponentActivity() {
             if (uris.isNotEmpty()) state.queueAttachmentsFromUris(uris)
         }
 
+    // The system photo picker: pictures and videos, several at once, with
+    // no storage permission — it hands over only what was picked. On a
+    // device without one the contract falls back to the document picker
+    // by itself. What comes back goes onto the same preview page as a
+    // picked file.
+    private val visualMediaPicker =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+            if (uris.isNotEmpty()) state.queueAttachmentsFromUris(uris)
+        }
+
     /// The file the camera app was last asked to fill, until it answers.
     /// `TakePicture` reports only whether a picture was taken, not where,
     /// so the activity has to remember the URI it handed over; it is also
@@ -82,12 +92,25 @@ class MainActivity : ComponentActivity() {
 
     /// The composer's "Take Photo". A shot that came back goes through
     /// `queueAttachmentsFromUris` exactly as a picked file does, so it
-    /// lands in the same "Send File?" preview and nothing is sent until
+    /// lands in the same attachment preview page and nothing is sent until
     /// that is confirmed. A cancelled shot leaves behind the empty file the
     /// camera was given, and that is removed here rather than left to sit
     /// in the cache.
     private val photoTaker =
         registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+            val uri = cameraUri ?: return@registerForActivityResult
+            cameraUri = null
+            if (taken) {
+                state.queueAttachmentsFromUris(listOf(uri))
+            } else {
+                cameraFile(uri)?.delete()
+            }
+        }
+
+    /// The composer's "Record Video": the camera app again, asked for a
+    /// video, which it writes where `takePhoto()` has photos written.
+    private val videoTaker =
+        registerForActivityResult(ActivityResultContracts.CaptureVideo()) { taken ->
             val uri = cameraUri ?: return@registerForActivityResult
             cameraUri = null
             if (taken) {
@@ -112,11 +135,21 @@ class MainActivity : ComponentActivity() {
     /// itself: CAMERA is declared in the manifest for calls and the QR
     /// scanner, and an application that declares it and has not been
     /// granted it is refused IMAGE_CAPTURE with a SecurityException.
-    private fun takePhoto() {
+    private fun takePhoto() = capture(video = false)
+
+    private fun recordVideo() = capture(video = true)
+
+    private fun capture(video: Boolean) {
         val ensure = state.ensureCameraPermission ?: return
         ensure { granted ->
             if (!granted) {
-                state.toast("Taking a photo needs the camera permission")
+                state.toast(
+                    if (video) {
+                        "Recording a video needs the camera permission"
+                    } else {
+                        "Taking a photo needs the camera permission"
+                    }
+                )
                 return@ensure
             }
             val dir = cameraDir()
@@ -128,16 +161,22 @@ class MainActivity : ComponentActivity() {
             dir.mkdirs()
             val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
                 .format(java.util.Date())
-            val file = java.io.File(dir, "IMG_$stamp.jpg")
+            val file = java.io.File(dir, if (video) "VID_$stamp.mp4" else "IMG_$stamp.jpg")
             val uri = androidx.core.content.FileProvider
                 .getUriForFile(this, "$packageName.updates", file)
             cameraUri = uri
             try {
-                photoTaker.launch(uri)
+                if (video) videoTaker.launch(uri) else photoTaker.launch(uri)
             } catch (_: android.content.ActivityNotFoundException) {
                 cameraUri = null
                 file.delete()
-                state.toast("There is no camera app to take a photo with")
+                state.toast(
+                    if (video) {
+                        "There is no camera app to record a video with"
+                    } else {
+                        "There is no camera app to take a photo with"
+                    }
+                )
             }
         }
     }
@@ -280,6 +319,8 @@ class MainActivity : ComponentActivity() {
         if (::state.isInitialized) {
             state.pickAttachment = null
             state.takePhoto = null
+            state.pickVisualMedia = null
+            state.recordVideo = null
             state.pickAvatar = null
             state.pickRoomAvatar = null
             state.pickImagePackFile = null
@@ -300,6 +341,14 @@ class MainActivity : ComponentActivity() {
         state = (application as CommuneApplication).state
         state.pickAttachment = { attachmentPicker.launch(arrayOf("*/*")) }
         state.takePhoto = { takePhoto() }
+        state.pickVisualMedia = {
+            visualMediaPicker.launch(
+                androidx.activity.result.PickVisualMediaRequest(
+                    ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                )
+            )
+        }
+        state.recordVideo = { recordVideo() }
         savedInstanceState?.getString("camera_uri")?.let {
             cameraUri = android.net.Uri.parse(it)
         }
@@ -376,7 +425,7 @@ class MainActivity : ComponentActivity() {
         // alone was destroyed, and when a finished task is reopened from
         // Recents. An app that was cold-started by a share therefore got
         // the share again on every such relaunch — the same photo in the
-        // "Send File?" preview each morning, for as long as the task
+        // attachment preview each morning, for as long as the task
         // lived — and Cancel could not stop it, because nothing done to the
         // intent in here (`handleShare` clearing its action, `setIntent`)
         // reaches the system's copy. The same held for a notification's
@@ -542,10 +591,17 @@ private fun CommuneApp(state: CommuneState) {
                 BackHandler { state.closeSettings() }
                 SettingsScreen(state)
             } else if (state.openSpace != null) {
-                BackHandler { state.closeSpace() }
+                // To the space this one was opened from, when it is a
+                // subspace, and to the room list otherwise.
+                BackHandler { state.spaceBack() }
                 SpaceScreen(state, state.openSpace!!)
             } else if (room == null) {
                 SidebarScreen(state)
+            } else if (room.category == io.github.steeb_k.commune.core.FfiRoomCategory.INVITED) {
+                // An invitation is a question before it is a room: its own
+                // page, which the room replaces once the invite is accepted.
+                BackHandler { state.closeRoom() }
+                io.github.steeb_k.commune.ui.InviteScreen(state, room)
             } else if (state.membersOpen) {
                 BackHandler { state.closeMembers() }
                 MembersScreen(state, room)

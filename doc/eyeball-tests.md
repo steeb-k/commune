@@ -1630,3 +1630,28 @@ desktop, so none of them is struck.
       Selection" row, and turns the selection mode off.
 * [ ] **Leaving the selection mode lets go of everything**: no check is left
       on any media, and a click opens the viewer again.
+
+## Animated avatars and a GIF shown twice — fix of 22 December 2026
+
+`doc/macos.md`, "One decoder, several handles". On Linux the first two of
+these used to abort the process: the headless rig did it on the first switch
+away from a room showing the avatar, and after the fix went through eighty
+switches with the avatar and two copies of one GIF still moving. That was a
+rig under the Cairo renderer, driven by a script; nobody has watched it on a
+real desktop.
+
+* [ ] **An animated avatar in a busy room.** Give an account a GIF for an
+      avatar and open a room where it has sent several messages and read the
+      last one: the app stays up while scrolling up and down for a minute,
+      and the avatar moves wherever it is drawn — beside each group of
+      messages, in the read receipts, in the member list.
+* [ ] **Leaving and coming back.** With that room open, switch to another
+      room and back several times, quickly: no crash, and the avatar picks up
+      moving rather than sitting on one frame.
+* [ ] **The same GIF twice in one timeline.** Send one animated GIF file
+      twice in a row and re-open the room so both load together: both play,
+      at the same speed as the file does in an image viewer, neither at
+      double speed nor dropping every other frame.
+* [ ] **A GIF in the timeline and in the media viewer.** Click one of them:
+      it plays in the viewer, and the one in the timeline is still playing
+      when the viewer closes.

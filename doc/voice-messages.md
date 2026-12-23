@@ -93,3 +93,39 @@ under "Signing".
   carry over.
 * If a rebase moves `load_audio_info` or `send_attachment`, follow them; the
   recorder itself does not care.
+
+## On Android
+
+`CommuneState.startVoiceRecording` / `stopVoiceRecording` record Ogg Opus
+with `MediaRecorder` into `cache/outgoing/` and hand the file to the core,
+which reads and removes it. Second round of 22 December 2026, compiled and
+not yet heard:
+
+* **The first recording after the permission prompt.** The answer to the
+  prompt is delivered while the window is still on its way back to the
+  front, and the recorder was started inside that callback — by an
+  application the system does not yet count as in the foreground. The first
+  message after the prompt was lost, with "Could not read the voice
+  recording: No such file or directory" in the log, and the second worked.
+  The start is now posted, and put off 300 ms more when the window is not
+  visible yet. **This is a fix by reasoning, not by reproduction**: the
+  emulator was not available to this change, and the exact way the file
+  went missing was not established.
+* **Nothing is dropped in silence.** Every way a recording can fail to
+  become a message now says so in a toast: the recorder would not start,
+  `stop()` threw (it does when it was given no sound), the file is empty or
+  gone, the recording was under half a second, the room was left, the
+  permission was refused. They all used to return without a word.
+* **The waveform.** `MediaRecorder.getMaxAmplitude()` is sampled ten times a
+  second while recording and folded into 30–100 samples scaled to the
+  loudest (`voiceWaveform`), which `send_voice_message_with_waveform()`
+  passes to `BaseAudioInfo.waveform`; the SDK writes the
+  `org.matrix.msc1767.audio` block. The desktop measures the finished file
+  through GStreamer instead (`load_audio_info`); this measures while it
+  records because Android has no equivalent that is not a decoder loop.
+* **The bubble.** A voice message is a play button, its waveform — the part
+  played in the accent color — and "0:03 / 0:12"; an audio file is the same
+  under its name, with a progress line when it carries no waveform.
+  `FfiEventKind.Media` has `is_voice`, `waveform` (0 to 1, from the block's
+  0 to 1024) and takes its duration from the block when `info` has none. It
+  used to be a generic card that said "Voice message.ogg".

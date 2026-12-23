@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,18 +49,71 @@ import io.github.steeb_k.commune.core.FfiSticker
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GifPickerSheet(state: CommuneState) {
-    var tab by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { state.loadStickerPacks() }
 
+    // The tab it was last on. An account that has never chosen opens on
+    // the stickers when it has any and on the GIFs when it has none —
+    // which, until the packs have loaded, is the GIFs when there is a GIF
+    // service at all: the button used to open on an empty sticker tab for
+    // everybody without packs, which is most people.
+    val gifs = remember { io.github.steeb_k.commune.core.gifSearchAvailable() }
+    val tab = when {
+        !gifs -> 0
+        state.pickerTab != null -> state.pickerTab ?: 0
+        state.stickerPacksLoaded && state.stickerPacks.isNotEmpty() -> 0
+        else -> 1
+    }
+
     ModalBottomSheet(onDismissRequest = { state.closeGifPicker() }) {
-        TabRow(selectedTabIndex = tab) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Stickers") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("GIFs") })
+        if (gifs) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(
+                    selected = tab == 0,
+                    onClick = { state.rememberPickerTab(0) },
+                    text = { Text("Stickers") },
+                )
+                Tab(
+                    selected = tab == 1,
+                    onClick = { state.rememberPickerTab(1) },
+                    text = { Text("GIFs") },
+                )
+            }
         }
 
         when (tab) {
             0 -> StickerTab(state)
             else -> GifTab(state)
+        }
+    }
+}
+
+/// What a tab says when it has nothing to show: a line, and under it what
+/// to do about it.
+@Composable
+private fun PickerNotice(title: String, detail: String? = null, error: Boolean = false) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        modifier = Modifier.fillMaxWidth().height(240.dp).padding(horizontal = 32.dp),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (error) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        if (detail != null) {
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }
@@ -72,13 +124,11 @@ private fun StickerTab(state: CommuneState) {
         !state.stickerPacksLoaded ->
             LoadingRing(modifier = Modifier.fillMaxWidth().height(280.dp))
 
-        state.stickerPacks.isEmpty() -> Text(
-            "No sticker packs on this account yet. Packs follow the " +
-                "image-pack convention (im.ponies), shared with the other " +
-                "clients that use it.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp).height(240.dp),
+        state.stickerPacks.isEmpty() -> PickerNotice(
+            "No stickers yet",
+            "Make a sticker pack in Settings, under Stickers and Emoji, or turn on a " +
+                "pack that a room you are in shares. Packs made in other apps show up " +
+                "here too.",
         )
 
         else -> LazyVerticalGrid(
@@ -129,11 +179,18 @@ private fun StickerCell(state: CommuneState, sticker: FfiSticker) {
 @Composable
 private fun GifTab(state: CommuneState) {
     var query by remember { mutableStateOf("") }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val search = {
+        if (query.isNotBlank() && !state.gifBusy) {
+            keyboard?.hide()
+            state.searchGifs(query.trim())
+        }
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
@@ -142,10 +199,18 @@ private fun GifTab(state: CommuneState) {
             placeholder = { Text("Search GIFs") },
             singleLine = true,
             modifier = Modifier.weight(1f),
+            // The keyboard's own key searches, as its magnifying glass
+            // promises.
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onSearch = { search() },
+            ),
         )
         IconButton(
             enabled = query.isNotBlank() && !state.gifBusy,
-            onClick = { state.searchGifs(query.trim()) },
+            onClick = search,
         ) {
             Icon(
                 painterResource(R.drawable.ic_system_search_symbolic),
@@ -158,11 +223,20 @@ private fun GifTab(state: CommuneState) {
         state.gifResults.isEmpty() && state.gifBusy ->
             LoadingRing(modifier = Modifier.fillMaxWidth().height(280.dp))
 
-        state.gifResults.isEmpty() -> Text(
-            "Search for a GIF to send.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp).height(240.dp),
+        state.gifResults.isEmpty() && state.gifError != null -> PickerNotice(
+            "The search did not work",
+            state.gifError,
+            error = true,
+        )
+
+        state.gifResults.isEmpty() && state.gifSearchedTerm != null -> PickerNotice(
+            "No GIFs found",
+            "Nothing matched \u201c${state.gifSearchedTerm}\u201d. Try other words.",
+        )
+
+        state.gifResults.isEmpty() -> PickerNotice(
+            "Search for a GIF",
+            "Type a word or two above and it is sent as soon as you tap one.",
         )
 
         else -> LazyVerticalGrid(
@@ -174,6 +248,21 @@ private fun GifTab(state: CommuneState) {
                 // The last row coming into view asks for the next page.
                 if (index == state.gifResults.size - 1 && state.gifHasNext) {
                     LaunchedEffect(index) { state.loadMoreGifs() }
+                }
+            }
+            // The next page on its way, or the reason it did not come.
+            if (state.gifBusy) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    LoadingRing(modifier = Modifier.fillMaxWidth().height(56.dp))
+                }
+            } else if (state.gifError != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        "Could not load more.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(12.dp),
+                    )
                 }
             }
         }

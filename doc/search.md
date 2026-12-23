@@ -448,4 +448,22 @@ Integration points, which are where a rebase will conflict:
   moment it is needed, rather than a second visit to press a button.
 * A persistent index on Windows. It is in memory there, so every launch starts
   from nothing and only the history loaded since is searchable.
-* Highlighting the matched terms within a result row.
+* Highlighting the matched terms within a result row — on the desktop. The
+  Android page does (below).
+
+## On Android
+
+`ui/RoomSearchScreen.kt`, second round of 22 December 2026, compiled and not
+yet seen. The page was a list of plain text that could not be tapped. Now:
+the keyboard's search key searches and the field has the cursor as the page
+opens; "Searching…" shows while it does; a result names its sender by
+display name (from the room's member list, the localpart for somebody who
+has left); every word of the term is marked in the body; "No messages found
+for …" is told apart from "nothing searched yet" and from a failure; and a
+result opens the room at its message through `CommuneState.jumpToEvent()`.
+
+That jump stays in the live timeline and pulls older history in until the
+message is there — the first half of `focus_on_event()` above, without the
+second: the facade exports no focused timeline, so a hit further back than
+forty pages, or inside a thread, is reported and not reached.
+`doc/android-room-screen.md`, "Going to a message", has the mechanism.

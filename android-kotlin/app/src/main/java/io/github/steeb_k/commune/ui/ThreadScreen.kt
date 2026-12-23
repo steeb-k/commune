@@ -52,11 +52,27 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
                 onLoadOlder = { state.paginateThread() },
             )
         }
+        // An edit armed from the sheet below is shown over the composer
+        // and sent as an edit; anything else written here is a reply in
+        // the thread. A reply armed in the room before the thread was
+        // opened is the room's, and is not shown here.
+        if (state.editing != null) ComposerActionBar(state)
         Composer(
-            onSend = { state.sendInThread(it) },
+            onSend = {
+                if (state.editing != null) state.sendFromComposer(it) else state.sendInThread(it)
+            },
             onTyping = { state.setTyping(it) },
+            editBody = state.editText,
+            focusRequest = state.editing?.uniqueId,
         )
     }
+
+    // The long-press sheet, which this screen never composed: a long press
+    // armed it and nothing showed until the way back to the room, where it
+    // opened over the wrong list.
+    EventActionSheet(state, SheetPlace.Thread)
+    ReactionChooserSheet(state)
+    EventSourceDialog(state)
 }
 
 @Composable

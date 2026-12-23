@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -74,6 +76,7 @@ import androidx.core.view.WindowCompat
 import io.github.steeb_k.commune.CommuneState
 import io.github.steeb_k.commune.MediaFiles
 import io.github.steeb_k.commune.MediaLoad
+import io.github.steeb_k.commune.MediaProgress
 import io.github.steeb_k.commune.R
 import io.github.steeb_k.commune.ViewerPage
 import kotlin.concurrent.thread
@@ -125,11 +128,12 @@ fun MediaViewerScreen(state: CommuneState, onClose: () -> Unit) {
                 if (current) state.loadViewerPage(page)
             }
             val load = state.viewerLoads[page.key]
+            val progress = state.viewerProgress[page.key]
             val retry = { state.loadViewerPage(page, retry = true) }
             if (page.isVideo) {
-                PlayerPage(page, load, retry, onClose) { chrome = it }
+                PlayerPage(page, load, progress, retry, onClose) { chrome = it }
             } else {
-                ImagePage(page, load, retry, onClose) { chrome = !chrome }
+                ImagePage(page, load, progress, retry, onClose) { chrome = !chrome }
             }
         }
 
@@ -254,12 +258,30 @@ private fun ViewerBar(
     }
 }
 
-/// What a page says while its file is on the way: a spinner, what is
-/// being waited for and how big the sender said it is. There is no bar to
-/// fill — the core is handed the whole file at once and has no progress to
-/// pass on (doc/android-room-screen.md) — so the size stands in for it.
+/// What a page says while its file is on the way: what is being waited
+/// for and how much of it. Until the core has said anything — and for a
+/// fetch it answers from the device, which never says anything — that is a
+/// spinner and the size the sender declared. Once the homeserver has
+/// begun to answer it is a bar that fills and "12.3 of 23.9 MB", or, from a
+/// homeserver that does not say how much is coming, the spinner and what
+/// has arrived so far (doc/android-room-screen.md, "Media in the room").
 @Composable
-private fun LoadingNotice(page: ViewerPage, label: String, onCancel: (() -> Unit)? = null) {
+private fun LoadingNotice(
+    page: ViewerPage,
+    label: String,
+    progress: MediaProgress? = null,
+    onCancel: (() -> Unit)? = null,
+) {
+    val fraction = progress?.let { MediaFiles.progressFraction(it.received, it.total) }
+    val amount = when {
+        progress == null -> page.size?.let { MediaFiles.formatSize(it) }
+        fraction != null -> MediaFiles.formatProgress(progress.received, progress.total ?: 0)
+        // No total from the homeserver: the sender's word for it, if it
+        // is not already behind what has arrived.
+        else -> page.size?.takeIf { it >= progress.received }
+            ?.let { MediaFiles.formatProgress(progress.received, it) }
+            ?: MediaFiles.formatSize(progress.received)
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -267,11 +289,19 @@ private fun LoadingNotice(page: ViewerPage, label: String, onCancel: (() -> Unit
             .background(Color.Black.copy(alpha = 0.55f))
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
-        CircularProgressIndicator(color = Color.White)
+        if (fraction != null) {
+            LinearProgressIndicator(
+                progress = { fraction },
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.3f),
+                modifier = Modifier.width(200.dp),
+            )
+        } else {
+            CircularProgressIndicator(color = Color.White)
+        }
         Spacer(Modifier.height(12.dp))
         Text(
-            listOfNotNull(label, page.size?.let { MediaFiles.formatSize(it) })
-                .joinToString(" · "),
+            listOfNotNull(label, amount).joinToString(" · "),
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White,
         )
@@ -324,6 +354,7 @@ private fun FailedNotice(load: MediaLoad.Failed, what: String, onRetry: () -> Un
 private fun ImagePage(
     page: ViewerPage,
     load: MediaLoad?,
+    progress: MediaProgress?,
     onRetry: () -> Unit,
     onClose: () -> Unit,
     onTap: () -> Unit,
@@ -376,8 +407,8 @@ private fun ImagePage(
         val toOffset = if (toScale == 1f) {
             Offset.Zero
         } else {
-            val centre = Offset(pageSize.width / 2f, pageSize.height / 2f)
-            val focus = tap - centre
+            val center = Offset(pageSize.width / 2f, pageSize.height / 2f)
+            val focus = tap - center
             clamp((fromOffset - focus) * (toScale / fromScale) + focus, toScale)
         }
         scope.launch {
@@ -439,8 +470,8 @@ private fun ImagePage(
                         val newScale = (scale * zoomChange).coerceIn(1f, MAX_SCALE)
                         // Zoom about the fingers: the spot under them stays
                         // under them, then the pan moves everything.
-                        val centre = Offset(size.width / 2f, size.height / 2f)
-                        val focus = event.calculateCentroid() - centre
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val focus = event.calculateCentroid() - center
                         val grown = newScale / scale
                         offset = clamp((offset - focus) * grown + focus + pan, newScale)
                         scale = newScale
@@ -502,18 +533,32 @@ private fun ImagePage(
 
         when (load) {
             MediaLoad.Loading -> if (preview == null) {
-                LoadingNotice(page, "Loading")
+                LoadingNotice(page, "Loading", progress)
             } else {
                 // The small copy is already a picture to look at; the
-                // spinner only says a sharper one is coming.
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 32.dp)
-                        .size(28.dp),
-                )
+                // ring only says a sharper one is coming, and fills once
+                // the core says how much of it has.
+                val ring = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 32.dp)
+                    .size(28.dp)
+                val fraction =
+                    progress?.let { MediaFiles.progressFraction(it.received, it.total) }
+                if (fraction != null) {
+                    CircularProgressIndicator(
+                        progress = { fraction },
+                        color = Color.White,
+                        trackColor = Color.White.copy(alpha = 0.3f),
+                        strokeWidth = 3.dp,
+                        modifier = ring,
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 3.dp,
+                        modifier = ring,
+                    )
+                }
             }
             is MediaLoad.Failed -> FailedNotice(load, "picture", onRetry)
             // Ready, or a neighbor that has not been asked for yet.
@@ -530,6 +575,7 @@ private fun ImagePage(
 private fun PlayerPage(
     page: ViewerPage,
     load: MediaLoad?,
+    progress: MediaProgress?,
     onRetry: () -> Unit,
     onClose: () -> Unit,
     onControls: (Boolean) -> Unit,
@@ -558,7 +604,7 @@ private fun PlayerPage(
         }
         when (load) {
             is MediaLoad.Failed -> FailedNotice(load, "file", onRetry)
-            else -> LoadingNotice(page, "Downloading", onCancel = onClose)
+            else -> LoadingNotice(page, "Downloading", progress, onCancel = onClose)
         }
     }
 }

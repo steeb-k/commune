@@ -39,6 +39,17 @@ room's avatar; activating one selects the room and closes the profile
 window. The rows and the room list are kept in index order rather than
 stashing IDs on the row widgets.
 
+## On Android
+
+Built 22 December 2026; `android-rooms.md` has the round. The facade's
+`mutual_rooms(user_id)` calls the same `fetch_mutual_rooms` and keeps only
+the rooms `room_list().get()` resolves, returning `None` where the
+application's page draws nothing. The member profile sheet
+(`MemberProfileSheet` in `ui/MembersScreen.kt`) draws a Shared Rooms group
+between the Message button and the actions when the answer has rooms in it,
+never for our own user, and a row opens its room. The answer is read once
+per opening of the sheet; a failure and an empty list both draw nothing.
+
 ## Rebase guide
 
 * `mutual_rooms.rs` is new, self-contained, and touches no upstream code.

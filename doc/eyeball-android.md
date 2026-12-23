@@ -1840,8 +1840,23 @@ Needs an account with no recovery: a fresh user on the local homeserver.
       avatar or a "?" name.
 * [ ] **Offline is said.** On the room list, turn on airplane mode: a slim bar
       "Offline — waiting for a network connection" appears under the header.
-      Turn it off: the bar goes. (Stopping the homeserver with the network up
-      shows nothing — see the ledger's "Offline".)
+      Turn it off: the bar goes.
+* [ ] **An unreachable homeserver is said, and differently.** Second round of
+      22 December. With the network up, stop the homeserver (or block it):
+      within the session's own retry time the bar reads "Cannot reach the
+      homeserver — retrying". Start it again: the bar goes on the next sync
+      that succeeds, without leaving the room list.
+* [ ] **Airplane mode wins over it.** With the homeserver stopped and the bar
+      saying so, turn on airplane mode: the bar changes to "Offline — waiting
+      for a network connection". Turn it off: it goes back to "Cannot reach
+      the homeserver — retrying", not to nothing.
+* [ ] **No bar on a healthy cold start.** Force-stop and open with everything
+      up: no bar flashes while the session connects.
+* [ ] **The bar follows the account.** With two accounts, one on a homeserver
+      that is stopped: switching to it shows the bar, switching back removes
+      it, and adding an account does not leave the old account's bar up.
+* [ ] **Coming back from the background** with the homeserver back up clears
+      the bar without a manual refresh.
 
 ## The timeline and thread fixes — 22 December 2026
 
@@ -2058,6 +2073,36 @@ while a file is on its way.
 
 * [ ] **Play on a large video opens the viewer at once**: the still (when
       there is one), a spinner, "Downloading · 58.0 MB" and Cancel.
+* [ ] **The spinner becomes a bar.** Second round of 22 December
+      (`doc/android-room-screen.md`, "The download is streamed"). On a
+      throttled link, a moment after the viewer opens the spinner is replaced
+      by a white bar about 200 dp wide that fills left to right, over
+      "Downloading · 12.3 of 58.0 MB" with the first number climbing. It moves
+      in small steps, not in a few jumps, and reaches the end as the player
+      takes over.
+* [ ] **The bar is honest for an encrypted room.** The same in an encrypted
+      room: the bar fills, the video plays when it lands, and its total is
+      the size on the bubble.
+* [ ] **Memory stays flat.** Watch the process in Android Studio's profiler
+      (or `dumpsys meminfo`) while a 50 MB video downloads: the native heap
+      does not grow by the size of the file, as it did.
+* [ ] **Cancelling leaves no partial file.** Cancel halfway, then look in the
+      application's `cache/media/` (`run-as`): no `….partial-…` file is left,
+      and playing again starts the bar from nothing.
+* [ ] **Killing the app mid-download leaves no broken video.** Force-stop
+      halfway, open again and play: it downloads again from nothing and
+      plays, rather than failing on half a file.
+* [ ] **A picture's ring fills.** Opening a large picture on its small copy,
+      the small ring near the bottom fills as a circle instead of spinning,
+      then goes when the picture sharpens.
+* [ ] **A page already on the device shows no bar**: opening a video played
+      before goes straight to the player.
+* [ ] **A file opened from its bubble still opens** (it is fetched the same
+      streamed way, with the bubble's spinner and no bar).
+* [ ] **A stalled download gives up.** Start a download and cut the
+      homeserver off without closing the connection (drop packets): after
+      about a minute the page says "Could not download the file" with Try
+      Again.
 * [ ] **Cancel, back and the arrow all leave**, and nothing pops up later —
       wait past the time the download would have taken, in the room and
       after leaving it.
@@ -2106,3 +2151,310 @@ while a file is on its way.
       to Downloads. N files could not be saved." and Downloads holds no
       empty or pending file.
 * [ ] **The room-key export still lands in Downloads.**
+
+## The room list and the pages around a room — 22 December 2026 — `doc/android-rooms.md`
+
+Second fix round of the heavy-use pass. Compiled; nothing below has been
+seen on a screen.
+
+### The room list
+
+* [ ] **A row has two lines**: name and time on the first, the latest
+      message and the unread badge on the second. A room whose latest event
+      cannot be read has an empty second line and is the same height.
+* [ ] **The preview names its sender**: "You: …" for one's own message, the
+      bare text in a direct chat, "localpart: …" in a room.
+* [ ] **The time** is a clock time today, "Yesterday", a weekday within the
+      week and a date before that.
+* [ ] **A long room name ends in an ellipsis** and never pushes the time or
+      the person icon off the row.
+* [ ] **A room with more than 99 notifications reads "99+"**; a highlight's
+      badge is red.
+* [ ] **A direct chat has a small person icon after its name**, under Rooms
+      and under Favorites alike, and an invitation to one has it too.
+* [ ] **A direct chat without a room picture shows the other person's
+      avatar.**
+* [ ] **Two chats with people of the same name** each start their second
+      line with the other person's ID.
+* [ ] **Invitations keep their order** from one sync to the next.
+* [ ] **Long press opens the menu at the right of the row**, not over the
+      names at the left.
+* [ ] **The menu of a joined room** has Mark as Read or Mark as Unread,
+      Notifications…, the moves, Copy Link, Room Details, Report Room… and
+      Leave Room… in red.
+* [ ] **Mark as Unread** puts the dot back; opening the room clears it.
+* [ ] **Notifications…** opens with the room's current level selected and a
+      pick is kept — check it again from Room Details.
+* [ ] **Copy Link** puts a matrix.to link on the clipboard, with a toast.
+* [ ] **Room Details from the menu** opens the details; Back lands in the
+      room and Back again in the list.
+* [ ] **Leave Room… asks first**, and Cancel leaves nothing changed.
+* [ ] **Report Room…** shows the wording about the homeserver's
+      administrator and a reason field, and ends in a toast. Use the local
+      homeserver (`doc/testing.md`).
+* [ ] **An invitation's menu** has Accept Invitation, Copy Link, Report
+      Room… and Decline Invitation, and no Room Details.
+* [ ] **New Room has End-to-end encrypted on** for a private room; turning
+      Public room on replaces the switch with Address, and Create a space
+      hides it. A private room made with the default shows as encrypted.
+
+### An invitation
+
+* [ ] **Opening an invitation shows a page, not an empty room**: avatar,
+      name, "Direct chat" or "Room", the topic, and who invited with their
+      avatar and ID. No Search and no Pinned anywhere.
+* [ ] **Accept** reads "Joining…" and the page becomes the room.
+* [ ] **Decline** returns to the list and the invitation is gone.
+* [ ] **Decline and Ignore User** asks first, then the invitation is gone
+      and the inviter is under Account Settings ▸ Ignored Users.
+* [ ] **Report Room** from the page works as from the list.
+
+### Room Details
+
+* [ ] **The bar stays** while the page scrolls.
+* [ ] **Four buttons under the header**: Invite, Favorite, Copy Link, Share.
+      Invite opens the invite dialog; Favorite turns into Favorited with a
+      filled star and the room moves to Favorites; Share opens the system
+      sheet with the link.
+* [ ] **No room ID under the name.** It is the last row, with Copy.
+* [ ] **Report Room and Leave Room** are at the foot in red; Leave asks, and
+      leaving returns to the room list.
+
+### Members
+
+* [ ] **Administrators, Moderators, Members** headings with counts, names in
+      alphabetical order under each.
+* [ ] **The filter field** narrows by name and by ID, and says so when
+      nobody matches.
+* [ ] **Presence dots sit on the avatar's corner**, one for every joined
+      member — hollow for unknown — or none for anybody on a homeserver with
+      presence off.
+* [ ] **Tapping a member opens a sheet**: avatar, name, ID, role, a Message
+      button. Tapping the ID copies it.
+* [ ] **Message** opens the direct chat with them, creating it when there is
+      none, and the members page is gone behind it.
+* [ ] **Shared Rooms** lists the rooms in common on a homeserver that
+      answers (Synapse with MSC2666 on, or 1.19) and is absent otherwise; a
+      row opens its room.
+* [ ] **As an ordinary member** the sheet has no Moderation heading at all.
+* [ ] **As an administrator, on a default member**: Make Administrator…,
+      Make Moderator, Remove from Room…, Ban from Room… — and no Reset to
+      Default Role.
+* [ ] **As a moderator**: no Make Administrator.
+* [ ] **Make Moderator** changes the label in the open sheet and moves the
+      member under Moderators.
+* [ ] **Remove, Ban, Make Administrator, Ignore and Report each ask
+      first.**
+* [ ] **A banned member** offers Unban and not Ban; an invited one Revoke
+      Invitation….
+* [ ] **One's own row** opens a sheet with no buttons.
+
+### Explore
+
+* [ ] **Rows show the address and the topic**, and "1 member" for a room of
+      one.
+* [ ] **Tapping a joined room's row opens it**; its button reads Open.
+* [ ] **Tapping any other row opens a sheet** with the whole topic and Join.
+* [ ] **Preview appears for a world-readable room** and shows the last
+      messages, newest in view; for a room on another homeserver it says the
+      room cannot be previewed.
+* [ ] **Join from the sheet** reads "Joining…" and lands in the room.
+* [ ] **A join that fails** says so in a toast.
+* [ ] **The keyboard's search key** searches.
+
+### A space
+
+* [ ] **A header** with the space's avatar, name, member count and topic
+      scrolls with the rooms.
+* [ ] **Rooms under a subspace are indented**; the subspace says "Space".
+* [ ] **A joined room opens**; a joined subspace opens as its own page and
+      Back returns to the parent space, then to the list.
+* [ ] **A room not joined opens a sheet** with Join; Join on the row still
+      works.
+* [ ] **The menu** has Copy Link, Report Space… and Leave Space…; leaving
+      asks, then returns to where the space was opened from.
+
+### Share into the application
+
+* [ ] **Share To lists the most recently active room first**, with a search
+      field that narrows it.
+* [ ] **A room where sending is not allowed** (raise `events_default` above
+      one's level) is not in the list.
+* [ ] **Direct chats carry the person icon and the other person's avatar.**
+
+### The room's top bar
+
+* [ ] **A two-person room has one call button**; it opens Voice Call and
+      Video Call, and each places that call.
+* [ ] **A long title ends in an ellipsis** and has visibly more room than
+      before.
+
+## The composer, the action sheet and attachments — 22 December 2026, second round
+
+`doc/android-room-screen.md`, the section of the same name, and the Android
+sections of `doc/threads.md`, `doc/voice-messages.md`, `doc/gif-search.md`,
+`doc/search.md`, `doc/pinned-messages.md`, `doc/message-shields.md` and
+`doc/failed-sends.md`. Compiled; **none of it has been looked at**. Two
+accounts are needed for most of it — one an admin of a room, one not.
+
+### The action sheet
+
+* [ ] **A moderator can remove somebody else's message.** As the room's
+      admin, long-press another member's message: "Remove…" is the last
+      entry, in red. As an ordinary member on somebody else's message it is
+      not there; on one's own it is.
+* [ ] **Remove asks first.** "Remove Message?" with Cancel and Remove. On
+      somebody else's message there is a "Reason (optional)" field, and a
+      reason typed there is in the redaction event's `reason`.
+* [ ] **A removed message leaves "Message removed"** in italics where it
+      was, on both accounts.
+* [ ] **Pin and Unpin are offered only to those who may.** As admin, Pin is
+      there; as an ordinary member in a room with default power levels it is
+      not.
+* [ ] **No Report on one's own messages**, and it is there on others'.
+* [ ] **Copy Text is absent on a picture without a caption**, present on a
+      text message and on a picture with a caption, and copies the caption.
+* [ ] **Every row has an icon, in the order** Reply, Reply in Thread, Edit,
+      Copy Text, Forward…, Select, Save, Pin, Copy Message Link, Properties,
+      Report…, Remove….
+* [ ] **The sheet opens whole.** On an own text message — the longest list —
+      the last entry is visible without dragging. On a small screen or in
+      landscape it scrolls, and a down arrow over a fade shows until the end
+      is reached.
+* [ ] **A long press inside a thread opens the sheet**, without Reply,
+      Reply in Thread or Select. A reaction chosen there appears on the
+      reply. Edit there puts the text in the thread's composer and sends an
+      edit.
+* [ ] **Back out of a thread or the pinned list after a long press: no sheet
+      pops up over the room.**
+* [ ] **A long press in the pinned list opens the sheet** with Unpin and
+      Show in Room and no reactions.
+* [ ] **Removing several selected messages** asks once, with the count, and
+      a moderator can remove other people's that way.
+
+### The composer
+
+* [ ] **Reply raises the keyboard.** Long-press, Reply: the cursor is in the
+      entry and the keyboard is up. The same after a swipe to reply, and
+      after Edit — where the old text is in the entry with the cursor at its
+      end.
+* [ ] **A mention is a pill in the entry.** Type `@bo` and tap the chip:
+      the name, written `@Bob Fischer`, is tinted in the accent color. Send:
+      the message has the pill and `m.mentions`, as before.
+* [ ] **Backspace into a mention removes all of it.** After the chip, one
+      backspace takes the trailing space and the next takes the whole name.
+* [ ] **A name typed by hand that matches a member is tinted too**, and is
+      sent as a mention — as it already was.
+* [ ] **Emoji complete.** `:thum` offers 👍 with a name; tapping it replaces
+      the word. `:tada:` typed whole becomes 🎉. A custom emoticon's
+      shortcode typed whole stays as `:name:` and is still sent as its
+      picture.
+* [ ] **Completion works in the middle of a message**: put the cursor after
+      a word in the middle, type a space and `@bo`, and the chip completes
+      there.
+* [ ] **The attach menu** lists Photos and Videos, Take Photo, Record Video,
+      Attach File, Share Location, each with an icon, and still opens where
+      the button is with the keyboard up.
+* [ ] **Photos and Videos opens the system photo picker**, takes several,
+      and asks for no permission.
+* [ ] **Record Video** opens the camera app in video mode and the clip comes
+      back to the preview page.
+
+### The preview page and uploads
+
+* [ ] **Everything picked is on one page**: four pictures picked show as
+      four cards, each with its name and size and an ✕ that removes it. A
+      video shows its first frame under a play glyph. Removing the last one
+      closes the page.
+* [ ] **Back or ✕ in the corner sends nothing.**
+* [ ] **A caption goes on the first file only.** Send two pictures with a
+      caption: the first has the text under it, the second has none. In the
+      event's source, the first has `body` = the caption and `filename` =
+      the file's name.
+* [ ] **A picture sent without a caption prints nothing under it** — not its
+      file name. The same for one received from the desktop or Element.
+* [ ] **A large upload shows a bar and a percentage** under the bubble, and
+      Cancel removes the bubble and stops the upload. Watch on a slow
+      network; on a fast one it may be over before the first report.
+* [ ] **Cancel on a small upload that has already gone** does nothing bad.
+
+### Delivery state
+
+* [ ] **Offline, a sent message says so.** Airplane mode on, send text: the
+      bubble shows a clock and "Sending…". Back online it goes and the line
+      disappears.
+* [ ] **A failed message says "Not sent" with Retry and Discard.** Retry
+      sends it once the network is back; Discard removes the bubble. The
+      long-press sheet on it has Try Sending Again and Discard.
+* [ ] **Own bubbles show the time and no name**; other people's show the
+      name and then the time.
+
+### Media bubbles
+
+* [ ] **A small image is small.** A 48×48 picture is drawn about 96 dp wide,
+      not the width of the bubble. A photo still fills it.
+* [ ] **A sticker has no gray bubble** and is at most 160 dp wide.
+* [ ] **A location shows the map and Open in Maps and no "geo:" text.**
+* [ ] **A code block has a copy button** in its top corner that copies the
+      code and nothing else. A long press on the block still opens the
+      sheet, and a sideways drag still scrolls the code.
+* [ ] **A file row shows the file's name**, also when the file was sent
+      with a caption, and the caption is under the row.
+
+### Voice messages
+
+* [ ] **The first voice message after the permission prompt is sent.**
+      Clear the app's microphone permission, tap the microphone, grant it:
+      the recording bar appears. Speak, send: the message arrives and plays.
+      This is the one that was lost; see `doc/voice-messages.md` for why the
+      fix is by reasoning.
+* [ ] **Refusing the permission says so** in a toast.
+* [ ] **A tap-and-send under half a second says it was too short.**
+* [ ] **A voice message shows its waveform and length**: bars, and "0:07".
+      Playing it colors the bars as it goes and reads "0:03 / 0:07".
+* [ ] **Element shows the waveform of one sent from here.** The event has
+      `org.matrix.msc1767.audio` with `duration` and a `waveform` of 30 to
+      100 integers, and `org.matrix.msc3245.voice`.
+* [ ] **A voice message from Element or the desktop shows its waveform.**
+* [ ] **An audio file shows its name, a progress line and its length.**
+
+### Stickers and GIFs
+
+* [ ] **With no sticker packs the picker opens on GIFs.** With packs and no
+      earlier choice it opens on Stickers. After switching tabs it reopens
+      on the one last used, also after restarting the app.
+* [ ] **The empty sticker tab reads "No stickers yet"** and says where to
+      make a pack.
+* [ ] **The keyboard's search key searches GIFs**, a ring shows while it
+      does, a search for nonsense says "No GIFs found" with the term, and
+      one made offline says "The search did not work".
+* [ ] **A build without a GIF key has no GIF tab and no tab row.**
+
+### Search and going to a message
+
+* [ ] **The search page opens with the keyboard up**, and its search key
+      searches. "Searching…" shows meanwhile.
+* [ ] **Results name senders by display name** and mark the matched words.
+* [ ] **Tapping a result opens the room at the message**, a third of the way
+      down, tinted for about three seconds, and the room is not stuck to the
+      bottom afterwards. New messages still arrive.
+* [ ] **A result far back** shows "Looking for the message…" over the
+      composer while history loads, then lands. Cancel stops it.
+* [ ] **A result that is a reply inside a thread** ends in a toast saying it
+      may be in a thread. This is the known gap.
+* [ ] **Tapping a pinned message** does the same jump, and so does Show in
+      Room from its sheet.
+
+### Shields
+
+* [ ] **One shield for a run.** In an encrypted room with an unverified
+      member, five messages in a row from them carry one shield, on the
+      first. After somebody else speaks, their next message carries one
+      again.
+* [ ] **Tapping the shield opens a dialog** that explains it, and Close
+      closes it.
+
+### The three leftovers
+
+* [ ] **The Matrix Username field does not capitalize** the first letter.
+* [ ] **The keyboard's Done on the recovery-key field submits it.**

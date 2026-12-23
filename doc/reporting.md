@@ -103,6 +103,29 @@ There is no reported state to display: the spec exposes no way to ask whether
 an account has already been reported, so the row's title is static and the
 result is a toast.
 
+## On Android
+
+Built 22 December 2026; `android-rooms.md` has the round. The core had
+neither report, so the facade grew `report_room(room_id, reason)` — the SDK's
+`report_room()`, not gated on membership — and `report_user(user_id, reason)`,
+which sends `report_user::v3::Request` through `client.send()` as
+`session/user.rs` does. Both pass the reason through as it comes, empty
+included.
+
+`ui/RoomActions.kt` has `ReportReasonDialog`, the Kotlin
+`confirm_report_dialog`, with `ReportRoomDialog` and `ReportUserDialog` on
+top of it carrying the two wordings above word for word. Call sites:
+
+* **Report Room…** in the room list's long-press menu, for every category;
+  on the invitation page; at the foot of Room Details; and as Report Space
+  in the space page's menu.
+* **Report to Administrator…** on the member profile, hidden for our own
+  user.
+
+The result is a toast, "Room reported" or "User reported", or the core's
+"Could not report…". The event report in `ui/RoomScreen.kt` keeps its own
+dialog and was not moved onto the shared one.
+
 ## Testing
 
 Reporting cannot be exercised against a homeserver anyone else uses without

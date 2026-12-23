@@ -361,6 +361,29 @@ the answer.
 
 `RemoteRoom::set_data` also gained `is-world-readable` in slice 2; see above.
 
+## On Android
+
+The Kotlin application has had a space page since its first slice — a flat
+list from the facade's `space_children()` with a Join button per row. Since
+22 December 2026 (`android-rooms.md` has the round) it is closer to the page
+described above:
+
+* a header with the space's avatar, name, member count and topic;
+* rows indented by `FfiSpaceChild.depth`, which the facade's depth-first walk
+  now records, with a subspace labeled as one;
+* a joined room opens, a joined subspace opens as a space of its own with
+  Back returning to its parent (`CommuneState.spaceTrail`), and anything not
+  joined opens a sheet with its topic, Join and — where `can_peek` —
+  Preview;
+* a menu with Copy Link, Report Space and Leave Space, the last behind a
+  confirmation.
+
+Whether a child is joined is read from the room list rather than from the
+hierarchy. Not on Android: the tree that opens a subspace in place, the
+suggested badge, adding or removing a room from the space page itself
+(Room Details still has "Spaces" for a room), and anything that administers
+a space.
+
 ## Files
 
 | File | What |
