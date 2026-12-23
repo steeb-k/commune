@@ -24,6 +24,7 @@ mod join_rule;
 pub mod media_history;
 mod member;
 mod permissions;
+mod poll;
 mod search;
 mod server_acl;
 mod spaces;
@@ -90,6 +91,12 @@ pub use self::{
     member::{Member, MemberList, MemberRole, Membership},
     permissions::{
         POWER_LEVEL_MAX, Permissions, PermissionsError, PermissionsState, PowerLevelsMatrix,
+    },
+    poll::{
+        MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, NewPoll, Poll, PollAnswer, PollDefinition, PollError,
+        PollForm, PollKind, PollVote, StablePollContent, StablePollEvent, StablePolls,
+        aggregate_stable_polls, poll_preview, poll_question, polls_in_timelines,
+        set_polls_in_timelines, tally, toggle_poll_selection,
     },
     search::{RoomSearch, SearchError, SearchResult},
     server_acl::{AclProblem, ServerAclError, acls_are_equal, check_acl, unrestricted_acl},

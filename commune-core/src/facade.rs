@@ -438,6 +438,14 @@ impl From<crate::session::TimelineError> for CoreError {
     }
 }
 
+impl From<crate::session::PollError> for CoreError {
+    fn from(error: crate::session::PollError) -> Self {
+        Self::Failed {
+            msg: crate::UserFacingError::to_user_facing(&error),
+        }
+    }
+}
+
 impl From<crate::session::RoomDetailsError> for CoreError {
     fn from(error: crate::session::RoomDetailsError) -> Self {
         Self::Failed {
@@ -729,7 +737,9 @@ fn latest_preview(room: &Room) -> Option<LatestPreview> {
     else {
         return None;
     };
-    let message = crate::matrix::original_message_event_from_raw(event.raw())?;
+    let Some(message) = crate::matrix::original_message_event_from_raw(event.raw()) else {
+        return latest_poll_preview(room, event.raw());
+    };
     let is_own = message.sender == room.matrix_room().own_user_id();
 
     Some(LatestPreview {
@@ -738,6 +748,27 @@ fn latest_preview(room: &Room) -> Option<LatestPreview> {
         is_own,
         event_id: message.event_id.to_string(),
         timestamp: message.origin_server_ts.0.into(),
+    })
+}
+
+/// The preview of the given latest event when it starts a poll, in either
+/// form: "Poll:" and the question, which is the line the notification for
+/// it carries too.
+fn latest_poll_preview(
+    room: &Room,
+    raw: &ruma::serde::Raw<ruma::events::AnySyncTimelineEvent>,
+) -> Option<LatestPreview> {
+    let value = raw.deserialize_as::<serde_json::Value>().ok()?;
+    let question =
+        crate::session::poll_question(value.get("type")?.as_str()?, value.get("content")?)?;
+    let sender = value.get("sender")?.as_str()?;
+
+    Some(LatestPreview {
+        sender: sender.to_owned(),
+        body: crate::session::poll_preview(&question),
+        is_own: sender == room.matrix_room().own_user_id().as_str(),
+        event_id: value.get("event_id")?.as_str()?.to_owned(),
+        timestamp: value.get("origin_server_ts")?.as_u64()?,
     })
 }
 
@@ -1356,6 +1387,110 @@ pub struct FfiReaction {
     pub is_own: bool,
 }
 
+/// One answer of a poll, counted — the core's `PollAnswer`.
+#[derive(uniffi::Record, Clone)]
+pub struct FfiPollAnswer {
+    /// The ID a vote names the answer by.
+    pub id: String,
+    /// The words of the answer.
+    pub text: String,
+    /// How many users voted for it; zero while the results may not be
+    /// shown.
+    pub votes: u64,
+    /// Whether our own user's vote counts for it.
+    pub is_own_vote: bool,
+    /// Whether the poll has ended and no answer has more votes.
+    pub is_winner: bool,
+}
+
+/// A poll as it stands — the core's `Poll`.
+#[derive(uniffi::Record, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "five separate facts about a poll, each read on its own"
+)]
+pub struct FfiPoll {
+    /// What is asked.
+    pub question: String,
+    /// Whether the votes are visible while the poll runs, rather than
+    /// only once it has ended.
+    pub is_disclosed: bool,
+    /// How many answers one user may choose.
+    pub max_selections: u64,
+    /// The answers, in the order they were written.
+    pub answers: Vec<FfiPollAnswer>,
+    /// How many users have a vote that counts.
+    pub total_voters: u64,
+    /// Whether the poll has ended.
+    pub is_ended: bool,
+    /// When it ended, in milliseconds since the Unix epoch.
+    pub end_time: Option<u64>,
+    /// Whether the counts may be shown. While this is false every answer's
+    /// `votes` is zero and none is a winner.
+    pub results_visible: bool,
+    /// Whether the poll was edited after it was sent.
+    pub is_edited: bool,
+    /// Whether the poll is made of the stable `m.poll.*` events rather than
+    /// the unstable `org.matrix.msc3381.poll.*` ones.
+    pub is_stable: bool,
+}
+
+impl From<crate::session::Poll> for FfiPoll {
+    fn from(poll: crate::session::Poll) -> Self {
+        Self {
+            question: poll.question,
+            is_disclosed: poll.kind == crate::session::PollKind::Disclosed,
+            max_selections: poll.max_selections,
+            answers: poll
+                .answers
+                .into_iter()
+                .map(|answer| FfiPollAnswer {
+                    id: answer.id,
+                    text: answer.text,
+                    votes: answer.votes,
+                    is_own_vote: answer.is_own_vote,
+                    is_winner: answer.is_winner,
+                })
+                .collect(),
+            total_voters: poll.total_voters,
+            is_ended: poll.is_ended,
+            end_time: poll.end_time,
+            results_visible: poll.results_visible,
+            is_edited: poll.is_edited,
+            is_stable: poll.form == crate::session::PollForm::Stable,
+        }
+    }
+}
+
+/// What our own user's selections in the given poll become when the given
+/// answer is pressed, or `None` when the press changes nothing: the poll
+/// has ended, or it takes no more answers than are chosen.
+///
+/// `current` is what is chosen now as the screen shows it, which is ahead
+/// of the poll while a vote is on its way; the core's `Poll::toggled()`
+/// rule on it. Pressing a chosen answer takes it back; pressing another
+/// replaces the choice of a single-choice poll and adds to the choices of
+/// a multiple-choice one.
+#[uniffi::export]
+#[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI hands arguments over by value"
+)]
+pub fn poll_selections_after_press(
+    poll: FfiPoll,
+    current: Vec<String>,
+    answer_id: String,
+) -> Option<Vec<String>> {
+    crate::session::toggle_poll_selection(
+        &current,
+        &answer_id,
+        poll.max_selections,
+        poll.is_ended,
+        poll.answers.iter().map(|answer| answer.id.as_str()),
+    )
+}
+
 /// A timeline item, as the message list needs it.
 ///
 /// The event variant is big and the virtual variants are tiny; uniffi
@@ -1502,6 +1637,12 @@ pub enum FfiEventKind {
     Location {
         /// The `geo:` URI of the spot.
         geo_uri: String,
+    },
+    /// A poll; the body is its question.
+    Poll {
+        /// The poll as it stands: the answers counted, and whether it has
+        /// ended.
+        poll: FfiPoll,
     },
     /// A message that could not be decrypted.
     UnableToDecrypt,
@@ -1829,6 +1970,9 @@ impl CoreApp {
     #[uniffi::constructor]
     #[must_use]
     pub fn new() -> Arc<Self> {
+        // This embedder draws polls, so its timelines hold them.
+        crate::session::set_polls_in_timelines(true);
+
         Arc::new(Self {
             session_list: SessionList::new(),
             listener_handle: Mutex::new(None),
@@ -8944,6 +9088,9 @@ fn ffi_in_reply_to(
                 TimelineItemContent::MsgLike(reply_like) => match &reply_like.kind {
                     MsgLikeKind::Message(message) => Some(message.msgtype().body().to_owned()),
                     MsgLikeKind::Sticker(sticker) => Some(sticker.content().body.clone()),
+                    MsgLikeKind::Poll(poll) => {
+                        Some(crate::session::poll_preview(&poll.results().question))
+                    }
                     _ => None,
                 },
                 _ => None,
@@ -8994,10 +9141,16 @@ async fn push_timeline_items(
 
     loop {
         let outcomes = ffi_call_outcomes(&session);
+        // The stable form of a poll is aggregated from the items: its
+        // votes, its end and its edits are items too, and are not drawn.
+        let polls = timeline.stable_polls(&items).await;
         listener.on_update(
             items
                 .iter()
-                .map(|item| ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes))
+                .filter(|item| !polls.hides(&item.unique_id().0))
+                .map(|item| {
+                    ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes, &polls)
+                })
                 .collect(),
         );
 
@@ -9339,6 +9492,7 @@ fn ffi_timeline_item(
     room: &Room,
     own_user_id: Option<&ruma::UserId>,
     outcomes: &std::collections::HashMap<String, FfiCallOutcome>,
+    polls: &crate::session::StablePolls,
 ) -> FfiTimelineItem {
     use matrix_sdk_ui::timeline::{
         MsgLikeKind, TimelineDetails, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
@@ -9351,7 +9505,17 @@ fn ffi_timeline_item(
                 _ => None,
             };
 
+            // A poll in either form: the SDK's aggregate of the unstable
+            // one, or the stable one aggregated from the items.
+            let poll = polls.poll_of(event, own_user_id);
+            let poll_is_edited = poll.as_ref().is_some_and(|poll| poll.is_edited);
+
             let (kind, body) = match event.content() {
+                TimelineItemContent::MsgLike(_) if poll.is_some() => {
+                    let poll = poll.expect("the guard checked that there is a poll");
+                    let question = poll.question.clone();
+                    (FfiEventKind::Poll { poll: poll.into() }, question)
+                }
                 TimelineItemContent::MsgLike(msg_like) => match &msg_like.kind {
                     MsgLikeKind::Message(message) => ffi_message_kind(message),
                     MsgLikeKind::Sticker(sticker) => {
@@ -9452,7 +9616,7 @@ fn ffi_timeline_item(
 
             let is_edited = {
                 use crate::matrix::ext_traits::TimelineItemContentExt;
-                event.content().is_edited()
+                event.content().is_edited() || poll_is_edited
             };
 
             let in_reply_to = ffi_in_reply_to(event.content(), room);
@@ -9788,6 +9952,135 @@ impl CoreApp {
             .await
             .expect("task was not aborted")
     }
+}
+
+/// Polls: sending one, voting in one and ending one. `doc/polls.md`.
+#[uniffi::export]
+impl CoreApp {
+    /// Send a poll to the given room: the question, between two and twenty
+    /// answers, whether the votes show while it runs, and how many answers
+    /// one user may choose.
+    ///
+    /// Blank answers are dropped and the number of selections is brought
+    /// within the number of answers; a poll with no question or fewer than
+    /// two answers left is refused with a sentence saying so.
+    pub async fn create_poll(
+        &self,
+        room_id: String,
+        question: String,
+        answers: Vec<String>,
+        is_disclosed: bool,
+        max_selections: u64,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let poll = new_poll(question, answers, is_disclosed, max_selections);
+
+        RUNTIME
+            .spawn(async move { poll_result(room.live_timeline().send_poll(poll).await) })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// Send a poll into the thread rooted at the given event, as
+    /// `create_poll()` sends one to the room.
+    pub async fn create_thread_poll(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        question: String,
+        answers: Vec<String>,
+        is_disclosed: bool,
+        max_selections: u64,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let timeline = self.thread_send_timeline(&room, &room_id, &root_event_id)?;
+        let poll = new_poll(question, answers, is_disclosed, max_selections);
+
+        RUNTIME
+            .spawn(async move { poll_result(timeline.send_poll(poll).await) })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// Set our own user's vote in the given poll: the IDs of the answers
+    /// chosen, all of them — a vote replaces the one before it — and none
+    /// to take the vote back.
+    ///
+    /// Refused when the poll has ended, when an ID is not one of the
+    /// poll's answers and when there are more than the poll takes. The poll
+    /// is looked up in whichever open timeline holds it: the room's, the
+    /// open thread's, the pinned list's or the one focused on an event.
+    pub async fn vote_poll(
+        &self,
+        room_id: String,
+        event_id: String,
+        selections: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let event_id = parse_event_id(&event_id)?;
+        let shown = self.shown_timelines(&room_id);
+
+        RUNTIME
+            .spawn(async move {
+                poll_result(
+                    timeline_holding(&room, shown, &event_id)
+                        .await
+                        .vote_poll(event_id, selections)
+                        .await,
+                )
+            })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// End the given poll.
+    ///
+    /// Refused unless the poll is our own or the room lets us remove other
+    /// people's messages, which is who the specification lets end one —
+    /// `FfiMessagePermissions::can_redact_other` is the same test, for the
+    /// action to be offered only where it will work.
+    pub async fn end_poll(&self, room_id: String, event_id: String) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let event_id = parse_event_id(&event_id)?;
+        let shown = self.shown_timelines(&room_id);
+
+        RUNTIME
+            .spawn(async move {
+                poll_result(
+                    timeline_holding(&room, shown, &event_id)
+                        .await
+                        .end_poll(event_id)
+                        .await,
+                )
+            })
+            .await
+            .expect("task was not aborted")
+    }
+}
+
+/// The poll the FFI's four arguments describe.
+fn new_poll(
+    question: String,
+    answers: Vec<String>,
+    is_disclosed: bool,
+    max_selections: u64,
+) -> crate::session::NewPoll {
+    crate::session::NewPoll {
+        question,
+        answers,
+        kind: if is_disclosed {
+            crate::session::PollKind::Disclosed
+        } else {
+            crate::session::PollKind::Undisclosed
+        },
+        max_selections,
+    }
+}
+
+/// The FFI's rendering of a poll call's result: the core's own sentence,
+/// which names what was wrong with the poll or the vote.
+fn poll_result(result: Result<(), crate::session::PollError>) -> Result<(), CoreError> {
+    result.map_err(CoreError::from)
 }
 
 /// A timeline focused on an event: where a search result, a pinned

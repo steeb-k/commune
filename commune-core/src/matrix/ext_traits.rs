@@ -77,7 +77,13 @@ impl TimelineItemContentExt for TimelineItemContent {
                 MsgLikeKind::Message(message) => {
                     !matches!(message.msgtype(), MessageType::Notice(_))
                 }
-                MsgLikeKind::Sticker(_) => true,
+                MsgLikeKind::Sticker(_) | MsgLikeKind::Poll(_) => true,
+                // The stable form of a poll, which the SDK holds as an
+                // event of a type it does not know. Its votes and its end
+                // are not something new to read.
+                MsgLikeKind::Other(other) => {
+                    *other.event_type() == ruma::events::MessageLikeEventType::PollStart
+                }
                 _ => false,
             },
             _ => false,

@@ -727,14 +727,16 @@
         </p>
       </div>
       <div class="note">
-        <span class="note-tag">7 of 9 peers · MSC3381 — off spec</span>
-        <span class="note-head">Polls</span>
+        <span class="note-tag">7 of 9 peers · MSC3381 — off spec · Android only since 22 December 2026</span>
+        <span class="note-head">Polls <span style="font-weight:400;color:var(--ink-soft)">— half done</span></span>
         <p class="note-body">
-          The one off-spec row worth reading twice. Polls have never been standardised — eight
+          The one off-spec row worth reading twice. Polls have never been standardized — eight
           years of Matrix and they are still a proposal — and yet every client here except Nheko and Fractal
-          ships them, including the conservative KDE one. <strong>A poll sent into a room Commune
-          is in renders as nothing at all.</strong> Skipping it is defensible; not knowing it is
-          missing is not.
+          ships them, including the conservative KDE one. Until 22 December 2026 a poll sent into
+          a room Commune is in rendered as nothing at all. The shared core now counts both wire
+          forms and the Android application draws, votes in, ends and creates them.
+          <strong>On the desktop a poll is still nothing at all</strong>: the model is waiting
+          for a row to draw it, and <code>doc/polls.md</code> lists what that row has to read.
         </p>
       </div>
       <div class="note">
@@ -927,8 +929,8 @@
 
     { f: "Polls", g: "Messaging", kind: "msc", tag: "MSC3381",
       note: "Never standardised; shipped almost everywhere regardless.",
-      c: { commune:0, fractal:0, ew:1, ex:1, ec:1, sc:1, fc:1, nh:0, nc:1, ci:1 },
-      cn: { commune:"The SDK parses m.poll.start; our own timeline filter is an allow-list that drops it, so a poll renders as nothing.",
+      c: { commune:0.5, fractal:0, ew:1, ex:1, ec:1, sc:1, fc:1, nh:0, nc:1, ci:1 },
+      cn: { commune:"Android only, since 22 December 2026: the shared core counts both the unstable and the stable form, and the Android application draws a poll, votes in it, ends it and creates one, in a room and in a thread. The desktop still draws nothing — its timeline filter keeps polls out until it has a row for them. Built and never seen on a screen.",
             nc:"Shipped as an unstable feature." } },
 
     { f: "Voice messages", g: "Messaging", kind: "msc", tag: "MSC3245",

@@ -53,7 +53,10 @@ use ruma::{
 };
 use tracing::{error, warn};
 
-use super::{RoomCategory, WeakSession};
+use super::{
+    RoomCategory, WeakSession,
+    poll::{NewPoll, Poll, PollError, PollForm, StablePolls, polls_in_timelines},
+};
 use crate::{
     RUNTIME, UserFacingError,
     klipy::SelectedGif,
@@ -341,6 +344,15 @@ impl Timeline {
                 is_loading_end: SharedObservable::new(false),
             }),
         }
+    }
+
+    /// A timeline of the given room that belongs to no session, for the
+    /// drivers under `examples/`: everything works but the record of a
+    /// reaction's emoji, which is the session's.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn detached(matrix_room: matrix_sdk::room::Room, focus: TimelineFocusKind) -> Self {
+        Self::with_focus(matrix_room, focus, WeakSession::dead())
     }
 
     /// Follow the category of the room, for the event filter.
@@ -1213,8 +1225,18 @@ impl Timeline {
         &self,
         matrix_timeline: &SdkTimeline,
     ) -> Option<ruma::events::room::message::Relation<RoomMessageEventContentWithoutRelation>> {
-        use ruma::events::{relation::Thread, room::message::Relation};
+        use ruma::events::room::message::Relation;
 
+        self.thread(matrix_timeline).await.map(Relation::Thread)
+    }
+
+    /// The thread a message sent through this timeline belongs to, when it
+    /// shows one: the root off the focus, and the latest event on screen —
+    /// or the root while nothing has loaded — for the fallback reply.
+    async fn thread(
+        &self,
+        matrix_timeline: &SdkTimeline,
+    ) -> Option<ruma::events::relation::Thread> {
         let root = self.thread_root()?;
         let latest = matrix_timeline
             .items()
@@ -1224,7 +1246,7 @@ impl Timeline {
             .find_map(|item| item.as_event()?.event_id().map(ToOwned::to_owned))
             .unwrap_or_else(|| root.clone());
 
-        Some(Relation::Thread(Thread::plain(root.clone(), latest)))
+        Some(ruma::events::relation::Thread::plain(root.clone(), latest))
     }
 
     /// The event an attachment sent through this timeline names in its
@@ -1461,6 +1483,207 @@ impl Timeline {
             .inspect_err(|discard_error| error!("Could not discard local event: {discard_error}"))
     }
 
+    /// The stable polls among the given items of this timeline, with the
+    /// items that are part of one rather than messages.
+    ///
+    /// The SDK aggregates the unstable form of a poll and not the stable
+    /// one, whose responses, ends and edits it holds as items of their own;
+    /// see [`StablePolls`]. The room's power levels are read only when one
+    /// of the items ends a poll, since they are what says whether somebody
+    /// other than its author may.
+    pub async fn stable_polls(&self, items: &Vector<Arc<SdkTimelineItem>>) -> StablePolls {
+        let matrix_room = &self.inner.matrix_room;
+
+        let power_levels = if StablePolls::has_end(items.iter()) {
+            let matrix_room = matrix_room.clone();
+            spawn_tokio!(async move { matrix_room.power_levels().await })
+                .await
+                .expect("task was not aborted")
+                .ok()
+        } else {
+            None
+        };
+
+        StablePolls::collect(items.iter(), Some(matrix_room.own_user_id()), &|user| {
+            power_levels
+                .as_ref()
+                .is_some_and(|power_levels| power_levels.user_can_redact_event_of_other(user))
+        })
+    }
+
+    /// The poll the given event starts, and who sent it, when this timeline
+    /// holds it.
+    pub async fn poll(&self, event_id: &EventId) -> Option<(Poll, ruma::OwnedUserId)> {
+        let matrix_timeline = self.matrix_timeline().await?;
+        let items = spawn_tokio!(async move { matrix_timeline.items().await })
+            .await
+            .expect("task was not aborted");
+
+        let event = items
+            .iter()
+            .filter_map(|item| item.as_event())
+            .find(|event| event.event_id() == Some(event_id))?;
+        if let Some(state) = event.content().as_poll() {
+            return Some((
+                Poll::from_state(state, Some(self.inner.matrix_room.own_user_id())),
+                event.sender().to_owned(),
+            ));
+        }
+
+        let stable = self.stable_polls(&items).await;
+        stable
+            .stable_poll(event_id)
+            .map(|(poll, sender)| (poll.clone(), sender.to_owned()))
+    }
+
+    /// Send the given content through this timeline, for the poll calls.
+    async fn send_poll_content(
+        &self,
+        content: AnyMessageLikeEventContent,
+        action: &'static str,
+    ) -> Result<(), PollError> {
+        let matrix_timeline = self
+            .matrix_timeline()
+            .await
+            .ok_or(TimelineError::NoTimeline)?;
+
+        let handle = spawn_tokio!(async move { matrix_timeline.send(content).await });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map(|_send_handle| ())
+            .map_err(|send_error| {
+                error!("Could not {action}: {send_error}");
+                PollError::from(TimelineError::from(send_error))
+            })
+    }
+
+    /// Send a poll: the unstable `org.matrix.msc3381.poll.start`, which is
+    /// the form every client that draws polls reads, with the question and
+    /// its numbered answers as the text for those that do not.
+    ///
+    /// Sent through a thread timeline, the poll carries the thread
+    /// relation, made here as `thread_relation()` makes a message's.
+    pub async fn send_poll(&self, poll: NewPoll) -> Result<(), PollError> {
+        use ruma::events::{
+            poll::unstable_start::{
+                NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
+                UnstablePollStartContentBlock, UnstablePollStartEventContent,
+            },
+            room::message::RelationWithoutReplacement,
+        };
+
+        let poll = poll.validated()?;
+        let matrix_timeline = self
+            .matrix_timeline()
+            .await
+            .ok_or(TimelineError::NoTimeline)?;
+
+        // The ID of an answer only has to be unique within its poll, and
+        // must not say which answer it is to anything but the poll.
+        let answers = poll
+            .answers
+            .iter()
+            .map(|text| UnstablePollAnswer::new(ruma::TransactionId::new().to_string(), text))
+            .collect::<Vec<_>>();
+        let answers =
+            UnstablePollAnswers::try_from(answers).map_err(|_invalid| PollError::TooManyAnswers)?;
+
+        let mut block = UnstablePollStartContentBlock::new(poll.question.clone(), answers);
+        block.kind = poll.kind.into();
+        block.max_selections = UInt::new(poll.max_selections).unwrap_or_else(|| UInt::from(1u32));
+
+        let mut content = NewUnstablePollStartEventContent::plain_text(poll.fallback_text(), block);
+        content.relates_to = self
+            .thread(&matrix_timeline)
+            .await
+            .map(RelationWithoutReplacement::Thread);
+
+        self.send_poll_content(
+            AnyMessageLikeEventContent::UnstablePollStart(UnstablePollStartEventContent::New(
+                content,
+            )),
+            "send poll",
+        )
+        .await
+    }
+
+    /// Set our own user's vote in the poll the given event starts: the
+    /// given answers, and none to take the vote back.
+    ///
+    /// A response replaces the one before it, so this is the whole of the
+    /// vote, not a change to it. It is checked against the poll first —
+    /// [`Poll::valid_selections()`] — and answered in the form the poll
+    /// came in, since a client that counts one form does not count the
+    /// other.
+    pub async fn vote_poll(
+        &self,
+        event_id: OwnedEventId,
+        selections: Vec<String>,
+    ) -> Result<(), PollError> {
+        use ruma::events::poll::{
+            response::PollResponseEventContent, unstable_response::UnstablePollResponseEventContent,
+        };
+
+        let (poll, _sender) = self.poll(&event_id).await.ok_or(PollError::NotAPoll)?;
+        let selections = poll.valid_selections(&selections)?;
+
+        let content = match poll.form {
+            PollForm::Unstable => AnyMessageLikeEventContent::UnstablePollResponse(
+                UnstablePollResponseEventContent::new(selections, event_id),
+            ),
+            PollForm::Stable => AnyMessageLikeEventContent::PollResponse(
+                PollResponseEventContent::new(selections.into(), event_id),
+            ),
+        };
+
+        self.send_poll_content(content, "send poll response").await
+    }
+
+    /// End the poll the given event starts.
+    ///
+    /// The specification lets a poll be ended by whoever started it and by
+    /// whoever may remove other people's messages, and has every client
+    /// ignore an end from anybody else — so one is not sent.
+    pub async fn end_poll(&self, event_id: OwnedEventId) -> Result<(), PollError> {
+        use ruma::events::poll::{
+            end::PollEndEventContent, unstable_end::UnstablePollEndEventContent,
+        };
+
+        let (poll, sender) = self.poll(&event_id).await.ok_or(PollError::NotAPoll)?;
+        if poll.is_ended {
+            return Err(PollError::Ended);
+        }
+
+        let matrix_room = self.inner.matrix_room.clone();
+        if sender != matrix_room.own_user_id() {
+            let allowed = spawn_tokio!(async move {
+                matrix_room.power_levels().await.is_ok_and(|power_levels| {
+                    power_levels.user_can_redact_event_of_other(matrix_room.own_user_id())
+                })
+            })
+            .await
+            .expect("task was not aborted");
+
+            if !allowed {
+                return Err(PollError::NotAllowed);
+            }
+        }
+
+        let text = poll.end_text();
+        let content = match poll.form {
+            PollForm::Unstable => AnyMessageLikeEventContent::UnstablePollEnd(
+                UnstablePollEndEventContent::new(text, event_id),
+            ),
+            PollForm::Stable => AnyMessageLikeEventContent::PollEnd(
+                PollEndEventContent::with_plain_text(text, event_id),
+            ),
+        };
+
+        self.send_poll_content(content, "end poll").await
+    }
+
     /// The pretty-printed JSON source of the given event, if it is in
     /// this timeline and the server echoed it back.
     ///
@@ -1596,6 +1819,26 @@ fn show_in_timeline(
     own_user_id: &UserId,
     is_server_notice_room: bool,
 ) -> bool {
+    let show_polls = polls_in_timelines();
+
+    // The SDK's filter has no place for the stable form of a poll, which it
+    // does not aggregate; `StablePolls` does, from the items these become.
+    // The responses, ends and edits are let in with the poll because the
+    // timeline's own items are the only place they can be read from, and
+    // are folded into the poll and hidden there.
+    if show_polls
+        && matches!(
+            any,
+            AnySyncTimelineEvent::MessageLike(
+                AnySyncMessageLikeEvent::PollStart(SyncMessageLikeEvent::Original(_))
+                    | AnySyncMessageLikeEvent::PollResponse(SyncMessageLikeEvent::Original(_))
+                    | AnySyncMessageLikeEvent::PollEnd(SyncMessageLikeEvent::Original(_))
+            )
+        )
+    {
+        return true;
+    }
+
     // Make sure we do not show events that cannot be shown.
     if !default_event_filter(any, rules) {
         return false;
@@ -1621,6 +1864,12 @@ fn show_in_timeline(
                     | MessageType::Video(_) => true,
                     _ => false,
                 }
+            }
+            // The unstable form of a poll: the SDK's filter has already
+            // let the start through and kept its edits out, and aggregates
+            // the responses and the end whether or not they are shown.
+            AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(_)) => {
+                show_polls
             }
             AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(_))
             | AnySyncMessageLikeEvent::RoomEncrypted(SyncMessageLikeEvent::Original(_))

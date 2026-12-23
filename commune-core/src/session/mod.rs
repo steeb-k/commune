@@ -115,15 +115,18 @@ pub use self::{
     room::{
         AclProblem, AliasError, AliasesState, ComposerChunk, ContentPreview,
         HistoryVisibilityValue, JoinRule, JoinRuleState, JoinRuleValue, MAX_BATCH_SIZE,
-        MediaHistoryError, MediaHistoryEvent, MediaHistoryKind, MediaHistoryPage, MediaMeasure,
-        Member, MemberList, MemberRole, Membership, POWER_LEVEL_MAX, Permissions, PermissionsError,
-        PermissionsState, PowerLevelsMatrix, ReceiptPosition, Room, RoomAliases, RoomCategory,
-        RoomDetailsError, RoomDisplayName, RoomHighlight, RoomSearch, RoomSettingsError,
-        SearchError, SearchResult, ServerAclError, ServerNotice, TargetRoomCategory, ThreadList,
-        ThreadListError, Timeline, TimelineError, TimelineFocusKind, UpgradeInfo, acls_are_equal,
-        add_room_to_space, check_acl, check_upload_size, cmp_room_versions, compose_message,
-        compute_join_rule, emoticon_plain, media_history, parent_spaces, remove_room_from_space,
-        unrestricted_acl,
+        MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, MediaHistoryError, MediaHistoryEvent, MediaHistoryKind,
+        MediaHistoryPage, MediaMeasure, Member, MemberList, MemberRole, Membership, NewPoll,
+        POWER_LEVEL_MAX, Permissions, PermissionsError, PermissionsState, Poll, PollAnswer,
+        PollDefinition, PollError, PollForm, PollKind, PollVote, PowerLevelsMatrix,
+        ReceiptPosition, Room, RoomAliases, RoomCategory, RoomDetailsError, RoomDisplayName,
+        RoomHighlight, RoomSearch, RoomSettingsError, SearchError, SearchResult, ServerAclError,
+        ServerNotice, StablePollContent, StablePollEvent, StablePolls, TargetRoomCategory,
+        ThreadList, ThreadListError, Timeline, TimelineError, TimelineFocusKind, UpgradeInfo,
+        acls_are_equal, add_room_to_space, aggregate_stable_polls, check_acl, check_upload_size,
+        cmp_room_versions, compose_message, compute_join_rule, emoticon_plain, media_history,
+        parent_spaces, poll_preview, poll_question, polls_in_timelines, remove_room_from_space,
+        set_polls_in_timelines, tally, toggle_poll_selection, unrestricted_acl,
     },
     room_list::{DirectChatError, JoinError, RoomList, RoomMetainfo},
     security::{
@@ -243,6 +246,11 @@ pub struct Session {
 pub struct WeakSession(std::sync::Weak<SessionInner>);
 
 impl WeakSession {
+    /// A reference to no session at all.
+    pub(crate) fn dead() -> Self {
+        Self(std::sync::Weak::new())
+    }
+
     /// The session, if it is still alive.
     #[must_use]
     pub fn upgrade(&self) -> Option<Session> {

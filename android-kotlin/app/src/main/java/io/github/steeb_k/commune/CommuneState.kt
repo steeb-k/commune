@@ -973,6 +973,9 @@ class CommuneState(context: Context) {
             if (roomDetailsOpen) closeRoomDetails()
             actionSheetEvent = null
             clearSelection()
+            // Nor a poll being written, nor a vote still on its way.
+            closePollComposer()
+            pendingPollVotes.clear()
         }
         openRoom = room
         timelineScroll = TimelineScroll()
@@ -3410,6 +3413,7 @@ class CommuneState(context: Context) {
     private fun dropComposerWork() {
         cancelPendingAttachments()
         cancelPendingLocation()
+        closePollComposer()
         closeGifPicker()
         if (recordingVoice) stopVoiceRecording(send = false)
     }
@@ -3474,6 +3478,150 @@ class CommuneState(context: Context) {
             permissions?.canRedactOwn ?: true
         } else {
             permissions?.canRedactOther ?: false
+        }
+    }
+
+    /// Whether the given message is a poll we may end: one that is still
+    /// open, and either our own or in a room that lets us remove other
+    /// people's messages — the specification's test, and the core's.
+    fun canEndPoll(event: FfiTimelineItem.Event): Boolean {
+        val poll = (event.kind as? FfiEventKind.Poll)?.poll ?: return false
+        if (event.eventId == null || poll.isEnded) return false
+        return event.isOwn || messagePermissions?.canRedactOther == true
+    }
+
+    fun endPoll(eventId: String) {
+        val room = openRoom ?: return
+        thread {
+            runBlocking {
+                try {
+                    app.endPoll(room.roomId, eventId)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not end the poll"))
+                }
+            }
+        }
+    }
+
+    /// Our own votes that are on their way, by the event ID of the poll:
+    /// the answers chosen, shown as chosen before the server has counted
+    /// them. An entry goes when the count catches up, when the send fails,
+    /// or after a while whatever happened.
+    val pendingPollVotes = androidx.compose.runtime.mutableStateMapOf<String, List<String>>()
+
+    /// Which press on a poll an entry above belongs to, so that the end of
+    /// an earlier send does not clear a later one.
+    private val pollVoteTurns = HashMap<String, Int>()
+
+    /// An answer of a poll was tapped: choose it, or take it back if it was
+    /// chosen. The core's rule decides what the selections become — one
+    /// answer replaces another in a single-choice poll, and a
+    /// multiple-choice poll takes answers until it is full — and the whole
+    /// of them is sent, since a vote replaces the one before it.
+    fun pressPollAnswer(
+        event: FfiTimelineItem.Event,
+        poll: io.github.steeb_k.commune.core.FfiPoll,
+        answerId: String,
+    ) {
+        val room = openRoom ?: return
+        val eventId = event.eventId ?: return
+        val current = pendingPollVotes[eventId]
+            ?: poll.answers.filter { it.isOwnVote }.map { it.id }
+        val next = io.github.steeb_k.commune.core.pollSelectionsAfterPress(
+            poll,
+            current,
+            answerId,
+        )
+        if (next == null) {
+            if (!poll.isEnded) {
+                toast("This poll takes up to ${poll.maxSelections} answers")
+            }
+            return
+        }
+
+        pendingPollVotes[eventId] = next
+        val turn = (pollVoteTurns[eventId] ?: 0) + 1
+        pollVoteTurns[eventId] = turn
+        thread {
+            runBlocking {
+                try {
+                    app.votePoll(room.roomId, eventId, next)
+                } catch (e: Exception) {
+                    main.post {
+                        if (pollVoteTurns[eventId] == turn) pendingPollVotes.remove(eventId)
+                    }
+                    toast(coreMessage(e, "Could not send the vote"))
+                    return@runBlocking
+                }
+                // The vote is in the send queue. If the count never comes
+                // back with it — the send failed later, or somebody ended
+                // the poll first — the poll goes back to what the server
+                // says rather than show a vote that was not counted.
+                main.postDelayed({
+                    if (pollVoteTurns[eventId] == turn) pendingPollVotes.remove(eventId)
+                }, 15_000)
+            }
+        }
+    }
+
+    /// The server's count has the vote that was on its way.
+    fun pollVoteSettled(eventId: String) {
+        pendingPollVotes.remove(eventId)
+    }
+
+    /// Whether the page a poll is written on is open, and whether the poll
+    /// written on it is being sent.
+    var pollComposerOpen by mutableStateOf(false)
+        private set
+    var pollSending by mutableStateOf(false)
+        private set
+
+    fun openPollComposer() {
+        if (openRoom == null) return
+        pollComposerOpen = true
+    }
+
+    fun closePollComposer() {
+        pollComposerOpen = false
+    }
+
+    /// Send the poll written on the page to the open room, or into the
+    /// open thread when the page was opened from one. The page closes when
+    /// the core has taken the poll, and stays, with what was written, when
+    /// it has not.
+    fun sendPoll(question: String, answers: List<String>, disclosed: Boolean, multiple: Boolean) {
+        val room = openRoom ?: return
+        val threadRoot = openThreadRoot
+        if (pollSending) return
+        // "Multiple" is as many as there are answers: the page asks whether
+        // more than one may be chosen, not how many.
+        val written = answers.count { it.isNotBlank() }
+        val maxSelections = if (multiple) written.toULong() else 1uL
+        pollSending = true
+        thread {
+            runBlocking {
+                try {
+                    if (threadRoot != null) {
+                        app.createThreadPoll(
+                            room.roomId,
+                            threadRoot,
+                            question,
+                            answers,
+                            disclosed,
+                            maxSelections,
+                        )
+                    } else {
+                        app.createPoll(room.roomId, question, answers, disclosed, maxSelections)
+                    }
+                    main.post {
+                        pollSending = false
+                        pollComposerOpen = false
+                    }
+                } catch (e: Exception) {
+                    main.post { pollSending = false }
+                    toast(coreMessage(e, "Could not send the poll"))
+                }
+            }
         }
     }
 

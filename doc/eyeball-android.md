@@ -2696,3 +2696,73 @@ reply to the event before it. **Nothing here has been on a phone.**
       twice: both are sent under the picture's own name, not "1-name.jpg".
       Seen on the emulator only as the copy being gone after the send; the
       names seen were still prefixed, by copies older builds had left.
+
+## Polls — 22 December 2026
+
+`doc/polls.md`. **Not seen: nothing here has been on any screen**, emulator
+or phone. The counting was read from the core by a probe, which is not the
+same as seeing a bubble. The room "Polls" on the throwaway Synapse holds one
+poll for each line below, in both wire forms, and alice and bob are in it;
+"Polls (encrypted)" holds polls made and ended through the core.
+
+* [ ] **A poll is a bubble.** Open "Polls": each poll shows an icon and its
+      question in bold, a row for each answer and a line under them — not a
+      blank, and not "Unsupported event". Others' polls sit on the left with
+      the sender's name, as a text does.
+* [ ] **Counts and bars.** "What should we order for lunch?" shows Pizza 2,
+      Soup 1, Salad 0, a bar behind Pizza twice as wide as the one behind
+      Soup and none behind Salad, and "3 votes" under them.
+* [ ] **Voting.** As alice, tap Salad in the lunch poll: the radio button
+      fills at once, Salad reads 1 and the line reads "4 votes". Tap Soup:
+      the mark moves and Salad goes back to 0. Tap Soup again: the vote is
+      taken back and the line reads "3 votes". After each, the screen does
+      not flicker back to the old state a moment later.
+* [ ] **Several answers.** "Which days work for the meeting?" says "Choose
+      up to 2" and has check boxes. Choose two; a tap on a third changes
+      nothing and a toast says the poll takes up to 2 answers.
+* [ ] **An ended poll.** "Tabs or spaces?" has no radio buttons and no
+      "Choose one", Spaces is bold with the stronger bar, the line reads
+      "Final results · 3 votes", and a tap on an answer does nothing.
+* [ ] **Results kept back.** "Who should lead the next sprint?" shows no
+      counts and no bars, and "Results are shown when the poll ends". Vote:
+      the mark appears and still no count does.
+* [ ] **Results shown at the end.** "Secret ballot" shows its counts, Yes as
+      the winner.
+* [ ] **An edited poll** carries "(edited)" and the answer Green.
+* [ ] **The stable form looks the same.** The four "Stable: …" polls draw as
+      the others do, and there is no row at all for any single vote between
+      them. "Stable: coffee or tea?" is still open, though somebody who may
+      not end it sent an end. A vote in one of them lands and is counted.
+* [ ] **End Poll.** As alice, long-press "Should we ship it on Friday?":
+      the sheet offers _End Poll_; it asks first; after it the poll reads
+      "Final results". Long-press somebody else's open poll as bob, who is
+      no moderator there: no _End Poll_. As alice in a room she moderates,
+      it is offered on other people's polls too.
+* [ ] **The rest of the sheet.** On a poll: the quick reactions react,
+      _Reply_ quotes "Poll: " and the question, _Copy Text_ copies the
+      question, _Pin_ pins it and the pinned list draws the poll, _Remove…_
+      removes it, and there is no _Edit_.
+* [ ] **Making one.** Attach, _Poll_: a page with Question, Answer 1 and
+      Answer 2. _Send_ is disabled until the question and two answers are
+      written. _Add Answer_ adds a row and stops being offered at twenty;
+      the remove buttons are disabled while there are two rows. Send: the
+      page closes and the poll is the newest bubble, on the right, with
+      "No votes yet".
+* [ ] **The two switches.** With _Allow multiple answers_ the poll sent has
+      check boxes and "Choose up to" the number of answers; with _Show
+      results only after the poll ends_ it shows no counts until _End Poll_.
+* [ ] **The keyboard does not cover the page**: with twelve answers the
+      last row and _Add Answer_ can be scrolled into view above it.
+* [ ] **In a thread.** Open "Thread: planning the offsite": the poll in it
+      shows Mountains 2, Sea 1 and can be voted in. Attach, _Poll_ from the
+      thread: the poll lands in the thread and not in the room, and the
+      root's chip counts one more.
+* [ ] **Encrypted.** In "Polls (encrypted)" make a poll, vote in it and end
+      it. Whether alice's and bob's sessions can read the polls already
+      there is not known: they were sent by devices that may not have
+      shared keys with them.
+* [ ] **The room list** reads "Poll: " and the question under a room whose
+      newest event is a poll, and a notification for one reads the same.
+* [ ] **Light theme and dark**: the bar is visible behind an answer in
+      both, in your own bubble and in somebody else's, and the answer's
+      text is readable over it.

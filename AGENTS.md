@@ -48,6 +48,7 @@ joining it, `doc/threads.md` for threads,
 the card under a message that has a link, `doc/server-notices.md` for the
 room the homeserver talks to the user in,
 `doc/voice-messages.md` for recording and sending a voice message,
+`doc/polls.md` for polls in both of their wire forms,
 `doc/mutual-rooms.md` for the shared rooms on a profile,
 `doc/policy-servers.md` for the `m.room.policy` state event in the
 timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,

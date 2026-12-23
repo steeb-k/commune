@@ -68,6 +68,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.Shortcut
 import androidx.compose.foundation.layout.asPaddingValues
@@ -240,6 +241,7 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
                     onGif = { state.openGifPicker() },
                     onVoice = { state.startVoiceRecording() },
                     onLocation = { state.shareLocation() },
+                    onPoll = { state.openPollComposer() },
                     members = state.composerMembers,
                     emoticons = state.composerEmoticons,
                     loadDraft = { state.app.loadDraft(room.roomId) },
@@ -258,6 +260,7 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
     EventSourceDialog(state)
     AttachmentPreviewPage(state)
     LocationPreviewDialog(state)
+    PollCreatePage(state)
     if (state.gifPickerOpen) {
         GifPickerSheet(state)
     }
@@ -618,14 +621,19 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
     val event = state.currentEvent(pressed)
     val clipboard = LocalClipboardManager.current
     val media = event.kind as? FfiEventKind.Media
+    val poll = (event.kind as? FfiEventKind.Poll)?.poll
+    // A poll is content like any other: it takes reactions, replies, a
+    // thread, a pin and a forward — which sends the poll again, unanswered.
     val isContent = event.kind is FfiEventKind.Text || media != null ||
-        event.kind is FfiEventKind.Location
+        event.kind is FfiEventKind.Location || poll != null
     val sent = event.eventId != null
     val failed = event.sendState == io.github.steeb_k.commune.core.FfiSendState.RECOVERABLE_ERROR ||
         event.sendState == io.github.steeb_k.commune.core.FfiSendState.PERMANENT_ERROR
     val copyText = when {
         event.kind is FfiEventKind.Text -> event.body.takeIf { it.isNotBlank() }
         media != null -> media.caption
+        // A poll's text is its question.
+        poll != null -> poll.question.takeIf { it.isNotBlank() }
         else -> null
     }
     val permissions = state.messagePermissions
@@ -633,6 +641,7 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
     var forwardOpen by remember { mutableStateOf(false) }
     var reportOpen by remember { mutableStateOf(false) }
     var removeOpen by remember { mutableStateOf(false) }
+    var endPollOpen by remember { mutableStateOf(false) }
 
     // Opened whole: half a sheet hid the lower actions with nothing to say
     // there were any. When even the whole screen is too short for it, the
@@ -694,6 +703,14 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
                     SheetAction("Edit", Icons.Outlined.Edit) {
                         state.startEdit(event)
                         state.dismissActionSheet()
+                    }
+                }
+                // Ending a poll is for whoever started it and for whoever
+                // may remove other people's messages; nobody else's end
+                // would be counted, so nobody else is offered it.
+                if (state.canEndPoll(event)) {
+                    SheetAction("End Poll", Icons.Outlined.CheckCircle) {
+                        endPollOpen = true
                     }
                 }
                 if (copyText != null) {
@@ -825,6 +842,16 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
                     state.dismissActionSheet()
                 },
                 onDismiss = { reportOpen = false },
+            )
+        }
+        if (endPollOpen) {
+            EndPollDialog(
+                onEnd = {
+                    event.eventId?.let { state.endPoll(it) }
+                    endPollOpen = false
+                    state.dismissActionSheet()
+                },
+                onDismiss = { endPollOpen = false },
             )
         }
         if (removeOpen) {
@@ -1644,6 +1671,7 @@ internal fun FfiEventKind.isMessageLike(): Boolean = when (this) {
     is FfiEventKind.Text,
     is FfiEventKind.Media,
     is FfiEventKind.Location,
+    is FfiEventKind.Poll,
     is FfiEventKind.UnableToDecrypt,
     is FfiEventKind.Redacted -> true
     is FfiEventKind.Membership,
@@ -1936,12 +1964,15 @@ internal fun MessageBubble(
         is FfiEventKind.Text -> event.body
         is FfiEventKind.Media -> media?.caption.orEmpty()
         is FfiEventKind.Location -> ""
+        // A poll draws itself below: its question is its body, and is
+        // not printed twice.
+        is FfiEventKind.Poll -> ""
         is FfiEventKind.UnableToDecrypt -> "Could not decrypt this message"
         is FfiEventKind.Redacted -> "Message removed"
         else -> return
     }
     val muted = event.kind !is FfiEventKind.Text && event.kind !is FfiEventKind.Media &&
-        event.kind !is FfiEventKind.Location
+        event.kind !is FfiEventKind.Location && event.kind !is FfiEventKind.Poll
 
     val selected = state.selectMode && event.uniqueId in state.selectedIds
 
@@ -2129,6 +2160,12 @@ internal fun MessageBubble(
                     ImageBubble(state, room, event, childTap, onBubbleLongPress) {
                         state.openTimelineImage(gallery, event)
                     }
+                }
+
+                // A poll: the question, the answers to tap, and the count —
+                // ui/PollBubble.kt.
+                (event.kind as? FfiEventKind.Poll)?.let { kind ->
+                    PollBody(state, event, kind.poll, onBubbleLongPress)
                 }
 
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -2936,6 +2973,8 @@ internal fun Composer(
     onGif: (() -> Unit)? = null,
     onVoice: (() -> Unit)? = null,
     onLocation: (() -> Unit)? = null,
+    // Opens the page a poll is written on.
+    onPoll: (() -> Unit)? = null,
     members: List<io.github.steeb_k.commune.core.FfiMember> = emptyList(),
     emoticons: List<io.github.steeb_k.commune.core.FfiSticker> = emptyList(),
     // The room's saved draft, and where to keep it: the GTK composer
@@ -3195,7 +3234,7 @@ internal fun Composer(
                     if (!justDismissed) attachMenuOpen = true
                 },
                 enabled = onAttach != null || onTakePhoto != null || onLocation != null ||
-                    onPickMedia != null || onRecordVideo != null,
+                    onPickMedia != null || onRecordVideo != null || onPoll != null,
             ) {
                 Icon(
                     androidx.compose.ui.res.painterResource(
@@ -3236,6 +3275,7 @@ internal fun Composer(
                     Triple("Record Video", Icons.Outlined.Videocam, onRecordVideo),
                     Triple("Attach File", Icons.Outlined.AttachFile, onAttach),
                     Triple("Share Location", Icons.Outlined.MyLocation, onLocation),
+                    Triple("Poll", Icons.Outlined.Poll, onPoll),
                 )
                 for ((label, icon, action) in entries) {
                     if (action == null) continue

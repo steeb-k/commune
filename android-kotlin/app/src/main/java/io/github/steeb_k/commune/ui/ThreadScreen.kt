@@ -83,6 +83,7 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
                 onGif = { state.openGifPicker() },
                 onVoice = { state.startVoiceRecording() },
                 onLocation = { state.shareLocation() },
+                onPoll = { state.openPollComposer() },
                 members = state.composerMembers,
                 emoticons = state.composerEmoticons,
                 editBody = state.editText,
@@ -99,6 +100,7 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
     EventSourceDialog(state)
     AttachmentPreviewPage(state)
     LocationPreviewDialog(state)
+    PollCreatePage(state)
     if (state.gifPickerOpen) {
         GifPickerSheet(state)
     }

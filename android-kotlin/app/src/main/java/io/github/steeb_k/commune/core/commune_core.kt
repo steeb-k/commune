@@ -929,6 +929,8 @@ external fun uniffi_commune_core_checksum_func_init_core(
 ): Short
 external fun uniffi_commune_core_checksum_func_parse_matrix_link(
 ): Short
+external fun uniffi_commune_core_checksum_func_poll_selections_after_press(
+): Short
 external fun uniffi_commune_core_checksum_func_set_update_channel(
 ): Short
 external fun uniffi_commune_core_checksum_func_set_update_check_automatically(
@@ -999,7 +1001,11 @@ external fun uniffi_commune_core_checksum_method_coreapp_create_direct_chat(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_create_image_pack(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_create_poll(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_create_room(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_create_thread_poll(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_deactivate_account(
 ): Short
@@ -1018,6 +1024,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_emoticon_packs(
 external fun uniffi_commune_core_checksum_method_coreapp_enable_recovery(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_enable_room_encryption(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_end_poll(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_event_permalink(
 ): Short
@@ -1373,6 +1381,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_user_presence(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_verification_qr_code(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_vote_poll(
+): Short
 external fun uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress(
 ): Short
 external fun uniffi_commune_core_checksum_method_memberlistlistener_on_update(
@@ -1507,7 +1517,11 @@ external fun uniffi_commune_core_fn_method_coreapp_create_direct_chat(`ptr`: Lon
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_create_image_pack(`ptr`: Long,`name`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_create_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`question`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,`isDisclosed`: Byte,`maxSelections`: Long,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_create_room(`ptr`: Long,`name`: RustBuffer.ByValue,`topic`: RustBuffer.ByValue,`public`: Byte,`encrypted`: Byte,`alias`: RustBuffer.ByValue,`isSpace`: Byte,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_create_thread_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`question`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,`isDisclosed`: Byte,`maxSelections`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_deactivate_account(`ptr`: Long,`currentPassword`: RustBuffer.ByValue,
 ): Long
@@ -1526,6 +1540,8 @@ external fun uniffi_commune_core_fn_method_coreapp_emoticon_packs(`ptr`: Long,
 external fun uniffi_commune_core_fn_method_coreapp_enable_recovery(`ptr`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_enable_room_encryption(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_end_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_event_permalink(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
@@ -1881,6 +1897,8 @@ external fun uniffi_commune_core_fn_method_coreapp_user_presence(`ptr`: Long,`us
 ): RustBuffer.ByValue
 external fun uniffi_commune_core_fn_method_coreapp_verification_qr_code(`ptr`: Long,`flowId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_commune_core_fn_method_coreapp_vote_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`selections`: RustBuffer.ByValue,
+): Long
 external fun uniffi_commune_core_fn_clone_mediaprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Long
 external fun uniffi_commune_core_fn_free_mediaprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1960,6 +1978,8 @@ external fun uniffi_commune_core_fn_func_gif_search_available(uniffi_out_err: Un
 external fun uniffi_commune_core_fn_func_init_core(`ffiConfig`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_commune_core_fn_func_parse_matrix_link(`uri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_commune_core_fn_func_poll_selections_after_press(`poll`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,`answerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_commune_core_fn_func_set_update_channel(`channel`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -2117,6 +2137,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_func_parse_matrix_link() != 12875.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_func_poll_selections_after_press() != 54611.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_func_set_update_channel() != 36233.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2222,7 +2245,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_create_image_pack() != 60546.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_create_poll() != 40273.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_create_room() != 6528.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_create_thread_poll() != 43121.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_deactivate_account() != 43424.toShort()) {
@@ -2250,6 +2279,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_enable_room_encryption() != 42916.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_end_poll() != 64779.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_event_permalink() != 41148.toShort()) {
@@ -2781,6 +2813,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_verification_qr_code() != 19264.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_vote_poll() != 36787.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress() != 33410.toShort()) {
@@ -4648,12 +4683,29 @@ public interface CoreAppInterface {
     suspend fun `createImagePack`(`name`: kotlin.String): kotlin.String
     
     /**
+     * Send a poll to the given room: the question, between two and twenty
+     * answers, whether the votes show while it runs, and how many answers
+     * one user may choose.
+     *
+     * Blank answers are dropped and the number of selections is brought
+     * within the number of answers; a poll with no question or fewer than
+     * two answers left is refused with a sentence saying so.
+     */
+    suspend fun `createPoll`(`roomId`: kotlin.String, `question`: kotlin.String, `answers`: List<kotlin.String>, `isDisclosed`: kotlin.Boolean, `maxSelections`: kotlin.ULong)
+    
+    /**
      * Create a room, as the application's create dialog does: private
      * rooms can be encrypted from birth, public rooms get an alias.
      *
      * Returns the new room's ID.
      */
     suspend fun `createRoom`(`name`: kotlin.String, `topic`: kotlin.String?, `public`: kotlin.Boolean, `encrypted`: kotlin.Boolean, `alias`: kotlin.String?, `isSpace`: kotlin.Boolean): kotlin.String
+    
+    /**
+     * Send a poll into the thread rooted at the given event, as
+     * `create_poll()` sends one to the room.
+     */
+    suspend fun `createThreadPoll`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `question`: kotlin.String, `answers`: List<kotlin.String>, `isDisclosed`: kotlin.Boolean, `maxSelections`: kotlin.ULong)
     
     /**
      * Deactivate the account, keeping its messages, then clean the
@@ -4711,6 +4763,16 @@ public interface CoreAppInterface {
      * Enable encryption in the given room. It cannot be disabled later.
      */
     suspend fun `enableRoomEncryption`(`roomId`: kotlin.String)
+    
+    /**
+     * End the given poll.
+     *
+     * Refused unless the poll is our own or the room lets us remove other
+     * people's messages, which is who the specification lets end one —
+     * `FfiMessagePermissions::can_redact_other` is the same test, for the
+     * action to be offered only where it will work.
+     */
+    suspend fun `endPoll`(`roomId`: kotlin.String, `eventId`: kotlin.String)
     
     /**
      * A matrix.to link to the given event, with the routing the SDK
@@ -5942,6 +6004,18 @@ public interface CoreAppInterface {
      */
     fun `verificationQrCode`(`flowId`: kotlin.String): kotlin.ByteArray?
     
+    /**
+     * Set our own user's vote in the given poll: the IDs of the answers
+     * chosen, all of them — a vote replaces the one before it — and none
+     * to take the vote back.
+     *
+     * Refused when the poll has ended, when an ID is not one of the
+     * poll's answers and when there are more than the poll takes. The poll
+     * is looked up in whichever open timeline holds it: the room's, the
+     * open thread's, the pinned list's or the one focused on an event.
+     */
+    suspend fun `votePoll`(`roomId`: kotlin.String, `eventId`: kotlin.String, `selections`: List<kotlin.String>)
+    
     companion object
 }
 
@@ -6552,6 +6626,37 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Send a poll to the given room: the question, between two and twenty
+     * answers, whether the votes show while it runs, and how many answers
+     * one user may choose.
+     *
+     * Blank answers are dropped and the number of selections is brought
+     * within the number of answers; a poll with no question or fewer than
+     * two answers left is refused with a sentence saying so.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `createPoll`(`roomId`: kotlin.String, `question`: kotlin.String, `answers`: List<kotlin.String>, `isDisclosed`: kotlin.Boolean, `maxSelections`: kotlin.ULong) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_create_poll(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`question`),FfiConverterSequenceString.lower(`answers`),FfiConverterBoolean.lower(`isDisclosed`),FfiConverterULong.lower(`maxSelections`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Create a room, as the application's create dialog does: private
      * rooms can be encrypted from birth, public rooms get an alias.
      *
@@ -6572,6 +6677,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Send a poll into the thread rooted at the given event, as
+     * `create_poll()` sends one to the room.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `createThreadPoll`(`roomId`: kotlin.String, `rootEventId`: kotlin.String, `question`: kotlin.String, `answers`: List<kotlin.String>, `isDisclosed`: kotlin.Boolean, `maxSelections`: kotlin.ULong) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_create_thread_poll(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`question`),FfiConverterSequenceString.lower(`answers`),FfiConverterBoolean.lower(`isDisclosed`),FfiConverterULong.lower(`maxSelections`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -6797,6 +6928,36 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
             UniffiLib.uniffi_commune_core_fn_method_coreapp_enable_room_encryption(
                 uniffiHandle,
                 FfiConverterString.lower(`roomId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * End the given poll.
+     *
+     * Refused unless the poll is our own or the room lets us remove other
+     * people's messages, which is who the specification lets end one —
+     * `FfiMessagePermissions::can_redact_other` is the same test, for the
+     * action to be offered only where it will work.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `endPoll`(`roomId`: kotlin.String, `eventId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_end_poll(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
@@ -11215,6 +11376,38 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     
 
     
+    /**
+     * Set our own user's vote in the given poll: the IDs of the answers
+     * chosen, all of them — a vote replaces the one before it — and none
+     * to take the vote back.
+     *
+     * Refused when the poll has ended, when an ID is not one of the
+     * poll's answers and when there are more than the poll takes. The poll
+     * is looked up in whichever open timeline holds it: the room's, the
+     * open thread's, the pinned list's or the one focused on an event.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `votePoll`(`roomId`: kotlin.String, `eventId`: kotlin.String, `selections`: List<kotlin.String>) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_vote_poll(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterSequenceString.lower(`selections`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
 
     
 
@@ -14959,6 +15152,192 @@ public object FfiConverterTypeFfiPendingEmail: FfiConverterRustBuffer<FfiPending
 
 
 /**
+ * A poll as it stands — the core's `Poll`.
+ */
+data class FfiPoll (
+    /**
+     * What is asked.
+     */
+    var `question`: kotlin.String
+    , 
+    /**
+     * Whether the votes are visible while the poll runs, rather than
+     * only once it has ended.
+     */
+    var `isDisclosed`: kotlin.Boolean
+    , 
+    /**
+     * How many answers one user may choose.
+     */
+    var `maxSelections`: kotlin.ULong
+    , 
+    /**
+     * The answers, in the order they were written.
+     */
+    var `answers`: List<FfiPollAnswer>
+    , 
+    /**
+     * How many users have a vote that counts.
+     */
+    var `totalVoters`: kotlin.ULong
+    , 
+    /**
+     * Whether the poll has ended.
+     */
+    var `isEnded`: kotlin.Boolean
+    , 
+    /**
+     * When it ended, in milliseconds since the Unix epoch.
+     */
+    var `endTime`: kotlin.ULong?
+    , 
+    /**
+     * Whether the counts may be shown. While this is false every answer's
+     * `votes` is zero and none is a winner.
+     */
+    var `resultsVisible`: kotlin.Boolean
+    , 
+    /**
+     * Whether the poll was edited after it was sent.
+     */
+    var `isEdited`: kotlin.Boolean
+    , 
+    /**
+     * Whether the poll is made of the stable `m.poll.*` events rather than
+     * the unstable `org.matrix.msc3381.poll.*` ones.
+     */
+    var `isStable`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPoll: FfiConverterRustBuffer<FfiPoll> {
+    override fun read(buf: ByteBuffer): FfiPoll {
+        return FfiPoll(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterSequenceTypeFfiPollAnswer.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPoll) = (
+            FfiConverterString.allocationSize(value.`question`) +
+            FfiConverterBoolean.allocationSize(value.`isDisclosed`) +
+            FfiConverterULong.allocationSize(value.`maxSelections`) +
+            FfiConverterSequenceTypeFfiPollAnswer.allocationSize(value.`answers`) +
+            FfiConverterULong.allocationSize(value.`totalVoters`) +
+            FfiConverterBoolean.allocationSize(value.`isEnded`) +
+            FfiConverterOptionalULong.allocationSize(value.`endTime`) +
+            FfiConverterBoolean.allocationSize(value.`resultsVisible`) +
+            FfiConverterBoolean.allocationSize(value.`isEdited`) +
+            FfiConverterBoolean.allocationSize(value.`isStable`)
+    )
+
+    override fun write(value: FfiPoll, buf: ByteBuffer) {
+            FfiConverterString.write(value.`question`, buf)
+            FfiConverterBoolean.write(value.`isDisclosed`, buf)
+            FfiConverterULong.write(value.`maxSelections`, buf)
+            FfiConverterSequenceTypeFfiPollAnswer.write(value.`answers`, buf)
+            FfiConverterULong.write(value.`totalVoters`, buf)
+            FfiConverterBoolean.write(value.`isEnded`, buf)
+            FfiConverterOptionalULong.write(value.`endTime`, buf)
+            FfiConverterBoolean.write(value.`resultsVisible`, buf)
+            FfiConverterBoolean.write(value.`isEdited`, buf)
+            FfiConverterBoolean.write(value.`isStable`, buf)
+    }
+}
+
+
+
+/**
+ * One answer of a poll, counted — the core's `PollAnswer`.
+ */
+data class FfiPollAnswer (
+    /**
+     * The ID a vote names the answer by.
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * The words of the answer.
+     */
+    var `text`: kotlin.String
+    , 
+    /**
+     * How many users voted for it; zero while the results may not be
+     * shown.
+     */
+    var `votes`: kotlin.ULong
+    , 
+    /**
+     * Whether our own user's vote counts for it.
+     */
+    var `isOwnVote`: kotlin.Boolean
+    , 
+    /**
+     * Whether the poll has ended and no answer has more votes.
+     */
+    var `isWinner`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiPollAnswer: FfiConverterRustBuffer<FfiPollAnswer> {
+    override fun read(buf: ByteBuffer): FfiPollAnswer {
+        return FfiPollAnswer(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiPollAnswer) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterULong.allocationSize(value.`votes`) +
+            FfiConverterBoolean.allocationSize(value.`isOwnVote`) +
+            FfiConverterBoolean.allocationSize(value.`isWinner`)
+    )
+
+    override fun write(value: FfiPollAnswer, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterULong.write(value.`votes`, buf)
+            FfiConverterBoolean.write(value.`isOwnVote`, buf)
+            FfiConverterBoolean.write(value.`isWinner`, buf)
+    }
+}
+
+
+
+/**
  * A room's permission thresholds, flattened the way the application's
  * permissions page lays them out.
  */
@@ -17933,6 +18312,22 @@ sealed class FfiEventKind {
     }
     
     /**
+     * A poll; the body is its question.
+     */
+    data class Poll(
+        /**
+         * The poll as it stands: the answers counted, and whether it has
+         * ended.
+         */
+        val `poll`: io.github.steeb_k.commune.core.FfiPoll) : FfiEventKind()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * A message that could not be decrypted.
      */
     object UnableToDecrypt : FfiEventKind()
@@ -18045,21 +18440,24 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             4 -> FfiEventKind.Location(
                 FfiConverterString.read(buf),
                 )
-            5 -> FfiEventKind.UnableToDecrypt
-            6 -> FfiEventKind.Redacted
-            7 -> FfiEventKind.Membership(
+            5 -> FfiEventKind.Poll(
+                FfiConverterTypeFfiPoll.read(buf),
+                )
+            6 -> FfiEventKind.UnableToDecrypt
+            7 -> FfiEventKind.Redacted
+            8 -> FfiEventKind.Membership(
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterTypeFfiMembershipChange.read(buf),
                 )
-            8 -> FfiEventKind.ProfileChange(
+            9 -> FfiEventKind.ProfileChange(
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            9 -> FfiEventKind.OtherState(
+            10 -> FfiEventKind.OtherState(
                 FfiConverterTypeFfiStateChange.read(buf),
                 )
-            10 -> FfiEventKind.Unsupported
+            11 -> FfiEventKind.Unsupported
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -18102,6 +18500,13 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`geoUri`)
+            )
+        }
+        is FfiEventKind.Poll -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFfiPoll.allocationSize(value.`poll`)
             )
         }
         is FfiEventKind.UnableToDecrypt -> {
@@ -18181,34 +18586,39 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
                 FfiConverterString.write(value.`geoUri`, buf)
                 Unit
             }
-            is FfiEventKind.UnableToDecrypt -> {
+            is FfiEventKind.Poll -> {
                 buf.putInt(5)
+                FfiConverterTypeFfiPoll.write(value.`poll`, buf)
                 Unit
             }
-            is FfiEventKind.Redacted -> {
+            is FfiEventKind.UnableToDecrypt -> {
                 buf.putInt(6)
                 Unit
             }
-            is FfiEventKind.Membership -> {
+            is FfiEventKind.Redacted -> {
                 buf.putInt(7)
+                Unit
+            }
+            is FfiEventKind.Membership -> {
+                buf.putInt(8)
                 FfiConverterString.write(value.`user`, buf)
                 FfiConverterOptionalString.write(value.`userDisplayName`, buf)
                 FfiConverterTypeFfiMembershipChange.write(value.`change`, buf)
                 Unit
             }
             is FfiEventKind.ProfileChange -> {
-                buf.putInt(8)
+                buf.putInt(9)
                 FfiConverterString.write(value.`user`, buf)
                 FfiConverterOptionalString.write(value.`userDisplayName`, buf)
                 Unit
             }
             is FfiEventKind.OtherState -> {
-                buf.putInt(9)
+                buf.putInt(10)
                 FfiConverterTypeFfiStateChange.write(value.`change`, buf)
                 Unit
             }
             is FfiEventKind.Unsupported -> {
-                buf.putInt(10)
+                buf.putInt(11)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -21769,6 +22179,34 @@ public object FfiConverterSequenceTypeFfiPeekedMessage: FfiConverterRustBuffer<L
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeFfiPollAnswer: FfiConverterRustBuffer<List<FfiPollAnswer>> {
+    override fun read(buf: ByteBuffer): List<FfiPollAnswer> {
+        val len = buf.getInt()
+        return List<FfiPollAnswer>(len) {
+            FfiConverterTypeFfiPollAnswer.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiPollAnswer>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiPollAnswer.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiPollAnswer>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiPollAnswer.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiPublicRoom: FfiConverterRustBuffer<List<FfiPublicRoom>> {
     override fun read(buf: ByteBuffer): List<FfiPublicRoom> {
         val len = buf.getInt()
@@ -22306,6 +22744,27 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     UniffiLib.uniffi_commune_core_fn_func_parse_matrix_link(
     
         FfiConverterString.lower(`uri`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What our own user's selections in the given poll become when the given
+         * answer is pressed, or `None` when the press changes nothing: the poll
+         * has ended, or it takes no more answers than are chosen.
+         *
+         * `current` is what is chosen now as the screen shows it, which is ahead
+         * of the poll while a vote is on its way; the core's `Poll::toggled()`
+         * rule on it. Pressing a chosen answer takes it back; pressing another
+         * replaces the choice of a single-choice poll and adds to the choices of
+         * a multiple-choice one.
+         */ fun `pollSelectionsAfterPress`(`poll`: FfiPoll, `current`: List<kotlin.String>, `answerId`: kotlin.String): List<kotlin.String>? {
+            return FfiConverterOptionalSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_func_poll_selections_after_press(
+    
+        FfiConverterTypeFfiPoll.lower(`poll`),FfiConverterSequenceString.lower(`current`),FfiConverterString.lower(`answerId`),_status)
 }
     )
     }
