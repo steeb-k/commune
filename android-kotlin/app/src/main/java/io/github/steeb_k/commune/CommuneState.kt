@@ -1145,7 +1145,59 @@ class CommuneState(context: Context) {
             pendingJump = eventId
             return
         }
-        goToEvent(eventId, room.roomId)
+        if (holds(timeline, eventId) || holds(focusItems, eventId)) {
+            goToEvent(eventId, room.roomId)
+            return
+        }
+        // A reply in a thread is in neither: the room's timelines leave
+        // those to the thread, so that is where it is gone to. Asking
+        // costs one lookup, of an event the device usually holds.
+        val roomId = room.roomId
+        thread {
+            val root = try {
+                runBlocking { app.eventThreadRoot(roomId, eventId) }
+            } catch (_: Exception) {
+                null
+            }
+            main.post {
+                if (openRoom?.roomId != roomId) return@post
+                if (root != null) {
+                    closeFocus()
+                    openThread(root)
+                    threadJump = eventId
+                    jumpTarget = eventId
+                    seekInThread()
+                } else {
+                    goToEvent(eventId, roomId)
+                }
+            }
+        }
+    }
+
+    /// The reply the open thread was opened to show, until the thread's
+    /// list holds it: a long thread arrives a page at a time, newest
+    /// first, and the reply may be pages back.
+    private var threadJump: String? = null
+
+    /// Keep paging the thread back until the reply it was opened for is
+    /// in it, or the thread is whole and it is not.
+    private fun seekInThread() {
+        val target = threadJump ?: return
+        when {
+            openThreadRoot == null || jumpTarget != target -> threadJump = null
+            holds(threadItems, target) -> threadJump = null
+            // The thread is whole, by the pagination's account — which
+            // can arrive before the list update that carries its last
+            // page. Giving up here at once lost the race every time in a
+            // thread of one page, so the list gets a moment to catch up.
+            threadExhausted -> main.postDelayed({
+                if (threadJump == target && !holds(threadItems, target)) {
+                    threadJump = null
+                    jumpMissed(target)
+                }
+            }, 2_000)
+            else -> paginateThread()
+        }
     }
 
     fun cancelJump() {
@@ -3059,6 +3111,7 @@ class CommuneState(context: Context) {
                         if (visit == threadVisit) {
                             threadItems = items
                             if (items.isNotEmpty()) threadLoading = false
+                            seekInThread()
                         }
                     }
                 }
@@ -3091,10 +3144,12 @@ class CommuneState(context: Context) {
                 when (outcome) {
                     // With nothing on screen there is no list to scroll
                     // and so nothing to ask for the next page.
-                    FfiPagination.MORE -> if (threadItems.isEmpty()) paginateThread()
+                    FfiPagination.MORE ->
+                        if (threadItems.isEmpty()) paginateThread() else seekInThread()
                     FfiPagination.REACHED_START -> {
                         threadExhausted = true
                         threadLoading = false
+                        seekInThread()
                     }
                     FfiPagination.FAILED -> {
                         threadExhausted = true
@@ -3112,6 +3167,10 @@ class CommuneState(context: Context) {
     fun closeThread() {
         threadVisit++
         openThreadRoot = null
+        if (threadJump != null) {
+            threadJump = null
+            jumpTarget = null
+        }
         // The sheet, and an edit armed from it, are the thread's: neither
         // follows the reader back to the room.
         actionSheetEvent = null

@@ -51,6 +51,7 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
                 loadingOlder = state.paginatingThread,
                 canLoadOlder = !state.threadExhausted,
                 onLoadOlder = { state.paginateThread() },
+                jumps = true,
             )
         }
         // An edit armed from the sheet below is shown over the composer

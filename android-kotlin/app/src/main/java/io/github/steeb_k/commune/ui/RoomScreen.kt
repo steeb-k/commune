@@ -1323,6 +1323,9 @@ internal fun Timeline(
     canLoadNewer: Boolean = false,
     onLoadNewer: (() -> Unit)? = null,
     onJumpToLatest: (() -> Unit)? = null,
+    // A thread opened to show one of its replies scrolls to it as the
+    // room's timelines do.
+    jumps: Boolean = false,
 ) {
     val roomId = room.roomId
     // The room's own timeline keeps its place in the state, so that it is
@@ -1403,7 +1406,7 @@ internal fun Timeline(
     // names the event once the list holds it; the list scrolls it to a
     // third of the way down, lets go of the bottom, and says it has landed,
     // which is what highlights it.
-    if (live || focused) {
+    if (live || focused || jumps) {
         val target = state.jumpTarget
         LaunchedEffect(target, items) {
             if (target == null) return@LaunchedEffect

@@ -987,6 +987,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_event_permalink(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_event_source(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_event_thread_root(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_explore_rooms(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_export_room_keys(
@@ -1453,6 +1455,8 @@ external fun uniffi_commune_core_fn_method_coreapp_enable_room_encryption(`ptr`:
 external fun uniffi_commune_core_fn_method_coreapp_event_permalink(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_event_source(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_event_thread_root(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_explore_rooms(`ptr`: Long,`search`: RustBuffer.ByValue,`since`: RustBuffer.ByValue,
 ): Long
@@ -2141,6 +2145,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_event_source() != 60370.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_event_thread_root() != 41097.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_explore_rooms() != 15182.toShort()) {
@@ -4182,6 +4189,18 @@ public interface CoreAppInterface {
     suspend fun `eventSource`(`roomId`: kotlin.String, `eventId`: kotlin.String): kotlin.String
     
     /**
+     * The root of the thread the given event is a reply in, or `None` for
+     * an event that is in no thread, and for one that cannot be read.
+     *
+     * Going to a message asks this first: a reply in a thread is hidden
+     * from the room's own timeline, and the place to show it is the
+     * thread. The event comes from the event cache when it is there and
+     * from the homeserver otherwise, and only its relation is read, which
+     * is in the clear in an encrypted room too.
+     */
+    suspend fun `eventThreadRoot`(`roomId`: kotlin.String, `eventId`: kotlin.String): kotlin.String?
+    
+    /**
      * One page of the public room directory, optionally filtered by a
      * search term, continuing from `since` when given.
      */
@@ -6174,6 +6193,36 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { FfiConverterString.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The root of the thread the given event is a reply in, or `None` for
+     * an event that is in no thread, and for one that cannot be read.
+     *
+     * Going to a message asks this first: a reply in a thread is hidden
+     * from the room's own timeline, and the place to show it is the
+     * thread. The event comes from the event cache when it is there and
+     * from the homeserver otherwise, and only its relation is read, which
+     * is in the clear in an encrypted room too.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `eventThreadRoot`(`roomId`: kotlin.String, `eventId`: kotlin.String) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_event_thread_root(
+                uniffiHandle,
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
     )
     }
 

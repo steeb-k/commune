@@ -5592,6 +5592,36 @@ impl CoreApp {
             .expect("task was not aborted")
     }
 
+    /// The root of the thread the given event is a reply in, or `None` for
+    /// an event that is in no thread, and for one that cannot be read.
+    ///
+    /// Going to a message asks this first: a reply in a thread is hidden
+    /// from the room's own timeline, and the place to show it is the
+    /// thread. The event comes from the event cache when it is there and
+    /// from the homeserver otherwise, and only its relation is read, which
+    /// is in the clear in an encrypted room too.
+    pub async fn event_thread_root(&self, room_id: String, event_id: String) -> Option<String> {
+        let room = self.room(&room_id).ok()?;
+        let event_id = parse_event_id(&event_id).ok()?;
+
+        RUNTIME
+            .spawn(async move {
+                let event = room.matrix_room().event(&event_id, None).await.ok()?;
+                let content = event
+                    .raw()
+                    .get_field::<serde_json::Value>("content")
+                    .ok()
+                    .flatten()?;
+                let relation = content.get("m.relates_to")?;
+                if relation.get("rel_type")?.as_str()? != "m.thread" {
+                    return None;
+                }
+                Some(relation.get("event_id")?.as_str()?.to_owned())
+            })
+            .await
+            .expect("task was not aborted")
+    }
+
     /// Report the given event to the homeserver administrator, as the
     /// application's report action does.
     pub async fn report_event(

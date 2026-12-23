@@ -753,12 +753,21 @@ What is true of the focused view, each a decision:
 * **A room that has only just been opened waits for its first items**
   (`pendingJump`) before it decides, so a link to a recent message does not
   build a focused timeline for something the room was about to show.
-* **A target inside a thread opens that thread's events, in the room
-  screen.** The core asks the SDK for `TimelineEventFocusThreadMode::
-  Automatic`, as the desktop does, and the SDK then builds the timeline from
-  the thread alone. The composer under it still sends to the room. Opening
-  the thread screen instead would be better and wants the item to say which
-  thread it is in, which `FfiTimelineItem` does not.
+* **A target inside a thread opens the thread page and scrolls to it.**
+  `jumpToEvent()` asks the facade's `event_thread_root()` for any target that
+  neither the live nor the focused list holds: one lookup of the event, from
+  the event cache or else the homeserver, reading only its relation. With a
+  root it opens that thread, and `seekInThread()` pages the thread back
+  until its list holds the reply; the thread's `Timeline` is given
+  `jumps = true` and scrolls to and highlights the target as the room's
+  lists do. A thread that is whole without the reply gives up two seconds
+  after the pagination says so, not at once: "reached the start" can arrive
+  before the list update that carries the last page, and giving up at once
+  lost that race every time in a thread of one page. Until 22 December 2026
+  such a target opened the thread's events in the room screen, through the
+  SDK's `TimelineEventFocusThreadMode::Automatic`, with a composer under it
+  that sent to the room. A jump that waited in `pendingJump` for a room
+  that had only just opened still goes that older way.
 * **The quote of a reply is a button only in the room's lists** — the live
   one and the focused one. In a thread and in the pinned list the room is
   underneath, and going there would close them.

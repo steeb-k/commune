@@ -2544,3 +2544,7 @@ accounts are needed for most of it — one an admin of a room, one not.
       2026, because the keyboard was taken off its height three times.
 * [ ] **The offline bar appearing while a room is open.** Open a room, then
       turn the network off: the bar comes without leaving the room.
+* [ ] **Going to a reply inside a thread.** Tap a link to, or a search
+      result for, a reply in a long thread: the thread page opens, scrolled
+      to that reply, and the reply is highlighted for a moment. Seen on the
+      emulator on 22 December 2026 from a link, in a thread of 35.
