@@ -2556,3 +2556,57 @@ accounts are needed for most of it — one an admin of a room, one not.
 * [ ] **Adding an account posts nothing for its backlog.** Seen on the
       emulator on 22 December 2026: the shade was empty before and half a
       minute after the login, where the first run had posted a count.
+
+## Notifications for every account, 22 December 2026
+
+`doc/android-notifications.md`, "Every account notifies". Needs two accounts
+signed in; the ones below share "Dev Chat", and "Bob Only" is bob's alone.
+Everything marked seen was on the headless emulator, API 36, in
+background-sync mode. **Nothing here has been on a phone, and the push half
+has never met a distributor.**
+
+* [ ] **The account that is not on screen notifies.** With alice on screen
+      and the application in the background, a message to Bob Only raises
+      "For Bob Fischer · Bob Only". Seen on the emulator.
+* [ ] **One room, two accounts, two notifications.** A message to Dev Chat
+      raises "For alice · Dev Chat (N unread)" and "For Bob Fischer · Dev
+      Chat (N unread)", and neither replaces the other. Seen on the
+      emulator, bundled and expanded; in the bundled row the long title
+      leaves little of the message.
+* [ ] **A direct chat's title** is "For alice · 4 unread", or "For alice"
+      with one message. Seen on the emulator for the first only, in the
+      notification dump and not on screen.
+* [ ] **A tap goes to the account.** Tapping bob's notification with alice
+      on screen shows bob's account and the room. Seen on the emulator, the
+      room behind "Verify This Session" because bob's session is unverified.
+* [ ] **A tap that starts the application** lands in the right account too.
+      Seen on the emulator from an intent sent by hand to a stopped
+      application, not from a real notification, which a stopped
+      application on the emulator no longer has.
+* [ ] **Mark as Read is one account's.** On bob's Dev Chat notification it
+      takes bob's down and leaves alice's. Seen on the emulator.
+* [ ] **Reply is sent as the notification's account** and the window does
+      not move: replying from bob's with alice's Dev Chat open shows the
+      message arrive from Bob Fischer. Seen on the emulator.
+* [ ] **The notification replied from comes down.** It stayed in the shade
+      on Android 15 and later until `cancelReplied`. Seen coming down on the
+      emulator, API 36; never tried on anything older.
+* [ ] **Only the room being read is quiet.** With alice reading Dev Chat, a
+      message there raises nothing for alice and a silent notification for
+      bob. Seen on the emulator.
+* [ ] **Enable Notifications for This Account** off for alice takes her
+      notifications down at once and leaves bob's; back on, nothing old
+      returns. Seen on the emulator.
+* [ ] **Logging one account out** takes its notifications out of the shade
+      and "For …" off the other's. Seen on the emulator.
+* [ ] **One account signed in looks as it always did**: "Dev Chat (N
+      unread)", no account anywhere. Seen on the emulator.
+* [ ] **Signing a second account in** puts "For …" on the first one's
+      notifications and announces none of the new one's backlog. Seen on the
+      emulator.
+* [ ] **UnifiedPush with two accounts, on a phone with ntfy.** Each account
+      is pushed for, a room both are in notifies twice, and logging one out
+      stops its pushes only. **Not seen**: the registrations and the routing
+      were run against Synapse with a made-up endpoint and hand-written
+      payloads, and no push has ever travelled.
+* [ ] **Two accounts on two homeservers.** Not seen.

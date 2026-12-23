@@ -620,6 +620,12 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceAccountRoomsListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`notificationsEnabled`: Byte,`rooms`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceAccountRoomsListenerMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceCallListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`caller`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -667,6 +673,28 @@ internal interface UniffiCallbackInterfaceVerificationListenerMethod2 : com.sun.
 }
 internal interface UniffiCallbackInterfaceVerificationListenerMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`flowId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onUpdate", "onGone")
+internal open class UniffiVTableCallbackInterfaceAccountRoomsListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onUpdate`: UniffiCallbackInterfaceAccountRoomsListenerMethod0? = null,
+    @JvmField internal var `onGone`: UniffiCallbackInterfaceAccountRoomsListenerMethod1? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onUpdate`: UniffiCallbackInterfaceAccountRoomsListenerMethod0? = null,
+        `onGone`: UniffiCallbackInterfaceAccountRoomsListenerMethod1? = null,
+    ): UniffiVTableCallbackInterfaceAccountRoomsListener(`uniffiFree`,`uniffiClone`,`onUpdate`,`onGone`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceAccountRoomsListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onUpdate` = other.`onUpdate`
+        `onGone` = other.`onGone`
+    }
+
 }
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "onIncoming", "onAnswer", "onCandidates", "onNegotiate", "onEnded")
 internal open class UniffiVTableCallbackInterfaceCallListener(
@@ -911,6 +939,10 @@ external fun uniffi_commune_core_checksum_func_set_update_skipped_version(
 ): Short
 external fun uniffi_commune_core_checksum_func_update_settings(
 ): Short
+external fun uniffi_commune_core_checksum_method_accountroomslistener_on_update(
+): Short
+external fun uniffi_commune_core_checksum_method_accountroomslistener_on_gone(
+): Short
 external fun uniffi_commune_core_checksum_method_calllistener_on_incoming(
 ): Short
 external fun uniffi_commune_core_checksum_method_calllistener_on_answer(
@@ -1015,6 +1047,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_forward_event(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_avatar(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_get_avatar_as(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_history_media(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_get_history_media_preview(
@@ -1058,6 +1092,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_login_with_password(
 external fun uniffi_commune_core_checksum_method_coreapp_logout(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read_as(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_mark_room_unread(
 ): Short
@@ -1115,6 +1151,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_remove_pack_image(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_remove_push_gateway(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_remove_push_gateway_as(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_remove_room_avatar(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_remove_room_from_space(
@@ -1163,6 +1201,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_room_media_since(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_room_member(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_room_member_as(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_room_members(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_room_notification_mode(
@@ -1207,6 +1247,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_send_location(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_send_message(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_send_message_as(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_send_reply(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_send_sticker(
@@ -1229,6 +1271,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_sessions(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_set_account_avatar(
 ): Short
+external fun uniffi_commune_core_checksum_method_coreapp_set_account_rooms_listener(
+): Short
 external fun uniffi_commune_core_checksum_method_coreapp_set_active_session(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_set_call_listener(
@@ -1250,6 +1294,8 @@ external fun uniffi_commune_core_checksum_method_coreapp_set_pinned_listener(
 external fun uniffi_commune_core_checksum_method_coreapp_set_public_read_receipts_enabled(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_set_push_gateway(
+): Short
+external fun uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as(
 ): Short
 external fun uniffi_commune_core_checksum_method_coreapp_set_room_address(
 ): Short
@@ -1351,6 +1397,7 @@ internal object UniffiLib {
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "commune_core"))
+        uniffiCallbackInterfaceAccountRoomsListener.register(this)
         uniffiCallbackInterfaceCallListener.register(this)
         uniffiCallbackInterfaceConnectionListener.register(this)
         uniffiCallbackInterfaceMediaProgressListener.register(this)
@@ -1362,7 +1409,17 @@ internal object UniffiLib {
         uniffiCallbackInterfaceVerificationListener.register(this)
         
     }
-    external fun uniffi_commune_core_fn_clone_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_commune_core_fn_clone_accountroomslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Long
+external fun uniffi_commune_core_fn_free_accountroomslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_commune_core_fn_init_callback_vtable_accountroomslistener(`vtable`: UniffiVTableCallbackInterfaceAccountRoomsListener,
+): Unit
+external fun uniffi_commune_core_fn_method_accountroomslistener_on_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`notificationsEnabled`: Byte,`rooms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_commune_core_fn_method_accountroomslistener_on_gone(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_commune_core_fn_clone_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Long
 external fun uniffi_commune_core_fn_free_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1470,7 +1527,7 @@ external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_for_save(
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_streamed(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
 ): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+external fun uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_fetch_timeline_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
 ): Long
@@ -1483,6 +1540,8 @@ external fun uniffi_commune_core_fn_method_coreapp_finish_sso_login(`ptr`: Long,
 external fun uniffi_commune_core_fn_method_coreapp_forward_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`targetRoomId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_get_avatar(`ptr`: Long,`mxcUri`: RustBuffer.ByValue,`size`: Int,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_get_avatar_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`mxcUri`: RustBuffer.ByValue,`size`: Int,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_get_history_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
 ): Long
@@ -1527,6 +1586,8 @@ external fun uniffi_commune_core_fn_method_coreapp_login_with_password(`ptr`: Lo
 external fun uniffi_commune_core_fn_method_coreapp_logout(`ptr`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_mark_room_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_mark_room_read_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_mark_room_unread(`ptr`: Long,`roomId`: RustBuffer.ByValue,
 ): Long
@@ -1584,6 +1645,8 @@ external fun uniffi_commune_core_fn_method_coreapp_remove_pack_image(`ptr`: Long
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_remove_push_gateway(`ptr`: Long,`pushkey`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_remove_push_gateway_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_remove_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_remove_room_from_space(`ptr`: Long,`roomId`: RustBuffer.ByValue,`spaceId`: RustBuffer.ByValue,
@@ -1632,6 +1695,8 @@ external fun uniffi_commune_core_fn_method_coreapp_room_media_since(`ptr`: Long,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_room_member(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_room_member_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`memberId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_room_members(`ptr`: Long,`roomId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_room_notification_mode(`ptr`: Long,`roomId`: RustBuffer.ByValue,
@@ -1676,6 +1741,8 @@ external fun uniffi_commune_core_fn_method_coreapp_send_location(`ptr`: Long,`ro
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_send_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_send_message_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
+): Long
 external fun uniffi_commune_core_fn_method_coreapp_send_reply(`ptr`: Long,`roomId`: RustBuffer.ByValue,`inReplyTo`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_send_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
@@ -1698,6 +1765,8 @@ external fun uniffi_commune_core_fn_method_coreapp_sessions(`ptr`: Long,uniffi_o
 ): RustBuffer.ByValue
 external fun uniffi_commune_core_fn_method_coreapp_set_account_avatar(`ptr`: Long,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_commune_core_fn_method_coreapp_set_account_rooms_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 external fun uniffi_commune_core_fn_method_coreapp_set_active_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_commune_core_fn_method_coreapp_set_call_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1719,6 +1788,8 @@ external fun uniffi_commune_core_fn_method_coreapp_set_pinned_listener(`ptr`: Lo
 external fun uniffi_commune_core_fn_method_coreapp_set_public_read_receipts_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 external fun uniffi_commune_core_fn_method_coreapp_set_push_gateway(`ptr`: Long,`gatewayUrl`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
+): Long
+external fun uniffi_commune_core_fn_method_coreapp_set_push_gateway_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`gatewayUrl`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_commune_core_fn_method_coreapp_set_room_address(`ptr`: Long,`roomId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,
 ): Long
@@ -2033,6 +2104,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_func_update_settings() != 10090.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_accountroomslistener_on_update() != 33100.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_accountroomslistener_on_gone() != 55847.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_calllistener_on_incoming() != 8405.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2168,7 +2245,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media_streamed() != 48557.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification() != 22928.toShort()) {
+    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification() != 8624.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media() != 45701.toShort()) {
@@ -2187,6 +2264,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_get_avatar() != 49706.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_get_avatar_as() != 31467.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_get_history_media() != 7757.toShort()) {
@@ -2253,6 +2333,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_mark_room_read() != 44162.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_room_read_as() != 35073.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_mark_room_unread() != 7399.toShort()) {
@@ -2339,6 +2422,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_remove_push_gateway() != 35864.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_push_gateway_as() != 1690.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_remove_room_avatar() != 56962.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2411,6 +2497,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_room_member() != 37003.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_room_member_as() != 50377.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_room_members() != 65362.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2477,6 +2566,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_send_message() != 7714.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_send_message_as() != 63802.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_send_reply() != 33697.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2510,6 +2602,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_commune_core_checksum_method_coreapp_set_account_avatar() != 55349.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_set_account_rooms_listener() != 48147.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_commune_core_checksum_method_coreapp_set_active_session() != 39854.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2541,6 +2636,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_set_push_gateway() != 7158.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as() != 7185.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_address() != 48307.toShort()) {
@@ -3108,6 +3206,382 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
     override fun write(value: ByteArray, buf: ByteBuffer) {
         buf.putInt(value.size)
         buf.put(value)
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Something on the foreign side that wants the room list of every
+ * account signed in on this device, not only the one on screen.
+ *
+ * The application gives each session a notifications object of its own,
+ * so every account notifies whichever one the window shows. The embedder's
+ * notifier is fed through this for the same reason: [`RoomListListener`]
+ * follows the active session alone, and a notifier fed by it is silent for
+ * every other account.
+ */
+public interface AccountRoomsListener {
+    
+    /**
+     * The room list of one account changed; here is all of it.
+     *
+     * `notifications_enabled` is the session's own setting, read when
+     * the snapshot was taken.
+     */
+    fun `onUpdate`(`sessionId`: kotlin.String, `userId`: kotlin.String, `notificationsEnabled`: kotlin.Boolean, `rooms`: List<FfiRoom>)
+    
+    /**
+     * The account's session is gone from this device: logged out,
+     * deactivated, removed, or refused by its homeserver.
+     */
+    fun `onGone`(`sessionId`: kotlin.String, `userId`: kotlin.String)
+    
+    companion object
+}
+
+/**
+ * Something on the foreign side that wants the room list of every
+ * account signed in on this device, not only the one on screen.
+ *
+ * The application gives each session a notifications object of its own,
+ * so every account notifies whichever one the window shows. The embedder's
+ * notifier is fed through this for the same reason: [`RoomListListener`]
+ * follows the active session alone, and a notifier fed by it is silent for
+ * every other account.
+ */
+open class AccountRoomsListenerImpl: Disposable, AutoCloseable, AccountRoomsListener
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_commune_core_fn_free_accountroomslistener(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_commune_core_fn_clone_accountroomslistener(handle, status)
+        }
+    }
+
+    
+    /**
+     * The room list of one account changed; here is all of it.
+     *
+     * `notifications_enabled` is the session's own setting, read when
+     * the snapshot was taken.
+     */override fun `onUpdate`(`sessionId`: kotlin.String, `userId`: kotlin.String, `notificationsEnabled`: kotlin.Boolean, `rooms`: List<FfiRoom>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_accountroomslistener_on_update(
+        it,
+        FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`userId`),FfiConverterBoolean.lower(`notificationsEnabled`),FfiConverterSequenceTypeFfiRoom.lower(`rooms`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The account's session is gone from this device: logged out,
+     * deactivated, removed, or refused by its homeserver.
+     */override fun `onGone`(`sessionId`: kotlin.String, `userId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_accountroomslistener_on_gone(
+        it,
+        FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`userId`),_status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceAccountRoomsListener {
+    internal object `onUpdate`: UniffiCallbackInterfaceAccountRoomsListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`notificationsEnabled`: Byte,`rooms`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAccountRoomsListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onUpdate`(
+                    FfiConverterString.lift(`sessionId`),
+                    FfiConverterString.lift(`userId`),
+                    FfiConverterBoolean.lift(`notificationsEnabled`),
+                    FfiConverterSequenceTypeFfiRoom.lift(`rooms`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onGone`: UniffiCallbackInterfaceAccountRoomsListenerMethod1 {
+        override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeAccountRoomsListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onGone`(
+                    FfiConverterString.lift(`sessionId`),
+                    FfiConverterString.lift(`userId`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeAccountRoomsListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeAccountRoomsListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceAccountRoomsListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onUpdate`,
+        `onGone`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_commune_core_fn_init_callback_vtable_accountroomslistener(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAccountRoomsListener: FfiConverter<AccountRoomsListener, Long> {
+    internal val handleMap = UniffiHandleMap<AccountRoomsListener>()
+
+    override fun lower(value: AccountRoomsListener): Long {
+        if (value is AccountRoomsListenerImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): AccountRoomsListener {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return AccountRoomsListenerImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): AccountRoomsListener {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: AccountRoomsListener) = 8UL
+
+    override fun write(value: AccountRoomsListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
     }
 }
 
@@ -4258,8 +4732,14 @@ public interface CoreAppInterface {
      * were not restored in time, the request failed or it timed out — and
      * the caller falls back on the push payload. It used to be `None`
      * too, which made a phone without network swallow the push.
+     *
+     * `user_id` is the account the push is for, when the push says —
+     * the pusher [`Self::set_push_gateway()`] registers has the homeserver
+     * name it in every payload. Without it the first session that knows
+     * the room answers, which is wrong for a room two accounts on this
+     * device share.
      */
-    suspend fun `fetchPushedNotification`(`roomId`: kotlin.String, `eventId`: kotlin.String): FfiPushedNotification?
+    suspend fun `fetchPushedNotification`(`roomId`: kotlin.String, `eventId`: kotlin.String, `userId`: kotlin.String?): FfiPushedNotification?
     
     /**
      * Fetch the media of the given timeline item into a file, saying why
@@ -4312,6 +4792,14 @@ public interface CoreAppInterface {
      * path.
      */
     suspend fun `getAvatar`(`mxcUri`: kotlin.String, `size`: kotlin.UInt): kotlin.String?
+    
+    /**
+     * [`Self::get_avatar()`] through the given account's session rather
+     * than the active one: the picture beside a notification belongs to
+     * the account the notification is for, whose homeserver is the one
+     * that can be asked for it.
+     */
+    suspend fun `getAvatarAs`(`userId`: kotlin.String, `mxcUri`: kotlin.String, `size`: kotlin.UInt): kotlin.String?
     
     /**
      * Fetch the media of a history event into a file, returning its path.
@@ -4460,6 +4948,14 @@ public interface CoreAppInterface {
      * room history does when the newest message is looked at.
      */
     suspend fun `markRoomRead`(`roomId`: kotlin.String)
+    
+    /**
+     * [`Self::mark_room_read()`] as the given account, whichever one is
+     * active: the Mark as Read button of a notification acts for the
+     * account the notification is for, without the window changing
+     * account under whoever is reading it.
+     */
+    suspend fun `markRoomReadAs`(`userId`: kotlin.String, `roomId`: kotlin.String)
     
     /**
      * Mark the given room as unread, as the application's sidebar menu
@@ -4660,6 +5156,12 @@ public interface CoreAppInterface {
     suspend fun `removePushGateway`(`pushkey`: kotlin.String)
     
     /**
+     * [`Self::remove_push_gateway()`] for the given account, whichever
+     * one is active.
+     */
+    suspend fun `removePushGatewayAs`(`userId`: kotlin.String, `pushkey`: kotlin.String)
+    
+    /**
      * Remove the room's avatar.
      */
     suspend fun `removeRoomAvatar`(`roomId`: kotlin.String)
@@ -4822,6 +5324,12 @@ public interface CoreAppInterface {
     suspend fun `roomMember`(`roomId`: kotlin.String, `userId`: kotlin.String): FfiMember?
     
     /**
+     * [`Self::room_member()`] in the given account's session, whichever
+     * one is active.
+     */
+    suspend fun `roomMemberAs`(`userId`: kotlin.String, `roomId`: kotlin.String, `memberId`: kotlin.String): FfiMember?
+    
+    /**
      * A snapshot of the given room's members, loading the list on first
      * use — the composer's mention completion reads this.
      */
@@ -4973,6 +5481,13 @@ public interface CoreAppInterface {
     suspend fun `sendMessage`(`roomId`: kotlin.String, `body`: kotlin.String, `mentions`: List<FfiMention>, `emoticons`: List<FfiSticker>)
     
     /**
+     * [`Self::send_message()`] as the given account, whichever one is
+     * active — the Reply button of a notification. Plain Markdown, no
+     * mentions: a notification has no completion to pick one from.
+     */
+    suspend fun `sendMessageAs`(`userId`: kotlin.String, `roomId`: kotlin.String, `body`: kotlin.String)
+    
+    /**
      * Send a plain-text reply to the given event in the given room.
      */
     suspend fun `sendReply`(`roomId`: kotlin.String, `inReplyTo`: kotlin.String, `body`: kotlin.String)
@@ -5031,6 +5546,17 @@ public interface CoreAppInterface {
      * Upload the file at the given path as the account's avatar.
      */
     suspend fun `setAccountAvatar`(`filePath`: kotlin.String, `mimeType`: kotlin.String)
+    
+    /**
+     * Give the room list of every account on this device to the given
+     * listener, now and on every change, whichever account is the active
+     * one. An account that signs in later joins by itself, and one that
+     * leaves is announced through `on_gone`.
+     *
+     * Replaces any previous listener of this kind; unlike
+     * [`Self::set_room_list_listener()`] it never needs arming again.
+     */
+    fun `setAccountRoomsListener`(`listener`: AccountRoomsListener)
     
     /**
      * Make the given session the one everything resolves to. The
@@ -5108,6 +5634,14 @@ public interface CoreAppInterface {
      * and `pushkey` the `UnifiedPush` endpoint that identifies this device.
      */
     suspend fun `setPushGateway`(`gatewayUrl`: kotlin.String, `pushkey`: kotlin.String)
+    
+    /**
+     * [`Self::set_push_gateway()`] for the given account, whichever one
+     * is active. The device has one endpoint and every account signed in
+     * on it needs a pusher of its own pointing there, or only the account
+     * that happened to be on screen at registration is ever pushed for.
+     */
+    suspend fun `setPushGatewayAs`(`userId`: kotlin.String, `gatewayUrl`: kotlin.String, `pushkey`: kotlin.String)
     
     /**
      * Change one aspect of the room's addresses. The canonical-alias
@@ -6397,15 +6931,21 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
      * were not restored in time, the request failed or it timed out — and
      * the caller falls back on the push payload. It used to be `None`
      * too, which made a phone without network swallow the push.
+     *
+     * `user_id` is the account the push is for, when the push says —
+     * the pusher [`Self::set_push_gateway()`] registers has the homeserver
+     * name it in every payload. Without it the first session that knows
+     * the room answers, which is wrong for a room two accounts on this
+     * device share.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `fetchPushedNotification`(`roomId`: kotlin.String, `eventId`: kotlin.String) : FfiPushedNotification? {
+    override suspend fun `fetchPushedNotification`(`roomId`: kotlin.String, `eventId`: kotlin.String, `userId`: kotlin.String?) : FfiPushedNotification? {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterOptionalString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -6572,6 +7112,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_avatar(
                 uniffiHandle,
                 FfiConverterString.lower(`mxcUri`),FfiConverterUInt.lower(`size`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * [`Self::get_avatar()`] through the given account's session rather
+     * than the active one: the picture beside a notification belongs to
+     * the account the notification is for, whose homeserver is the one
+     * that can be asked for it.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `getAvatarAs`(`userId`: kotlin.String, `mxcUri`: kotlin.String, `size`: kotlin.UInt) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_get_avatar_as(
+                uniffiHandle,
+                FfiConverterString.lower(`userId`),FfiConverterString.lower(`mxcUri`),FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7117,6 +7683,33 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
             UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_room_read(
                 uniffiHandle,
                 FfiConverterString.lower(`roomId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * [`Self::mark_room_read()`] as the given account, whichever one is
+     * active: the Mark as Read button of a notification acts for the
+     * account the notification is for, without the window changing
+     * account under whoever is reading it.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `markRoomReadAs`(`userId`: kotlin.String, `roomId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_room_read_as(
+                uniffiHandle,
+                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
@@ -7853,6 +8446,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * [`Self::remove_push_gateway()`] for the given account, whichever
+     * one is active.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `removePushGatewayAs`(`userId`: kotlin.String, `pushkey`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_push_gateway_as(
+                uniffiHandle,
+                FfiConverterString.lower(`userId`),FfiConverterString.lower(`pushkey`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Remove the room's avatar.
      */
     @Throws(CoreException::class)
@@ -8479,6 +9098,30 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * [`Self::room_member()`] in the given account's session, whichever
+     * one is active.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `roomMemberAs`(`userId`: kotlin.String, `roomId`: kotlin.String, `memberId`: kotlin.String) : FfiMember? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_room_member_as(
+                uniffiHandle,
+                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),FfiConverterString.lower(`memberId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeFfiMember.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
      * A snapshot of the given room's members, loading the list on first
      * use — the composer's mention completion reads this.
      */
@@ -9046,6 +9689,33 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * [`Self::send_message()`] as the given account, whichever one is
+     * active — the Reply button of a notification. Plain Markdown, no
+     * mentions: a notification has no completion to pick one from.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendMessageAs`(`userId`: kotlin.String, `roomId`: kotlin.String, `body`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_send_message_as(
+                uniffiHandle,
+                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),FfiConverterString.lower(`body`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Send a plain-text reply to the given event in the given room.
      */
     @Throws(CoreException::class)
@@ -9280,6 +9950,27 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Give the room list of every account on this device to the given
+     * listener, now and on every change, whichever account is the active
+     * one. An account that signs in later joins by itself, and one that
+     * leaves is announced through `on_gone`.
+     *
+     * Replaces any previous listener of this kind; unlike
+     * [`Self::set_room_list_listener()`] it never needs arming again.
+     */override fun `setAccountRoomsListener`(`listener`: AccountRoomsListener)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_set_account_rooms_listener(
+        it,
+        FfiConverterTypeAccountRoomsListener.lower(`listener`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Make the given session the one everything resolves to. The
      * embedder re-arms its listeners after this, the way it does after
      * a login.
@@ -9492,6 +10183,34 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_push_gateway(
                 uniffiHandle,
                 FfiConverterString.lower(`gatewayUrl`),FfiConverterString.lower(`pushkey`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * [`Self::set_push_gateway()`] for the given account, whichever one
+     * is active. The device has one endpoint and every account signed in
+     * on it needs a pusher of its own pointing there, or only the account
+     * that happened to be on screen at registration is ever pushed for.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setPushGatewayAs`(`userId`: kotlin.String, `gatewayUrl`: kotlin.String, `pushkey`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_set_push_gateway_as(
+                uniffiHandle,
+                FfiConverterString.lower(`userId`),FfiConverterString.lower(`gatewayUrl`),FfiConverterString.lower(`pushkey`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
@@ -14353,6 +15072,12 @@ public object FfiConverterTypeFfiPublicRoomPage: FfiConverterRustBuffer<FfiPubli
  */
 data class FfiPushedNotification (
     /**
+     * The account on this device the event was fetched as, and so the
+     * one the notification is for.
+     */
+    var `userId`: kotlin.String
+    , 
+    /**
      * The name of the room, as the SDK computes it.
      */
     var `roomName`: kotlin.String
@@ -14407,6 +15132,7 @@ public object FfiConverterTypeFfiPushedNotification: FfiConverterRustBuffer<FfiP
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeFfiNotificationBody.read(buf),
@@ -14415,6 +15141,7 @@ public object FfiConverterTypeFfiPushedNotification: FfiConverterRustBuffer<FfiP
     }
 
     override fun allocationSize(value: FfiPushedNotification) = (
+            FfiConverterString.allocationSize(value.`userId`) +
             FfiConverterString.allocationSize(value.`roomName`) +
             FfiConverterString.allocationSize(value.`senderName`) +
             FfiConverterString.allocationSize(value.`senderId`) +
@@ -14425,6 +15152,7 @@ public object FfiConverterTypeFfiPushedNotification: FfiConverterRustBuffer<FfiP
     )
 
     override fun write(value: FfiPushedNotification, buf: ByteBuffer) {
+            FfiConverterString.write(value.`userId`, buf)
             FfiConverterString.write(value.`roomName`, buf)
             FfiConverterString.write(value.`senderName`, buf)
             FfiConverterString.write(value.`senderId`, buf)
@@ -15209,6 +15937,13 @@ data class FfiSessionInfo (
     var `userId`: kotlin.String
     , 
     /**
+     * The user's display name, when the session is ready and knows one.
+     * With several accounts signed in, it is what a notification says
+     * the account is — the application passes the same name.
+     */
+    var `displayName`: kotlin.String?
+    , 
+    /**
      * The homeserver the session lives on (empty until it is ready).
      */
     var `homeserver`: kotlin.String
@@ -15241,6 +15976,7 @@ public object FfiConverterTypeFfiSessionInfo: FfiConverterRustBuffer<FfiSessionI
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
@@ -15251,6 +15987,7 @@ public object FfiConverterTypeFfiSessionInfo: FfiConverterRustBuffer<FfiSessionI
             FfiConverterString.allocationSize(value.`sessionId`) +
             FfiConverterOptionalString.allocationSize(value.`error`) +
             FfiConverterString.allocationSize(value.`userId`) +
+            FfiConverterOptionalString.allocationSize(value.`displayName`) +
             FfiConverterString.allocationSize(value.`homeserver`) +
             FfiConverterBoolean.allocationSize(value.`ready`) +
             FfiConverterBoolean.allocationSize(value.`active`)
@@ -15260,6 +15997,7 @@ public object FfiConverterTypeFfiSessionInfo: FfiConverterRustBuffer<FfiSessionI
             FfiConverterString.write(value.`sessionId`, buf)
             FfiConverterOptionalString.write(value.`error`, buf)
             FfiConverterString.write(value.`userId`, buf)
+            FfiConverterOptionalString.write(value.`displayName`, buf)
             FfiConverterString.write(value.`homeserver`, buf)
             FfiConverterBoolean.write(value.`ready`, buf)
             FfiConverterBoolean.write(value.`active`, buf)

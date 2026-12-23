@@ -221,6 +221,29 @@ impl SessionList {
         entries.iter().find_map(|entry| entry.session().cloned())
     }
 
+    /// Whether the session chosen as active is in the list and still
+    /// being restored.
+    ///
+    /// [`Self::active_session()`] falls back on the first ready session
+    /// meanwhile, which is right for a question asked once and wrong for a
+    /// listener that then follows the session it was handed for good.
+    #[must_use]
+    pub fn is_active_loading(&self) -> bool {
+        let entries = self.inner.entries.lock().expect("mutex is not poisoned");
+        let active = self
+            .inner
+            .active_session_id
+            .lock()
+            .expect("mutex is not poisoned")
+            .clone();
+
+        active.is_some_and(|active_id| {
+            entries.iter().any(|entry| {
+                entry.session_id() == active_id && matches!(entry, SessionEntry::Loading(_))
+            })
+        })
+    }
+
     /// Every session that is ready, in the list's order.
     #[must_use]
     pub fn ready_sessions(&self) -> Vec<Session> {
@@ -231,6 +254,17 @@ impl SessionList {
             .iter()
             .filter_map(|entry| entry.session().cloned())
             .collect()
+    }
+
+    /// Whether a session of the given user is in the list, in any state.
+    #[must_use]
+    pub fn has_user(&self, user_id: &ruma::UserId) -> bool {
+        self.inner
+            .entries
+            .lock()
+            .expect("mutex is not poisoned")
+            .iter()
+            .any(|entry| entry.info().user_id == user_id)
     }
 
     /// The session with the given ID, if any.

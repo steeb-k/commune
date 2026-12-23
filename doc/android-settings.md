@@ -267,7 +267,17 @@ Three things did not follow, and were fixed:
 * **A new account's backlog was announced.** See "A new account's first
   minute" in `doc/android-notifications.md`.
 
-Known and left: **only the account on screen notifies.** The notifier is fed
-by the room-list listener, which follows the active session, so a message
-for the other account says nothing until that account is switched to. And a
-login made while a delivery choice is `unset` is asked for one again.
+**Every account notifies**, since later the same day: the notifier used to
+be fed by the room-list listener, which follows the active session, so a
+message for the other account said nothing until that account was switched
+to. Each notification now belongs to an account, says which when there is
+more than one, and opens in it; "Enable Notifications for This Account" is
+honored account by account; and logging out of one takes its notifications
+and its pusher and leaves the other's. `doc/android-notifications.md`,
+"Every account notifies", is the ledger for it.
+
+Known and left: a login made while a delivery choice is `unset` is asked for
+one again. A switch to an account whose session is unverified raises "Verify
+This Session" every time, which is what a notification tapped for that
+account lands on before its room. And calls and verification requests are
+still heard for the account on screen only.

@@ -25,6 +25,11 @@ claimed. No part of it has run on a phone, with or without ntfy, and the
 emulator was deliberately not used. "Delivery while the phone sleeps" below
 is the design, and its last subsection is the list of what nobody has seen.
 
+**Made to notify for every account on 22 December 2026**, the way the GTK
+application does. That is "Every account notifies" below, which also says
+what of it was run on the emulator — the sync half, all of it — and what of
+the push half was run without a distributor.
+
 ## The complaint
 
 In the user's words, on 15 October 2026: swiping notifications away without
@@ -98,7 +103,9 @@ complaint is that the swipe is never the thing being remembered.
 top of each pass, the push thread after its fetch, which is what waits for the
 session to exist. `Notifier.accountKey` and the line in `refreshAccounts()`
 that set it are gone. An account switch needs nothing cleared: the keys simply
-differ.
+differ. _Since 22 December 2026 the account arrives with the rooms, or with
+the push, because every account is mirrored and not only the active one;
+`AnnouncedMessages.account()` is left for a push that names none._
 
 **The shade shows the newest message only.** `postRoomMessage` still builds a
 `MessagingStyle` — the platform's conversation shape, with the avatar, the
@@ -153,8 +160,10 @@ so the correction does not sound
 again. It returns early when nothing would change.
 
 **Clearing.** When the sync sees a room's count at zero, or the room becomes
-the visible one, or is the call room, or notifications are off, the room's
-record is forgotten and its notification cancelled. Mark as Read cancels and
+the visible one, or is the call room, the room's
+record is forgotten and its notification canceled; with the account's
+notifications off the notification is canceled and the record kept up to
+date instead ("The account's own switch" below). Mark as Read cancels and
 marks the room read; the count reaching zero on the next sync is what forgets
 the record. If that request fails the record stays, the room stays unread, and
 the message the user dismissed with the button still does not return — the
@@ -420,7 +429,13 @@ steps, with the `adb shell dumpsys deviceidle` commands.
 | The stand-in | `MessageNotifications.kt`: `postRoomMessage(fallbackFor =, update =)`, `fallbackShownFor`, `replaceFallback`, `withdrawFallback` |
 | What is on screen | `MessageNotifications.kt`: `AppForeground`; fed by `CommuneApplication.watchForeground` and the setters of `Notifier.visibleRoomId` and `Notifier.enabled` |
 | The two channels | `MessageNotifications.kt`: `createMessageChannels`, `MESSAGES_CHANNEL_ID`, `QUIET_MESSAGES_CHANNEL_ID`, `isMessageChannel` |
-| Reply | `MessageNotifications.kt`: `ReplyReceiver`, `postReplyFailed`; declared in the manifest |
+| Reply | `MessageNotifications.kt`: `ReplyReceiver`, `postReplyFailed`, `cancelReplied`; declared in the manifest |
+| Every account's rooms | `commune-core/src/facade.rs`: `AccountRoomsListener`, `set_account_rooms_listener`, `push_account_rooms`; `CommuneState.kt`: `accountRoomsListener`; `Notifier.kt`: `update(account, enabled, rooms)`, `setEnabled`, `accountGone` |
+| A notification's account | `MessageNotifications.kt`: the tag, `roomNotificationId`, `requestCode`, `accountLabel`, `conversationTitle`, `roomOnScreen`, `awaitAccount`, `AppForeground.disabledAccounts`, `AnnouncedMessages.forgetAccount` |
+| Acting as an account | `facade.rs`: `mark_room_read_as`, `send_message_as`, `room_member_as`, `get_avatar_as`, `set_push_gateway_as`, `remove_push_gateway_as`, `session_of`, `room_of`; `FfiSessionInfo::display_name` |
+| A tap going to its account | `CommuneState.kt`: `openRoomById(roomId, account)`, `pendingNotification`, `sessionsRestored`; `facade.rs`: `wait_for_ready_session`; `session_list.rs`: `is_active_loading` |
+| Whose push it is | `commune-core/src/session/notifications/mod.rs`: `PUSHER_USER_ID_KEY`, `append` in `set_push_gateway`; `pushed.rs`: `fetch_pushed_event(…, user_id)`, `PushedNotification::user_id`; `Push.kt`: `handlePush`, `PushedMessage.fallbackAccount` |
+| A pusher per account | `Push.kt`: `registered_for`, `unregistered`, `readyAccounts`, `accountLeft`, `removePushers`, `reconcileOnce` |
 | The endpoint and the pusher | `Push.kt`: `PushManager.endpointChanged`, `distributorLost`, `reconcile`, `onProcessStart`; called from `Push`, `CommuneApplication.onCreate` and the room-list listener in `CommuneState.kt` |
 | The battery page | `ui/PushBattery.kt`: `PushBatteryPage`, `PushBatteryRows`; `PushManager.batteryExempt`, `batteryPromptDue`; `CommuneState.pushBatteryPrompt`, `showPushBatteryPrompt`, `dismissPushBatteryPrompt`; the condition in `MainActivity.kt` |
 | Failed against nothing-to-show | `commune-core/src/session/notifications/pushed.rs`: `PushedFetchError`; `facade.rs`: `fetch_pushed_notification` returns a `Result` |
@@ -443,8 +458,11 @@ battery-exempt Commune out of the freezer for the whole of a slow fetch
 rather than its first seconds; the stand-in covers the gap, and it is the
 next thing to build if the Pixel shows "New message" more often than words.
 No row in Settings for the battery page (above). No group summary
-notification across rooms: each room is its own notification, and the system
-bundles them as it likes. The "more" on the push path is an estimate until the
+notification across rooms or per account: each room is its own notification,
+and the system bundles them as it likes. Calls and verification requests are
+still the active account's alone — `watchCalls()` and `watchVerifications()`
+follow the session on screen, and making every account ring is its own piece
+of work. The "more" on the push path is an estimate until the
 next sync; it is not the server's figure.
 
 **A known race, left unguarded.** `claim()` and `postRoomMessage` are each
@@ -474,7 +492,11 @@ changes shape in a `matrix-sdk` bump, `latest_preview` in `facade.rs` is where
 the event ID and `origin_server_ts` come from, and both must keep coming from
 the same event as the body — an ID from one event and a body from another
 would announce the wrong message under the right key. Any change to `FfiRoom`
-means regenerating the Kotlin bindings in the same commit. `fetch_pushed_notification` must keep
+means regenerating the Kotlin bindings in the same commit. `PUSHER_USER_ID_KEY`
+is written twice, in the core and in `Push.kt`, and the two must agree: a
+pusher registered under one name and read under another makes every push
+anonymous again, and the second account in a shared room silent.
+`set_push_gateway` must keep `append: true`. `fetch_pushed_notification` must keep
 telling a failure from nothing to show
 — an `Err` and an `Ok(None)` — because the Kotlin fallback hangs on exactly
 that difference; folding them back into one `None` brings the swallowed push
@@ -497,3 +519,244 @@ without posting. An account the bookkeeping first hears of without a login —
 one in use before this was kept — is settled already if it has any entry, so
 an upgrade swallows nothing. A message that really does arrive in that minute
 is not announced either; the room list shows it.
+
+## Every account notifies — 22 December 2026
+
+The user asked how notifications work with several accounts on the desktop
+and said to do the same on both. The GTK application gives every session a
+notifications object of its own and every session syncs, so every account
+notifies; a notification's ID is `{session}//{room}`, its action names the
+session, and activating it switches the window to that session before the
+room opens. A notification is withheld only when the window is active,
+showing that session and showing that room. Android had none of it: the
+notifier was fed by the room-list listener, which follows the account on
+screen, so every other account was silent until switched to.
+
+**Nothing had to be made to sync.** `SessionList::restore_sessions()`
+prepares every stored session and each runs its own sync loop whichever is
+active; the facade simply never showed anybody the other accounts' rooms.
+
+**The feed.** `set_account_rooms_listener` in the facade takes an
+`AccountRoomsListener` and runs one room-list pump per ready session —
+`push_room_updates`, the same one `set_room_list_listener` runs — each
+calling `on_update(session_id, user_id, notifications_enabled, rooms)`. It
+watches the session list, so an account that signs in later gets a pump and
+one that leaves has its pump stopped and `on_gone(session_id, user_id)`
+called; it is armed once, in `CommuneState`'s `init`, and never again. A
+listener over all sessions was chosen over a subscription per session
+because the embedder would otherwise have to follow the session list itself
+to know what to subscribe to, which is the core's knowledge. The setting
+rides along because it is per session and the notifier is no longer looking
+at "the" session's.
+
+**Identity is the pair of account and room.** The account is the Matrix
+user ID, because that is what `AnnouncedMessages` was already keyed by and
+what a push can carry (below); the session ID is looked up from it only at
+the moment the window has to switch. A room's notification is posted with
+the user ID as its **tag** and `roomId.hashCode()` as its ID as before, so
+"this account's notifications" is a filter on the tag, and one room in two
+accounts is two notifications. The pending intents take
+`"$account|$roomId".hashCode()` as their request code: two intents that
+differ only in extras are one intent to the system, and the second account's
+notification would have opened the first's. `postRoomMessage`,
+`refreshRoomCount`, `replaceFallback`, `withdrawFallback`,
+`fallbackShownFor`, `summaryShownFor` and `postReplyFailed` all take the
+account. The record, the counts and the quiet first minute were per account
+already and needed nothing.
+
+A notification posted by a build from before this has no tag, and nothing
+here would take it down. Nothing has to: installing an update clears the
+application's notifications — seen on the emulator, where the old build's
+"Bob Only (2 unread)" was gone the moment the new one was installed — so
+the two never meet. The receivers still accept an intent with no account
+and act as the active session, which costs two lines.
+
+**Which account, in the title.** With one account signed in nothing is
+added and nothing looks different. With more, `accountLabel()` gives the
+account's display name — what the GTK application passes on its Android
+build — or the Matrix ID when it has none yet or two accounts here share a
+name, and the conversation title becomes "For Bob Fischer · Dev Chat (4
+unread)"; in a direct chat "For Bob Fischer · 4 unread", or "For Bob
+Fischer" alone. A count line's plain title is "For Bob Fischer · Dev Chat".
+The title is where it goes for the reason the unread count is there and not
+in the subtext (above): it is the one line the shade draws in every state,
+and a bundled child loses its subtext. It goes in front because a title too
+long for its row loses its end, and the account is the only thing telling
+two notifications for one room apart. It says "For" because a bare name in
+a messaging notification reads as the sender. The room name and the label
+are also kept in the extras (`ROOM_NAME`, `ACCOUNT_LABEL`), since
+`refreshRoomCount` rebuilds the title and can no longer take the room's name
+from the title it is replacing.
+
+**A tap goes to the account.** The content intent carries `account` beside
+`room_id`, and `CommuneState.openRoomById(roomId, account)` calls
+`switchAccount()` first when the account is not the one on screen. A tap
+that starts the process arrives before the stored sessions have been read,
+so it is kept (`pendingNotification`) and acted on when `restoreSessions()`
+returns. An account that has since left the device opens nothing.
+`wait_for_ready_session` in the facade had to change for this: it took the
+first ready session while the chosen one was still restoring
+(`SessionList::active_session()`'s fallback), so a listener armed in that
+window followed the other account for good. It now waits while
+`SessionList::is_active_loading()`.
+
+**Reply and Mark as Read act as the account, and the window stays.** Their
+intents carry `account`, and the receivers call `send_message_as(user_id,
+room_id, body)` and `mark_room_read_as(user_id, room_id)`, which resolve the
+session by user ID instead of asking for the active one. The sender's name
+and picture come through `room_member_as` and `get_avatar_as` for the same
+reason. `awaitAccount()` waits for that account's session in a process the
+button started; Mark as Read used not to wait at all, and in such a process
+did nothing.
+
+**Suppression is the desktop's.** `roomOnScreen(app, account, roomId)` is
+the one test, used by the sync source and the push source: the room is the
+visible one **and** the account is the active session's. The same room in
+another account notifies. The call room is treated the same way, since the
+call handler follows the active session.
+
+**The account's own switch.** `on_update` carries the session's
+`notifications_enabled`, read when the snapshot was taken, so each account
+is mirrored under its own setting; `AppForeground.disabledAccounts` is the
+set the push source reads. Flipping the switch calls
+`Notifier.setEnabled(account, enabled)`, which goes through what that
+account last delivered again, so its notifications come down at once
+without waiting for a sync. While the switch is off the account's rooms are
+recorded the way a settling account's are — claimed, not announced —
+instead of having their records dropped, which is what the single-account
+code did: on the emulator, switching alice back on then put five rooms'
+old messages in the shade at once. Now it announces what comes next.
+
+**An account leaving.** `on_gone` reaches `Notifier.accountGone`, which
+cancels the notifications tagged with the account, forgets its record
+(`AnnouncedMessages.forgetAccount`) and drops it from the push bookkeeping
+(`PushManager.accountLeft`). Whenever the number of accounts changes,
+`relabelRoomNotifications` rebuilds the titles of what is already in the
+shade, quietly: the last other account leaving takes "For …" off the
+notifications that remain, and a second account arriving puts it on.
+Because the record is forgotten, signing in to
+the same account again is a first hearing and gets its quiet minute from
+`settling()` whether or not `beginSettling()` won the race with the first
+room list. `Notifier.update` ignores a list for an account the core no
+longer lists, so one already on its way cannot put the notifications back.
+
+### UnifiedPush with several accounts
+
+The endpoint is the device's and stays single. What was missing is on the
+homeserver side, and there were three things.
+
+**One pusher per account.** Only the account on screen when the endpoint
+was registered ever got a pusher. `PushManager` now keeps `registered_for`,
+the user IDs that have one at `registered`, and the pusher needs work when
+the endpoint differs from `registered` **or a ready account is missing from
+`registered_for`** or `stale` is not empty. `reconcileOnce` calls
+`set_push_gateway_as(user_id, …)` for each missing account and
+`remove_push_gateway_as` on every ready account for each stale endpoint.
+It runs from the all-accounts listener, so a login is picked up, and
+`finishLogin()` forces it rather than waiting out the minute between
+unforced attempts. Leaving UnifiedPush from Settings removes the pusher
+from every account (`PushManager.removePushers`); a logout removes the
+leaving account's, as it did.
+
+**`append`.** `POST /pushers/set` without `append: true` tells the
+homeserver to remove every other user's pusher with the same pushkey and
+application ID, and the pushkey is the device's one endpoint — so on one
+homeserver, registering the second account would have unregistered the
+first. `Session::set_push_gateway` sets it.
+
+**Whose push it is.** A gateway payload names the room and the event and
+not the user, and one room in two accounts is pushed twice with nothing to
+tell the pushes apart. The pusher's `data` now carries `commune_user_id`
+(`PUSHER_USER_ID_KEY`), which a homeserver hands back under
+`notification.devices[].data` with every push — in the `event_id_only`
+format too, should the format ever be narrowed. `handlePush` reads it and
+passes it to `fetch_pushed_notification(room_id, event_id, user_id)`, and
+`fetch_pushed_event` then asks that account's session; the answer carries
+`user_id`, which is what the notification is recorded and posted under. A
+pusher that already exists without the key is registered again, which
+replaces it. A push that names no account — from a pusher of before — is
+answered by the first session that knows the room, as every push was, and a
+stand-in that went up under the active account is moved if the room turns
+out to be another's. An unread count of zero clears only that account's
+notifications. A push for an account the device no longer has — a pusher
+that outlived its logout — is answered "nothing to show" as soon as the
+stored sessions have been read, instead of after the eight-second wait for
+a session that cannot come.
+
+### What a reply leaves behind
+
+Found while checking Reply, and not about accounts: on Android 15 and later
+the system keeps a notification that was replied from
+(`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and ignores the application's
+cancel while that flag is set, so after a reply had been sent and the room
+marked read the notification stayed in the shade — on the emulator, API 36.
+An update from the application clears the flag. `cancelReplied` in
+`MessageNotifications.kt` therefore posts the notification once more as it
+is, silently, waits 600 ms and cancels. The wait is fixed because nothing
+can be watched: `getActiveNotifications` answers with the update while it
+is still queued, and a cancel that arrives before the update is posted only
+withdraws it — both were tried and seen to fail before this was.
+
+### What was run, 22 December 2026
+
+On the headless emulator (API 36), background-sync mode, against the
+throwaway Synapse, signed in as alice and bob, who share "Dev Chat"; "Bob
+Only" has bob and not alice.
+
+* alice on screen, application in the background, a message to Bob Only:
+  one notification, tag `@bob:localhost`, "For Bob Fischer · Bob Only (3
+  unread)".
+* Tapping it: the window went to bob's account and Bob Only opened — behind
+  the "Verify This Session" page, which a switch to an unverified account
+  raises every time and which is not this work's. The same intent starting
+  the process from nothing also landed in bob's Bob Only.
+* A message to Dev Chat: two notifications, tags `@alice:localhost` and
+  `@bob:localhost`, "For alice · Dev Chat (99+ unread)" and "For Bob Fischer
+  · Dev Chat (99+ unread)", both readable in the bundled row and in the
+  expanded bundle.
+* Mark as Read on bob's: bob's came down, alice's stayed, and on the server
+  bob's read receipt was on the newest event and alice's was not.
+* alice on screen with Dev Chat open, a message there: nothing for alice,
+  and bob's notification arrived on the quiet channel.
+* Reply typed into bob's notification while alice was on screen: the server
+  has the message from `@bob:localhost`, the window stayed on alice's Dev
+  Chat and showed it arrive from Bob Fischer, alice got a notification for
+  it, and bob's came down.
+* alice's switch off: her notification came down at once, bob's stayed and
+  took the next message; back on: nothing old returned.
+* Logging bob out: the window went to alice, bob's two notifications left
+  the shade, alice's stayed and lost its "For alice", and the next message
+  to Dev Chat was one notification with no account in its title — the
+  shade as it was before any of this. A message to Bob Only raised nothing.
+* Logging bob in again: nothing for his backlog, alice's notification in
+  the shade gained "For alice", and a minute later bob notified again.
+* With a made-up endpoint in place (below), the logout removed bob's
+  pusher and left alice's, and the login registered one for bob beside it.
+
+The UnifiedPush half has still never met a distributor. What was run of it
+went through a receiver compiled in for the test and taken out again, which
+handed `PushManager` a made-up endpoint and `handlePush` hand-written
+gateway payloads:
+
+* An endpoint arriving: `GET /pushers` then listed one pusher for alice and
+  one for bob at it, each with its own `commune_user_id`. A second endpoint:
+  both moved, and the first endpoint's two pushers were gone. The
+  distributor "lost": both removed.
+* Against the same Synapse with plain requests: without `append` the second
+  user's registration deleted the first user's pusher; with it both stayed.
+* `fetch_pushed_notification` for one event in Dev Chat answered as alice
+  when asked for alice, as bob for bob, as the first session for no
+  account, and "nothing to show" for an account not on the device.
+* Two payloads for one event, one naming each account, for an event the
+  sync had not announced: two notifications, one under each tag. With bob
+  reading the room, the payload naming bob raised nothing and the one
+  naming alice did. A payload with `unread: 0` naming bob took down bob's
+  notification for the room and left alice's.
+
+**Never run:** a real distributor, so whether ntfy relays `devices[].data`
+untouched (its gateway forwards the request body, by its documentation);
+two accounts on two different homeservers; the stand-in path with several
+accounts (the application could not be cut off from the server on the
+emulator — the sync won every race, so the stand-in was never what went
+up); the pusher of an account whose session fails to restore, which a
+replaced endpoint's clean-up cannot reach.

@@ -42,15 +42,24 @@ import org.unifiedpush.android.connector.data.PushMessage
 
 private const val TAG = "CommunePush"
 
+/// The key, in the data of the pusher the core registers, of the user the
+/// pusher belongs to: `PUSHER_USER_ID_KEY` in the core's
+/// `session/notifications/mod.rs`, which must say the same.
+private const val PUSHER_USER_ID_KEY = "commune_user_id"
+
 /// How notifications reach the device, and the glue to change it.
 ///
 /// Three endpoints are kept, in the "push" preferences. `endpoint` is the
 /// one the distributor last handed over. `registered` is the one the
-/// homeserver was last successfully pointed at. `stale` is every endpoint
+/// homeservers were last successfully pointed at, and `registered_for` the
+/// accounts that has been done for: the endpoint is the device's, and every
+/// account signed in needs a pusher of its own pointing at it — until 22
+/// December 2026 only the account on screen at registration got one, so
+/// no other account was ever pushed for. `stale` is every endpoint
 /// that was once registered and has since been replaced or withdrawn, and
 /// whose pusher the homeserver may still be `POST`ing to. The pusher needs
-/// work whenever `endpoint` differs from `registered` or `stale` is not
-/// empty, and that is the whole of the "needs update" flag: it survives
+/// work whenever `endpoint` differs from `registered`, a signed-in account
+/// is missing from `registered_for`, or `stale` is not empty, and that is the whole of the "needs update" flag: it survives
 /// the process, so an endpoint that changed while nothing could reach the
 /// homeserver is put right by [reconcile] the next time a session is up.
 object PushManager {
@@ -94,6 +103,50 @@ object PushManager {
     private fun registered(context: Context): String? =
         prefs(context).getString("registered", null)
 
+    private fun registeredFor(context: Context): Set<String> =
+        prefs(context).getString("registered_for", null)?.split('\n')?.filter { it.isNotEmpty() }
+            ?.toSet().orEmpty()
+
+    /// The accounts whose sessions are up, by user ID: the ones a pusher
+    /// request can be made for right now. Empty before the core exists.
+    private fun readyAccounts(context: Context): List<String> = try {
+        (context.applicationContext as CommuneApplication).state.app.sessions()
+            .filter { it.ready }.map { it.userId }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /// The accounts that still need a pusher at the given endpoint.
+    private fun unregistered(context: Context, endpoint: String): List<String> {
+        val done = if (registered(context) == endpoint) registeredFor(context) else emptySet()
+        return readyAccounts(context).filter { it !in done }
+    }
+
+    /// An account left the device. Its pusher went with its logout, or
+    /// with its access token; signing in to it again registers afresh.
+    fun accountLeft(context: Context, account: String) = synchronized(lock) {
+        val left = registeredFor(context) - account
+        prefs(context).edit().putString("registered_for", left.joinToString("\n")).commit()
+    }
+
+    /// Remove the pusher at the given endpoint from every account signed
+    /// in, for leaving UnifiedPush altogether. Blocks; call off the main
+    /// thread.
+    fun removePushers(app: CoreApp, endpoint: String) {
+        val accounts = try {
+            app.sessions().filter { it.ready }.map { it.userId }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for (account in accounts) {
+            try {
+                runBlocking { withTimeout(PUSHER_REQUEST_MS) { app.removePushGatewayAs(account, endpoint) } }
+            } catch (failure: Exception) {
+                Log.w(TAG, "Could not remove an account's pusher", failure)
+            }
+        }
+    }
+
     private fun stale(context: Context): List<String> =
         prefs(context).getString("stale", null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
 
@@ -110,7 +163,7 @@ object PushManager {
         // Whatever was registered before is asked for again, so that the
         // page always gets its answer; registering the same endpoint
         // twice changes nothing on the homeserver.
-        synchronized(lock) { prefs(context).edit().remove("registered").apply() }
+        synchronized(lock) { prefs(context).edit().remove("registered").remove("registered_for").apply() }
         connecting = true
         UnifiedPush.saveDistributor(context, distributor)
         UnifiedPush.register(context)
@@ -122,7 +175,8 @@ object PushManager {
         connecting = false
         UnifiedPush.unregister(context)
         synchronized(lock) {
-            prefs(context).edit().remove("endpoint").remove("registered").remove("stale").apply()
+            prefs(context).edit().remove("endpoint").remove("registered").remove("registered_for")
+                .remove("stale").apply()
         }
     }
 
@@ -158,7 +212,7 @@ object PushManager {
             val before = prefs.getString("registered", null)
             val editor = prefs.edit().putString("endpoint", endpoint)
             if (before != null && before != endpoint) {
-                editor.remove("registered")
+                editor.remove("registered").remove("registered_for")
                     .putString("stale", (stale(context) + before).distinct().takeLast(MAX_STALE).joinToString("\n"))
             }
             // Committed, not applied: the process this runs in may be
@@ -175,7 +229,7 @@ object PushManager {
         synchronized(lock) {
             val prefs = prefs(context)
             val before = prefs.getString("registered", null) ?: prefs.getString("endpoint", null)
-            val editor = prefs.edit().remove("endpoint").remove("registered")
+            val editor = prefs.edit().remove("endpoint").remove("registered").remove("registered_for")
                 .putString("mode", MODE_SYNC)
             if (before != null) {
                 editor.putString("stale", (stale(context) + before).distinct().takeLast(MAX_STALE).joinToString("\n"))
@@ -188,7 +242,10 @@ object PushManager {
     private fun pending(context: Context): Boolean {
         val endpoint = endpoint(context)
         val wanted = connecting || mode(context) == MODE_UNIFIEDPUSH
-        return (wanted && endpoint != null && endpoint != registered(context)) ||
+        return (
+            wanted && endpoint != null &&
+                (endpoint != registered(context) || unregistered(context, endpoint).isNotEmpty())
+            ) ||
             stale(context).isNotEmpty()
     }
 
@@ -241,26 +298,42 @@ object PushManager {
 
         val endpoint = endpoint(context)
         val wanted = connecting || mode(context) == MODE_UNIFIEDPUSH
-        if (wanted && endpoint != null && endpoint != registered(context)) {
-            val error = try {
-                runBlocking {
-                    withTimeout(PUSHER_REQUEST_MS) { app.setPushGateway(gatewayFor(endpoint), endpoint) }
+        val accounts = if (wanted && endpoint != null) unregistered(context, endpoint) else emptyList()
+        if (wanted && endpoint != null && (accounts.isNotEmpty() || endpoint != registered(context))) {
+            // Each account signed in gets its own pusher at the one
+            // endpoint. An installation from before that was so has
+            // `registered` and no `registered_for`, so its first start
+            // goes round every account once; the core makes that no
+            // change at all for a pusher that is already as it should be.
+            var error: String? = if (accounts.isEmpty()) "No session" else null
+            val done = ArrayList<String>()
+            for (account in accounts) {
+                try {
+                    runBlocking {
+                        withTimeout(PUSHER_REQUEST_MS) {
+                            app.setPushGatewayAs(account, gatewayFor(endpoint), endpoint)
+                        }
+                    }
+                    done += account
+                } catch (failure: Exception) {
+                    error = failure.message?.removePrefix("msg=") ?: "Could not set up the pusher"
+                    Log.w(TAG, "Could not point an account's homeserver at the endpoint: $error")
                 }
-                null
-            } catch (failure: Exception) {
-                failure.message?.removePrefix("msg=") ?: "Could not set up the pusher"
             }
-            if (error == null) {
+            if (done.isNotEmpty()) {
                 synchronized(lock) {
                     // Only if it is still the endpoint: a newer one that
                     // arrived meanwhile is the next round's.
                     if (endpoint(context) == endpoint) {
-                        prefs(context).edit().putString("registered", endpoint).commit()
+                        val before =
+                            if (registered(context) == endpoint) registeredFor(context) else emptySet()
+                        prefs(context).edit()
+                            .putString("registered", endpoint)
+                            .putString("registered_for", (before + done).joinToString("\n"))
+                            .commit()
                     }
                 }
-                Log.i(TAG, "The homeserver now pushes to the current endpoint")
-            } else {
-                Log.w(TAG, "Could not point the homeserver at the endpoint: $error")
+                Log.i(TAG, "${done.size} account(s) are now pushed for at the current endpoint")
             }
             if (connecting) {
                 connecting = false
@@ -277,9 +350,12 @@ object PushManager {
                 continue
             }
             try {
-                runBlocking { withTimeout(PUSHER_REQUEST_MS) { app.removePushGateway(old) } }
+                // From every account that is up: each had its own.
+                for (account in readyAccounts(context)) {
+                    runBlocking { withTimeout(PUSHER_REQUEST_MS) { app.removePushGatewayAs(account, old) } }
+                }
                 dropStale(context, old)
-                Log.i(TAG, "Removed the pusher of a replaced endpoint")
+                Log.i(TAG, "Removed the pushers of a replaced endpoint")
             } catch (failure: Exception) {
                 // Kept, and tried again with the next reconciliation.
                 Log.w(TAG, "Could not remove the pusher of a replaced endpoint", failure)
@@ -409,19 +485,28 @@ private fun handlePush(context: Context, payload: String) {
     val unread = notification?.optJSONObject("counts")?.optInt("unread", -1) ?: -1
     val roomId = notification?.optString("room_id").orEmpty()
     val eventId = notification?.optString("event_id").orEmpty()
+    // Whose push this is. The endpoint is the device's and every account
+    // signed in has a pusher pointing at it, so the payload alone has to
+    // say: the core puts the user ID in the pusher's data, and the
+    // homeserver hands a pusher's data back with every push. Null from a
+    // pusher registered before that, which is then taken — as every push
+    // was — to be for whichever session knows the room.
+    val account = notification?.optJSONArray("devices")?.optJSONObject(0)
+        ?.optJSONObject("data")?.optString(PUSHER_USER_ID_KEY)?.takeIf { it.isNotBlank() }
+    val app = (context.applicationContext as CommuneApplication).state.app
 
     // Unread going to zero clears; everything was read elsewhere. Only
     // the message notifications: a ringing call or a verification request
-    // is not something a read receipt answers.
+    // is not something a read receipt answers. And only this account's:
+    // the count is one user's, and says nothing of what the other
+    // accounts on the device have read.
     if (notification != null && unread == 0) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (roomId.isNotEmpty()) {
-            manager.cancel(roomId.hashCode())
-        } else {
-            manager.activeNotifications
-                .filter { isMessageChannel(it.notification.channelId) }
-                .forEach { manager.cancel(it.id) }
-        }
+        manager.activeNotifications
+            .filter { isMessageChannel(it.notification.channelId) }
+            .filter { account == null || it.tag == account }
+            .filter { roomId.isEmpty() || it.id == roomNotificationId(roomId) }
+            .forEach { manager.cancel(it.tag, it.id) }
         return
     }
     // A push without an event is badge synchronization, not a message —
@@ -447,13 +532,17 @@ private fun handlePush(context: Context, payload: String) {
         return
     }
 
-    // The room on screen is being read, not announced; and with the
+    // The room on screen is being read, not announced — in the account on
+    // screen; the same room in another account still is. And with the
     // account's notifications switched off the sync would only take the
-    // notification down again.
-    if (AppForeground.visibleRoomId == roomId || !AppForeground.notificationsEnabled) return
+    // notification down again. A push that names no account is checked
+    // again once the fetch says whose it was.
+    if (roomOnScreen(app, account, roomId)) return
+    if (account != null && !AppForeground.notificationsEnabled(account)) return
 
     val message = PushedMessage(
         context.applicationContext,
+        account,
         roomId,
         eventId,
         senderId = notification?.optString("sender")?.takeIf { it.isNotBlank() },
@@ -482,14 +571,13 @@ private fun handlePush(context: Context, payload: String) {
     // thread of its own.
     thread {
         try {
-            val app = (context.applicationContext as CommuneApplication).state.app
             runBlocking {
                 val fetch = async(Dispatchers.IO) {
                     try {
                         // The core bounds the fetch itself — eight seconds
                         // for the sessions, twenty-five for the request;
                         // this is the backstop behind those.
-                        Fetched(withTimeout(FETCH_LIMIT_MS) { app.fetchPushedNotification(roomId, eventId) }, false)
+                        Fetched(withTimeout(FETCH_LIMIT_MS) { app.fetchPushedNotification(roomId, eventId, account) }, false)
                     } catch (failure: Exception) {
                         Log.w(TAG, "Could not fetch a pushed event: ${failure.message}")
                         Fetched(null, true)
@@ -524,8 +612,13 @@ private class Fetched(val words: FfiPushedNotification?, val failed: Boolean)
 /// the fetch does land, the real words replace it without a second sound,
 /// and a fetch that says the event was nothing to show — filtered by the
 /// push rules, redacted, our own — takes the stand-in down again.
+///
+/// `account` is the account the payload names, null when it names none.
+/// The stand-in is then recorded and posted under the active account, and
+/// moved if the fetch finds the room in another.
 private class PushedMessage(
     private val context: Context,
+    private val account: String?,
     private val roomId: String,
     private val eventId: String,
     private val senderId: String?,
@@ -535,6 +628,9 @@ private class PushedMessage(
 ) {
     private var fallbackPosted = false
     private var concluded = false
+
+    /// The account the stand-in went up under.
+    private var fallbackAccount = ""
 
     /// Announce from the payload, stamped with now since it carries no
     /// time of its own. A late sync preview of the same message is then
@@ -550,13 +646,15 @@ private class PushedMessage(
     }
 
     private fun announceFromPayload() {
-        if (AppForeground.visibleRoomId == roomId) return
         val app = (context as CommuneApplication).state.app
-        val account = AnnouncedMessages.account(context, app)
+        val account = account ?: AnnouncedMessages.account(context, app)
+        if (roomOnScreen(app, account, roomId) || !AppForeground.notificationsEnabled(account)) return
         if (!AnnouncedMessages.claim(context, account, roomId, eventId, System.currentTimeMillis())) {
             return
         }
         fallbackPosted = true
+        fallbackAccount = account
+        val label = accountLabel(app, account)
         if (body != null) {
             // A push names the room only when it is not a direct chat;
             // one without a room name is taken as direct, its sender the
@@ -564,12 +662,14 @@ private class PushedMessage(
             val name = senderName ?: senderId?.removePrefix("@")?.substringBefore(":")
             val from = name?.let { Person.Builder().setName(it).setKey(senderId ?: it).build() }
             postRoomMessage(
-                context, roomId, roomName ?: name ?: "Commune", roomName == null, from, body, null,
+                context, account, label, roomId, roomName ?: name ?: "Commune", roomName == null,
+                from, body, null,
                 fallbackFor = eventId,
             )
         } else {
             postRoomMessage(
-                context, roomId, roomName ?: senderName ?: senderId ?: "Commune", false, null,
+                context, account, label, roomId, roomName ?: senderName ?: senderId ?: "Commune",
+                false, null,
                 "New message", null,
                 fallbackFor = eventId,
             )
@@ -586,10 +686,17 @@ private class PushedMessage(
             // naming them again would double it.
             null
         } else {
-            senderPerson(app, roomId, words.senderId, words.senderName)
+            senderPerson(app, roomId, words.senderId, words.senderName, account = words.userId)
         }
         synchronized(this) {
             concluded = true
+            // A stand-in that went up under the wrong account — the push
+            // named none, and the room turned out to be another's — comes
+            // down, and the event is announced afresh under the right one.
+            if (fallbackPosted && words != null && words.userId != fallbackAccount) {
+                withdrawFallback(context, fallbackAccount, roomId, eventId)
+                fallbackPosted = false
+            }
             when {
                 // Nobody could tell what the event is: the payload speaks,
                 // unless it already has.
@@ -597,31 +704,31 @@ private class PushedMessage(
                 // Nothing to show: filtered, redacted, gone, a call, or
                 // our own message from another device, which is not news.
                 words == null || words.isOwn -> {
-                    if (fallbackPosted) withdrawFallback(context, roomId, eventId)
+                    if (fallbackPosted) withdrawFallback(context, fallbackAccount, roomId, eventId)
                 }
                 // Already said from the payload: the real words go in its
                 // place, quietly, if it is still there to be replaced. A
                 // stand-in the user swiped away stays away.
                 fallbackPosted -> {
                     replaceFallback(
-                        context, roomId, eventId, words.roomName, words.isDirect, from,
+                        context, words.userId, accountLabel(app, words.userId), roomId, eventId, words.roomName, words.isDirect, from,
                         pushedSentence(words), words.timestamp.toLong(),
                         canReply = words.body !is FfiNotificationBody.Invite,
                     )
                 }
                 else -> {
-                    if (AppForeground.visibleRoomId == roomId) return
+                    // The account the event was fetched as, which is the
+                    // one the push was for.
+                    val account = words.userId
+                    if (roomOnScreen(app, account, roomId) || !AppForeground.notificationsEnabled(account)) return
                     val timestamp = words.timestamp.toLong()
-                    // Asked for after the fetch, which is what waits for
-                    // the session.
-                    val account = AnnouncedMessages.account(context, app)
                     if (!AnnouncedMessages.claim(context, account, roomId, eventId, timestamp)) return
                     // The push does not carry the room's count; the
                     // shade's figure plus one stands in until the next
                     // sync.
                     postRoomMessage(
-                        context, roomId, words.roomName, words.isDirect, from,
-                        pushedSentence(words), null, timestamp,
+                        context, account, accountLabel(app, account), roomId, words.roomName, words.isDirect,
+                        from, pushedSentence(words), null, timestamp,
                         canReply = words.body !is FfiNotificationBody.Invite,
                     )
                 }

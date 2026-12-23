@@ -749,6 +749,108 @@ pub trait RoomListListener: Send + Sync {
     fn on_update(&self, rooms: Vec<FfiRoom>);
 }
 
+/// Something on the foreign side that wants the room list of every
+/// account signed in on this device, not only the one on screen.
+///
+/// The application gives each session a notifications object of its own,
+/// so every account notifies whichever one the window shows. The embedder's
+/// notifier is fed through this for the same reason: [`RoomListListener`]
+/// follows the active session alone, and a notifier fed by it is silent for
+/// every other account.
+#[uniffi::export(with_foreign)]
+pub trait AccountRoomsListener: Send + Sync {
+    /// The room list of one account changed; here is all of it.
+    ///
+    /// `notifications_enabled` is the session's own setting, read when
+    /// the snapshot was taken.
+    fn on_update(
+        &self,
+        session_id: String,
+        user_id: String,
+        notifications_enabled: bool,
+        rooms: Vec<FfiRoom>,
+    );
+
+    /// The account's session is gone from this device: logged out,
+    /// deactivated, removed, or refused by its homeserver.
+    fn on_gone(&self, session_id: String, user_id: String);
+}
+
+/// The [`RoomListListener`] of one session, handing what it hears to an
+/// [`AccountRoomsListener`] with the session's name on it.
+struct AccountRooms {
+    /// The session the rooms belong to.
+    session: Session,
+    /// Who hears about them.
+    listener: Arc<dyn AccountRoomsListener>,
+}
+
+impl RoomListListener for AccountRooms {
+    fn on_update(&self, rooms: Vec<FfiRoom>) {
+        self.listener.on_update(
+            self.session.session_id().to_owned(),
+            self.session.user_id().to_string(),
+            self.session.settings().notifications_enabled(),
+            rooms,
+        );
+    }
+}
+
+/// Feed the listener the room list of every ready session, for as long as
+/// each is in the list, and tell it when one leaves.
+async fn push_account_rooms(list: SessionList, listener: Arc<dyn AccountRoomsListener>) {
+    /// Ends the pumps with the task that owns them.
+    struct Pumps(std::collections::HashMap<String, (String, tokio::task::AbortHandle)>);
+
+    impl Drop for Pumps {
+        fn drop(&mut self) {
+            for (_, (_, handle)) in self.0.drain() {
+                handle.abort();
+            }
+        }
+    }
+
+    let (_, mut stream) = list.subscribe_entries();
+    let mut pumps = Pumps(std::collections::HashMap::new());
+
+    loop {
+        let ready = list.ready_sessions();
+
+        pumps.0.retain(|session_id, (user_id, handle)| {
+            let stays = ready
+                .iter()
+                .any(|session| session.session_id() == session_id);
+            if !stays {
+                handle.abort();
+                listener.on_gone(session_id.clone(), user_id.clone());
+            }
+            stays
+        });
+
+        for session in ready {
+            if pumps.0.contains_key(session.session_id()) {
+                continue;
+            }
+            let rooms: Arc<dyn RoomListListener> = Arc::new(AccountRooms {
+                session: session.clone(),
+                listener: listener.clone(),
+            });
+            let pumped = session.clone();
+            let handle = RUNTIME
+                .spawn(async move { push_room_updates(&pumped, rooms).await })
+                .abort_handle();
+            pumps.0.insert(
+                session.session_id().to_owned(),
+                (session.user_id().to_string(), handle),
+            );
+        }
+
+        if stream.next().await.is_none() {
+            break;
+        }
+    }
+}
+
 /// The membership state of a room member.
 #[derive(uniffi::Enum)]
 pub enum FfiMembership {
@@ -1640,6 +1742,9 @@ pub struct CoreApp {
     session_list: SessionList,
     /// The task pushing room updates to the foreign listener.
     listener_handle: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The task pushing every account's room updates to the foreign
+    /// listener.
+    account_rooms_handle: Mutex<Option<tokio::task::AbortHandle>>,
     /// The task pushing timeline updates to the foreign listener.
     timeline_listener_handle: Mutex<Option<tokio::task::AbortHandle>>,
     /// The task pushing typing updates to the foreign listener.
@@ -1676,6 +1781,7 @@ impl CoreApp {
         Arc::new(Self {
             session_list: SessionList::new(),
             listener_handle: Mutex::new(None),
+            account_rooms_handle: Mutex::new(None),
             timeline_listener_handle: Mutex::new(None),
             typing_listener_handle: Mutex::new(None),
             thread_listener_handle: Mutex::new(None),
@@ -2175,6 +2281,28 @@ impl CoreApp {
         }
     }
 
+    /// Give the room list of every account on this device to the given
+    /// listener, now and on every change, whichever account is the active
+    /// one. An account that signs in later joins by itself, and one that
+    /// leaves is announced through `on_gone`.
+    ///
+    /// Replaces any previous listener of this kind; unlike
+    /// [`Self::set_room_list_listener()`] it never needs arming again.
+    pub fn set_account_rooms_listener(&self, listener: Arc<dyn AccountRoomsListener>) {
+        let handle = RUNTIME
+            .spawn(push_account_rooms(self.session_list.clone(), listener))
+            .abort_handle();
+
+        if let Some(previous) = self
+            .account_rooms_handle
+            .lock()
+            .expect("mutex is not poisoned")
+            .replace(handle)
+        {
+            previous.abort();
+        }
+    }
+
     /// Give the room's pinned events to the given listener, now and on
     /// every change.
     ///
@@ -2291,6 +2419,29 @@ impl CoreApp {
     pub async fn get_avatar(&self, mxc_uri: String, size: u32) -> Option<String> {
         let session = self.first_ready_session()?;
 
+        Self::avatar_file(session, mxc_uri, size).await
+    }
+
+    /// [`Self::get_avatar()`] through the given account's session rather
+    /// than the active one: the picture beside a notification belongs to
+    /// the account the notification is for, whose homeserver is the one
+    /// that can be asked for it.
+    pub async fn get_avatar_as(
+        &self,
+        user_id: String,
+        mxc_uri: String,
+        size: u32,
+    ) -> Option<String> {
+        let session = self.session_of(&user_id).ok()?;
+
+        Self::avatar_file(session, mxc_uri, size).await
+    }
+}
+
+impl CoreApp {
+    /// The avatar behind the given URI as a file, fetched through the
+    /// given session.
+    async fn avatar_file(session: Session, mxc_uri: String, size: u32) -> Option<String> {
         RUNTIME
             .spawn(async move {
                 let avatar_url: ruma::OwnedMxcUri = mxc_uri.into();
@@ -2302,7 +2453,10 @@ impl CoreApp {
             .await
             .expect("task was not aborted")
     }
+}
 
+#[uniffi::export]
+impl CoreApp {
     /// Give the timeline of the given room to the given listener, now and
     /// on every change.
     ///
@@ -2708,11 +2862,64 @@ impl CoreApp {
     /// fully-read marker to the end of its timeline, as the application's
     /// room history does when the newest message is looked at.
     pub async fn mark_room_read(&self, room_id: String) {
-        use ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-
         let Ok(room) = self.room(&room_id) else {
             return;
         };
+
+        Self::mark_read(room).await;
+    }
+
+    /// [`Self::mark_room_read()`] as the given account, whichever one is
+    /// active: the Mark as Read button of a notification acts for the
+    /// account the notification is for, without the window changing
+    /// account under whoever is reading it.
+    pub async fn mark_room_read_as(&self, user_id: String, room_id: String) {
+        let Ok(room) = self.room_of(&user_id, &room_id) else {
+            return;
+        };
+
+        Self::mark_read(room).await;
+    }
+
+    /// [`Self::send_message()`] as the given account, whichever one is
+    /// active — the Reply button of a notification. Plain Markdown, no
+    /// mentions: a notification has no completion to pick one from.
+    pub async fn send_message_as(
+        &self,
+        user_id: String,
+        room_id: String,
+        body: String,
+    ) -> Result<(), CoreError> {
+        let room = self.room_of(&user_id, &room_id)?;
+
+        Self::send_composed(room, body, Vec::new(), Vec::new()).await
+    }
+
+    /// [`Self::room_member()`] in the given account's session, whichever
+    /// one is active.
+    pub async fn room_member_as(
+        &self,
+        user_id: String,
+        room_id: String,
+        member_id: String,
+    ) -> Option<FfiMember> {
+        let room = self.room_of(&user_id, &room_id).ok()?;
+        let member_id = parse_user_id(&member_id).ok()?;
+
+        RUNTIME
+            .spawn(async move { room.member(&member_id).await })
+            .await
+            .expect("task was not aborted")
+            .as_ref()
+            .map(FfiMember::from)
+    }
+}
+
+impl CoreApp {
+    /// Send the read receipt and move the fully-read marker to the end of
+    /// the room's timeline.
+    async fn mark_read(room: crate::session::Room) {
+        use ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 
         // The read receipt through the displayed timeline and the
         // fully-read marker through the room, as the room history sends
@@ -2729,7 +2936,10 @@ impl CoreApp {
             .await
             .expect("task was not aborted");
     }
+}
 
+#[uniffi::export]
+impl CoreApp {
     /// Give the thread rooted at the given event to the given listener,
     /// now and on every change. Replaces any previous thread listener.
     ///
@@ -2904,6 +3114,18 @@ impl CoreApp {
     ) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
 
+        Self::send_composed(room, body, mentions, emoticons).await
+    }
+}
+
+impl CoreApp {
+    /// Compose the composer's text and send it to the room.
+    async fn send_composed(
+        room: crate::session::Room,
+        body: String,
+        mentions: Vec<FfiMention>,
+        emoticons: Vec<FfiSticker>,
+    ) -> Result<(), CoreError> {
         // The application's completion offers `@room` only where our own
         // member may notify the room and the room is not a direct chat.
         let permissions = room.permissions();
@@ -2931,7 +3153,10 @@ impl CoreApp {
             .await
             .expect("task was not aborted")
     }
+}
 
+#[uniffi::export]
+impl CoreApp {
     /// Toggle the given reaction on the given event in the given room.
     pub async fn toggle_reaction(
         &self,
@@ -3729,6 +3954,9 @@ impl CoreApp {
             .iter()
             .map(|entry| {
                 let ready = entry.session().is_some();
+                let display_name = entry
+                    .session()
+                    .and_then(|session| session.profile().display_name);
                 let (user_id, homeserver) = match entry.session() {
                     Some(session) => (
                         session.user_id().to_string(),
@@ -3748,6 +3976,7 @@ impl CoreApp {
                 FfiSessionInfo {
                     session_id: entry.session_id().to_owned(),
                     user_id,
+                    display_name,
                     homeserver,
                     ready,
                     active: active.as_deref() == Some(entry.session_id()),
@@ -3797,10 +4026,17 @@ impl CoreApp {
     /// were not restored in time, the request failed or it timed out — and
     /// the caller falls back on the push payload. It used to be `None`
     /// too, which made a phone without network swallow the push.
+    ///
+    /// `user_id` is the account the push is for, when the push says —
+    /// the pusher [`Self::set_push_gateway()`] registers has the homeserver
+    /// name it in every payload. Without it the first session that knows
+    /// the room answers, which is wrong for a room two accounts on this
+    /// device share.
     pub async fn fetch_pushed_notification(
         &self,
         room_id: String,
         event_id: String,
+        user_id: Option<String>,
     ) -> Result<Option<FfiPushedNotification>, CoreError> {
         // A push that names nothing parseable is nothing to show.
         let Ok(room_id) = ruma::RoomId::parse(&room_id) else {
@@ -3809,11 +4045,17 @@ impl CoreApp {
         let Ok(event_id) = ruma::EventId::parse(&event_id) else {
             return Ok(None);
         };
+        // An account that does not parse is no account this device has.
+        let user_id = match user_id.map(ruma::UserId::parse) {
+            Some(Ok(user_id)) => Some(user_id),
+            Some(Err(_)) => return Ok(None),
+            None => None,
+        };
         let session_list = self.session_list.clone();
 
         let pushed = RUNTIME
             .spawn(async move {
-                crate::session::fetch_pushed_event(&session_list, room_id, event_id).await
+                crate::session::fetch_pushed_event(&session_list, room_id, event_id, user_id).await
             })
             .await
             .expect("task was not aborted")
@@ -3822,6 +4064,7 @@ impl CoreApp {
             })?;
 
         Ok(pushed.map(|pushed| FfiPushedNotification {
+            user_id: pushed.user_id,
             room_name: pushed.room_name,
             sender_name: pushed.sender_name,
             sender_id: pushed.sender_id,
@@ -5780,6 +6023,39 @@ impl CoreApp {
             .map_err(CoreError::from)
     }
 
+    /// [`Self::set_push_gateway()`] for the given account, whichever one
+    /// is active. The device has one endpoint and every account signed in
+    /// on it needs a pusher of its own pointing there, or only the account
+    /// that happened to be on screen at registration is ever pushed for.
+    pub async fn set_push_gateway_as(
+        &self,
+        user_id: String,
+        gateway_url: String,
+        pushkey: String,
+    ) -> Result<(), CoreError> {
+        let session = self.session_of(&user_id)?;
+
+        session
+            .set_push_gateway(&gateway_url, &pushkey)
+            .await
+            .map_err(CoreError::from)
+    }
+
+    /// [`Self::remove_push_gateway()`] for the given account, whichever
+    /// one is active.
+    pub async fn remove_push_gateway_as(
+        &self,
+        user_id: String,
+        pushkey: String,
+    ) -> Result<(), CoreError> {
+        let session = self.session_of(&user_id)?;
+
+        session
+            .remove_push_gateway(&pushkey)
+            .await
+            .map_err(CoreError::from)
+    }
+
     /// One page of the public room directory, optionally filtered by a
     /// search term, continuing from `since` when given.
     pub async fn explore_rooms(
@@ -7140,6 +7416,10 @@ pub struct FfiSessionInfo {
     pub error: Option<String>,
     /// The user the session belongs to (empty until it is ready).
     pub user_id: String,
+    /// The user's display name, when the session is ready and knows one.
+    /// With several accounts signed in, it is what a notification says
+    /// the account is — the application passes the same name.
+    pub display_name: Option<String>,
     /// The homeserver the session lives on (empty until it is ready).
     pub homeserver: String,
     /// Whether the session is restored and running.
@@ -7184,6 +7464,9 @@ pub struct FfiProfile {
 /// What a pushed event says, fetched and decrypted on the device.
 #[derive(uniffi::Record)]
 pub struct FfiPushedNotification {
+    /// The account on this device the event was fetched as, and so the
+    /// one the notification is for.
+    pub user_id: String,
     /// The name of the room, as the SDK computes it.
     pub room_name: String,
     /// The name of the sender, disambiguated with the user ID when another
@@ -7864,6 +8147,31 @@ impl CoreApp {
             .map(|open| open.timeline.clone())
     }
 
+    /// The ready session of the given account, whichever one is active,
+    /// or the error the FFI reports when this device has none.
+    fn session_of(&self, user_id: &str) -> Result<Session, CoreError> {
+        self.session_list
+            .ready_sessions()
+            .into_iter()
+            .find(|session| session.user_id().as_str() == user_id)
+            .ok_or_else(|| CoreError::Failed {
+                msg: "No session".to_owned(),
+            })
+    }
+
+    /// The room with the given ID in the given account's session.
+    fn room_of(&self, user_id: &str, room_id: &str) -> Result<crate::session::Room, CoreError> {
+        let session = self.session_of(user_id)?;
+        let room_id = parse_room_id(room_id)?;
+
+        session
+            .room_list()
+            .get(&room_id)
+            .ok_or_else(|| CoreError::Failed {
+                msg: "Unknown room".to_owned(),
+            })
+    }
+
     /// The room with the given ID in the active session, or the error the
     /// FFI reports when the ID does not parse or the room is not known.
     ///
@@ -7885,6 +8193,9 @@ impl CoreApp {
 impl Drop for CoreApp {
     fn drop(&mut self) {
         if let Ok(Some(handle)) = self.listener_handle.get_mut().map(Option::take) {
+            handle.abort();
+        }
+        if let Ok(Some(handle)) = self.account_rooms_handle.get_mut().map(Option::take) {
             handle.abort();
         }
     }
@@ -8272,19 +8583,25 @@ impl VerificationBridge {
     }
 }
 
+/// The session a listener should follow: the active one, waited for.
+///
+/// While the session chosen as active is still being restored this waits
+/// for it rather than taking the first that is ready, which is what
+/// [`SessionList::active_session()`] falls back on. A listener armed in
+/// that window — at start, or by a notification tapped for an account
+/// whose session is slower to come up — used to follow the other account
+/// for good, and the window showed its rooms under the chosen one's name.
 async fn wait_for_ready_session(list: &SessionList) -> Session {
     let (_, mut stream) = list.subscribe_entries();
 
-    if let Some(session) = list.active_session() {
-        return session;
-    }
-
     loop {
-        let _ = stream.next().await;
-
-        if let Some(session) = list.active_session() {
+        if !list.is_active_loading()
+            && let Some(session) = list.active_session()
+        {
             return session;
         }
+
+        let _ = stream.next().await;
     }
 }
 

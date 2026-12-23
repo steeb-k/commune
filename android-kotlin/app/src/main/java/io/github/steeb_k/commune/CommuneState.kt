@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.steeb_k.commune.core.AccountRoomsListener
 import io.github.steeb_k.commune.core.CoreApp
 import io.github.steeb_k.commune.core.FfiCoreConfig
 import io.github.steeb_k.commune.core.FfiDevice
@@ -286,11 +287,6 @@ class CommuneState(context: Context) {
                 // both have been too early.
                 if (profileName == null) loadProfile()
                 if (securityState == null) checkSessionSetup()
-                notifier.enabled = settings?.notificationsEnabled != false
-                notifier.update(rooms)
-                // A session is up: an endpoint that changed while none
-                // was gets to the homeserver now. One read when it did not.
-                PushManager.reconcile(appContext)
                 shareShortcuts.update(rooms)
                 mediaSaver.onRooms(rooms)
                 // The session is ready, so a save that was cut off by the
@@ -302,6 +298,41 @@ class CommuneState(context: Context) {
             }
         }
     }
+
+    /// Every account's rooms, for the notifier: the listener above follows
+    /// the account on screen, and a notifier fed by it was silent for
+    /// every other account signed in. Armed once; the core adds an account
+    /// that signs in later and says when one leaves.
+    private val accountRoomsListener = object : AccountRoomsListener {
+        override fun onUpdate(
+            sessionId: String,
+            userId: String,
+            notificationsEnabled: Boolean,
+            rooms: List<FfiRoom>,
+        ) {
+            main.post {
+                notifier.update(userId, notificationsEnabled, rooms)
+                // A session is up: an endpoint that changed while none
+                // was, or an account that has no pusher yet, gets to the
+                // homeserver now. One read when there is nothing to do.
+                PushManager.reconcile(appContext)
+            }
+        }
+
+        override fun onGone(sessionId: String, userId: String) {
+            main.post {
+                notifier.accountGone(userId)
+                PushManager.accountLeft(appContext, userId)
+            }
+        }
+    }
+
+    /// Whether the stored sessions have been read, so that an account can
+    /// be found by its user ID.
+    private var sessionsRestored = false
+
+    /// A notification tapped before then: its account and its room.
+    private var pendingNotification: Pair<String, String>? = null
 
     init {
         Native.seed(context.applicationContext)
@@ -350,6 +381,7 @@ class CommuneState(context: Context) {
         lastActive?.let { app.setActiveSession(it) }
 
         app.setRoomListListener(roomListListener)
+        app.setAccountRoomsListener(accountRoomsListener)
 
         watchConnection()
 
@@ -357,6 +389,7 @@ class CommuneState(context: Context) {
             runBlocking {
                 app.restoreSessions()
                 main.post {
+                    sessionsRestored = true
                     phase = if (app.hasSessions()) Phase.Session else Phase.Login
                     if (phase == Phase.Session) {
                         if (lastActive != null) {
@@ -373,6 +406,10 @@ class CommuneState(context: Context) {
                         watchVerifications()
                         watchCalls()
                         loadProfile()
+                        pendingNotification?.let { (account, roomId) ->
+                            pendingNotification = null
+                            openRoomById(roomId, account)
+                        }
                     }
                 }
             }
@@ -498,6 +535,9 @@ class CommuneState(context: Context) {
             AnnouncedMessages.beginSettling(appContext, app.sessionUserId().orEmpty())
         } catch (_: Exception) {
         }
+        // The device's endpoint needs a pusher for this account too; not
+        // left to the once-a-minute pace of the unforced reconciliation.
+        PushManager.reconcile(appContext, force = true)
         // The old listener task died with the old session.
         app.setRoomListListener(roomListListener)
         watchConnection()
@@ -2048,14 +2088,7 @@ class CommuneState(context: Context) {
     fun reopenPushOnboarding() {
         val endpoint = PushManager.endpoint(appContext)
         if (pushMode == PushManager.MODE_UNIFIEDPUSH && endpoint != null) {
-            thread {
-                runBlocking {
-                    try {
-                        app.removePushGateway(endpoint)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
+            thread { PushManager.removePushers(app, endpoint) }
             PushManager.disconnect(appContext)
             SyncService.start(appContext)
         }
@@ -3778,7 +3811,12 @@ class CommuneState(context: Context) {
     /// created rooms arrive with the next sync.
     /// Open the room with the given ID as soon as the list carries it —
     /// how a notification tap lands in its room.
-    fun openRoomById(roomId: String) {
+    ///
+    /// `account` is the user ID of the account the notification was for.
+    /// When that is not the one on screen the window goes to it first, as
+    /// the GTK application's does when a notification names another
+    /// session, and the room opens there.
+    fun openRoomById(roomId: String, account: String? = null) {
         // A notification tap outranks whatever page happens to be open:
         // the routing chain is first-match, so those have to close.
         closeSettings()
@@ -3787,6 +3825,26 @@ class CommuneState(context: Context) {
         closeDevices()
         closeExplore()
         closeAccountSwitcher()
+        if (!account.isNullOrEmpty()) {
+            if (!sessionsRestored) {
+                // The tap started the process; nobody knows the accounts
+                // yet. The restore picks this up when it does.
+                pendingNotification = account to roomId
+                return
+            }
+            if (account != app.sessionUserId()) {
+                val target = try {
+                    app.sessions().firstOrNull { it.userId == account }?.sessionId
+                } catch (_: Exception) {
+                    null
+                }
+                // An account that has since left the device has no room
+                // to open; opening the same room in whoever is on screen
+                // would be the wrong account's.
+                if (target == null) return
+                switchAccount(target)
+            }
+        }
         openRoomWhenListed(roomId)
     }
 
@@ -4451,14 +4509,7 @@ class CommuneState(context: Context) {
         val endpoint = PushManager.endpoint(appContext)
         if (pushMode == PushManager.MODE_UNIFIEDPUSH) {
             if (endpoint != null) {
-                thread {
-                    runBlocking {
-                        try {
-                            app.removePushGateway(endpoint)
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
+                thread { PushManager.removePushers(app, endpoint) }
             }
             PushManager.disconnect(appContext)
             SyncService.start(appContext)
@@ -5538,6 +5589,8 @@ class CommuneState(context: Context) {
     fun setNotificationsEnabled(enabled: Boolean) {
         app.setNotificationsEnabled(enabled)
         settings = app.sessionSettings()
+        // This account's alone: the others keep their own switch.
+        app.sessionUserId()?.let { notifier.setEnabled(it, enabled) }
     }
 
     fun setPublicReadReceiptsEnabled(enabled: Boolean) {

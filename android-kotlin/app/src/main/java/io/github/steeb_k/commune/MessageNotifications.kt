@@ -29,6 +29,7 @@ import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -71,11 +72,74 @@ internal object AppForeground {
 
     val visible: Boolean get() = started > 0
 
-    /// The account's own switch, as [Notifier] last heard it. True until
-    /// a session says otherwise, which a process started by a push has
-    /// not had the time to.
+    /// The accounts whose own switch is off, as [Notifier] last heard it
+    /// from each. Empty until a session says otherwise, which a process
+    /// started by a push has not had the time to.
     @Volatile
-    var notificationsEnabled: Boolean = true
+    var disabledAccounts: Set<String> = emptySet()
+
+    fun notificationsEnabled(account: String): Boolean = account !in disabledAccounts
+}
+
+/// Whether the room is the one being read: on screen, in the account on
+/// screen. The same room in another account signed in on this device is
+/// not being read by that account, and notifies — the GTK application
+/// asks the same two questions of its window. A notification that names
+/// no account, from before they did, is taken to be the active one's.
+internal fun roomOnScreen(app: CoreApp, account: String?, roomId: String): Boolean {
+    if (AppForeground.visibleRoomId != roomId) return false
+    return account.isNullOrEmpty() || account == app.sessionUserId()
+}
+
+/// What a notification calls the account it is for, or null when the
+/// device is signed in to one account and there is nothing to tell apart.
+///
+/// The display name, as the GTK application passes; the Matrix ID when
+/// there is none yet or when two accounts here share one.
+internal fun accountLabel(app: CoreApp, account: String): String? {
+    val sessions = try {
+        app.sessions()
+    } catch (_: Exception) {
+        return null
+    }
+    if (sessions.size < 2 || account.isEmpty()) return null
+    val name = sessions.firstOrNull { it.userId == account }?.displayName?.takeIf { it.isNotBlank() }
+    return if (name == null || sessions.count { it.displayName == name } > 1) account else name
+}
+
+/// A room's notification is the pair of its account, as the tag, and this:
+/// one room in two accounts on the device is two notifications, as the GTK
+/// application's `{session}//{room}` makes it two.
+internal fun roomNotificationId(roomId: String): Int = roomId.hashCode()
+
+/// The request code of a room notification's intents. Two pending intents
+/// that differ only in their extras are one to the system, so the account
+/// has to be in what it does compare.
+private fun requestCode(account: String, roomId: String): Int = "$account|$roomId".hashCode()
+
+private fun activeRoomNotification(
+    manager: NotificationManager,
+    account: String,
+    roomId: String,
+): Notification? {
+    val id = roomNotificationId(roomId)
+    return manager.activeNotifications.firstOrNull { it.id == id && it.tag == account }?.notification
+}
+
+/// Wait, bounded, for the account's session in a process a notification's
+/// button started, where the sessions are still restoring. With no
+/// account — a notification from before they carried one — any session.
+internal suspend fun awaitAccount(app: CoreApp, account: String?) {
+    var waited = 0
+    while (waited++ < 16) {
+        val ready = if (account.isNullOrEmpty()) {
+            app.sessionUserId() != null
+        } else {
+            app.sessions().any { it.ready && it.userId == account }
+        }
+        if (ready) return
+        delay(500)
+    }
 }
 
 /// Set, to the event's ID, on a notification posted from a push payload
@@ -94,6 +158,12 @@ private const val EXTRA_MORE = "io.github.steeb_k.commune.MORE"
 /// messages"): saying "2 more messages" above that would count the same
 /// messages twice.
 private const val EXTRA_SUMMARY = "io.github.steeb_k.commune.SUMMARY"
+
+/// The room's name and the account's label as the notification was built
+/// with them, for [refreshRoomCount] to rebuild the title from: the title
+/// itself is both, joined.
+private const val EXTRA_ROOM_NAME = "io.github.steeb_k.commune.ROOM_NAME"
+private const val EXTRA_ACCOUNT_LABEL = "io.github.steeb_k.commune.ACCOUNT_LABEL"
 
 /// Posting reads what the shade shows — the room's "more" figure and its
 /// badge — and writes it back changed; two sources on their own threads
@@ -238,6 +308,17 @@ internal object AnnouncedMessages {
         prefs(context).edit().putLong(key(account, roomId, "known"), count).apply()
     }
 
+    /// Drop everything recorded for the account, which has left the
+    /// device. Signing in to it again is then a first hearing, and
+    /// [settling] gives it its quiet minute without being told.
+    fun forgetAccount(context: Context, account: String) = synchronized(lock) {
+        if (account.isEmpty()) return@synchronized
+        val prefs = prefs(context)
+        val editor = prefs.edit()
+        for (key in prefs.all.keys) if (key.startsWith("$account|")) editor.remove(key)
+        editor.apply()
+    }
+
     /// Drop everything recorded for the room, saying whether there was
     /// anything.
     fun forget(context: Context, account: String, roomId: String): Boolean = synchronized(lock) {
@@ -271,12 +352,20 @@ internal object AnnouncedMessages {
 /// event it stands for. `canReply` is false where there is nothing to
 /// reply into, which is an invitation.
 ///
+/// `account` is the user ID of the account the message is for. It is the
+/// notification's tag, so the same room in another account is another
+/// notification, and it rides on every intent, so a tap opens the room in
+/// that account and the buttons act as it. `accountLabel` is what to call
+/// it in the title, null with one account signed in ([accountLabel]).
+///
 /// While the application is on screen the notification goes on the quiet
 /// channel: counted in the shade and on the badge, heard and seen by
 /// nobody. The room on screen is not posted at all, which is the callers'
 /// to see to.
 internal fun postRoomMessage(
     context: Context,
+    account: String,
+    accountLabel: String?,
     roomId: String,
     roomName: String,
     isDirect: Boolean,
@@ -291,9 +380,10 @@ internal fun postRoomMessage(
 ) = synchronized(postLock) {
     val manager = context.getSystemService(NotificationManager::class.java)
     createMessageChannels(manager)
-    val id = roomId.hashCode()
+    val id = roomNotificationId(roomId)
+    val code = requestCode(account, roomId)
 
-    val active = manager.activeNotifications.firstOrNull { it.id == id }?.notification
+    val active = activeRoomNotification(manager, account, roomId)
     val more = when {
         summary -> 0
         count != null -> (count - 1).coerceAtLeast(0)
@@ -321,22 +411,24 @@ internal fun postRoomMessage(
         Notification.MessagingStyle(Person.Builder().setName("You").build())
             .setGroupConversation(!isDirect)
             .addMessage(Notification.MessagingStyle.Message(text, timestamp, person))
-            .setConversationTitle(conversationTitle(roomName, isDirect, more))
+            .setConversationTitle(conversationTitle(roomName, isDirect, more, accountLabel))
     }
 
     val openApp = PendingIntent.getActivity(
         context,
-        id,
+        code,
         Intent(context, MainActivity::class.java)
             .putExtra("room_id", roomId)
+            .putExtra("account", account)
             .setAction("io.github.steeb_k.commune.OPEN_ROOM"),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val markRead = PendingIntent.getBroadcast(
         context,
-        id,
+        code,
         Intent(context, MarkReadReceiver::class.java)
             .putExtra("room_id", roomId)
+            .putExtra("account", account)
             .setAction(MarkReadReceiver.ACTION),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
@@ -344,7 +436,10 @@ internal fun postRoomMessage(
     val icon = android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notify_symbolic)
     val builder = Notification.Builder(context, channel)
         .setSmallIcon(R.drawable.ic_notify_symbolic)
-        .setContentTitle(roomName)
+        // What a count line shows, and what the conversation shape falls
+        // back on; the account goes first so that a long room name cannot
+        // push it off the end.
+        .setContentTitle(plainTitle(roomName, accountLabel))
         .setContentText(if (sender != null && !isDirect) "${sender.name}: $text" else text)
         .setStyle(style)
         .setContentIntent(openApp)
@@ -355,6 +450,8 @@ internal fun postRoomMessage(
             Bundle().apply {
                 putInt(EXTRA_MORE, more)
                 putBoolean(EXTRA_SUMMARY, summary)
+                putString(EXTRA_ROOM_NAME, roomName)
+                if (accountLabel != null) putString(EXTRA_ACCOUNT_LABEL, accountLabel)
                 if (fallbackFor != null) putString(EXTRA_FALLBACK_FOR, fallbackFor)
             }
         )
@@ -367,9 +464,10 @@ internal fun postRoomMessage(
         // has to be mutable where every other is not.
         val reply = PendingIntent.getBroadcast(
             context,
-            id,
+            code,
             Intent(context, ReplyReceiver::class.java)
                 .putExtra("room_id", roomId)
+                .putExtra("account", account)
                 .putExtra("room_name", roomName)
                 .setAction(ReplyReceiver.ACTION),
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -388,7 +486,7 @@ internal fun postRoomMessage(
             .build()
     )
     if (badge != null) builder.setNumber(badge)
-    manager.notify(id, builder.build())
+    manager.notify(account, id, builder.build())
 }
 
 /// Both channels messages go on. Creating one that exists changes nothing,
@@ -412,20 +510,18 @@ internal fun createMessageChannels(manager: NotificationManager) {
 
 /// Whether the shade still holds the stand-in a push payload posted for
 /// this event.
-internal fun fallbackShownFor(context: Context, roomId: String, eventId: String): Boolean {
+internal fun fallbackShownFor(context: Context, account: String, roomId: String, eventId: String): Boolean {
     val manager = context.getSystemService(NotificationManager::class.java)
-    val id = roomId.hashCode()
-    return manager.activeNotifications.firstOrNull { it.id == id }
-        ?.notification?.extras?.getString(EXTRA_FALLBACK_FOR) == eventId
+    return activeRoomNotification(manager, account, roomId)
+        ?.extras?.getString(EXTRA_FALLBACK_FOR) == eventId
 }
 
 /// Whether what the shade holds for the room is a count line ("3 new
 /// messages") rather than a message.
-internal fun summaryShownFor(context: Context, roomId: String): Boolean {
+internal fun summaryShownFor(context: Context, account: String, roomId: String): Boolean {
     val manager = context.getSystemService(NotificationManager::class.java)
-    val id = roomId.hashCode()
-    return manager.activeNotifications.firstOrNull { it.id == id }
-        ?.notification?.extras?.getBoolean(EXTRA_SUMMARY) == true
+    return activeRoomNotification(manager, account, roomId)
+        ?.extras?.getBoolean(EXTRA_SUMMARY) == true
 }
 
 /// Put the event's real words where its stand-in is, quietly. A stand-in
@@ -433,6 +529,8 @@ internal fun summaryShownFor(context: Context, roomId: String): Boolean {
 /// message — is left as it is: the message was announced once already.
 internal fun replaceFallback(
     context: Context,
+    account: String,
+    accountLabel: String?,
     roomId: String,
     eventId: String,
     roomName: String,
@@ -443,28 +541,30 @@ internal fun replaceFallback(
     count: Int? = null,
     canReply: Boolean = true,
 ) = synchronized(postLock) {
-    if (!fallbackShownFor(context, roomId, eventId)) return@synchronized
+    if (!fallbackShownFor(context, account, roomId, eventId)) return@synchronized
     postRoomMessage(
-        context, roomId, roomName, isDirect, sender, text, count, timestamp,
+        context, account, accountLabel, roomId, roomName, isDirect, sender, text, count, timestamp,
         update = true, canReply = canReply,
     )
 }
 
 /// Take the event's stand-in down: the event turned out to be nothing to
 /// show. Only the stand-in — a newer message that took its place stays.
-internal fun withdrawFallback(context: Context, roomId: String, eventId: String) = synchronized(postLock) {
-    if (!fallbackShownFor(context, roomId, eventId)) return@synchronized
-    context.getSystemService(NotificationManager::class.java).cancel(roomId.hashCode())
-}
+internal fun withdrawFallback(context: Context, account: String, roomId: String, eventId: String) =
+    synchronized(postLock) {
+        if (!fallbackShownFor(context, account, roomId, eventId)) return@synchronized
+        context.getSystemService(NotificationManager::class.java)
+            .cancel(account, roomNotificationId(roomId))
+    }
 
 /// Bring the room's notification, if the shade still holds it, in line with
 /// the server's count without raising anything: the same message, a new
 /// "more" and badge, and no sound. A notification the user swiped away
 /// stays gone — that is the whole of the complaint this answers.
-internal fun refreshRoomCount(context: Context, roomId: String, count: Int) = synchronized(postLock) {
+internal fun refreshRoomCount(context: Context, account: String, roomId: String, count: Int) = synchronized(postLock) {
     val manager = context.getSystemService(NotificationManager::class.java)
-    val id = roomId.hashCode()
-    val active = manager.activeNotifications.firstOrNull { it.id == id }?.notification
+    val id = roomNotificationId(roomId)
+    val active = activeRoomNotification(manager, account, roomId)
         ?: return@synchronized
     val more = if (active.extras.getBoolean(EXTRA_SUMMARY)) 0 else (count - 1).coerceAtLeast(0)
     if (active.number == count && active.extras.getInt(EXTRA_MORE) == more) return@synchronized
@@ -475,10 +575,44 @@ internal fun refreshRoomCount(context: Context, roomId: String, count: Int) = sy
     // The recovered builder carries the style it was built with; the title
     // is the only part of it the count changes.
     (builder.style as? Notification.MessagingStyle)?.let { style ->
-        val roomName = active.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        style.setConversationTitle(conversationTitle(roomName, !style.isGroupConversation, more))
+        val roomName = active.extras.getString(EXTRA_ROOM_NAME)
+            ?: active.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val label = active.extras.getString(EXTRA_ACCOUNT_LABEL)
+        style.setConversationTitle(conversationTitle(roomName, !style.isGroupConversation, more, label))
     }
-    manager.notify(id, builder.build())
+    manager.notify(account, id, builder.build())
+}
+
+/// The title of a notification that is not in the conversation shape.
+private fun plainTitle(roomName: String, accountLabel: String?): String =
+    if (accountLabel != null) "For $accountLabel · $roomName" else roomName
+
+/// Bring what each notification in the shade calls its account in line
+/// with the accounts there are now, quietly. A second account signing in
+/// gives the first one's notifications their "For …", and the last other
+/// account leaving takes it off again: with one account signed in nothing
+/// says whose a notification is, including the ones already up.
+internal fun relabelRoomNotifications(context: Context, app: CoreApp) = synchronized(postLock) {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    for (shown in manager.activeNotifications) {
+        val account = shown.tag ?: continue
+        val active = shown.notification
+        if (!isMessageChannel(active.channelId)) continue
+        // Only what [postRoomMessage] built; a failed reply has no room
+        // name in its extras and no account in its title.
+        val roomName = active.extras.getString(EXTRA_ROOM_NAME) ?: continue
+        val label = accountLabel(app, account)
+        if (label == active.extras.getString(EXTRA_ACCOUNT_LABEL)) continue
+        val builder = Notification.Builder.recoverBuilder(context, active)
+            .setOnlyAlertOnce(true)
+            .setContentTitle(plainTitle(roomName, label))
+            .addExtras(Bundle().apply { putString(EXTRA_ACCOUNT_LABEL, label) })
+        (builder.style as? Notification.MessagingStyle)?.let { style ->
+            val more = active.extras.getInt(EXTRA_MORE)
+            style.setConversationTitle(conversationTitle(roomName, !style.isGroupConversation, more, label))
+        }
+        manager.notify(account, shown.id, builder.build())
+    }
 }
 
 /// What the shade draws above the message: the room's name in a group
@@ -498,13 +632,26 @@ internal fun refreshRoomCount(context: Context, roomId: String, count: Int) = sy
 /// its badge, and in parentheses: "Dev Chat · 234 more: Bob Fischer" is
 /// what the collapsed line made of the earlier wording, which read as if
 /// 234 people were called Bob Fischer.
-private fun conversationTitle(roomName: String, isDirect: Boolean, more: Int): String? {
+///
+/// With more than one account signed in the title also says whose the
+/// message is, for the same reason the count is here and not in the
+/// subtext: this is the one line every state of the shade draws. It goes
+/// in front, "For Bob Fischer · Dev Chat (4 unread)", because a title
+/// too long for its row loses its end, and the end must not be the only
+/// thing telling two notifications for one room apart. "For", because a
+/// bare name in a messaging notification reads as the sender.
+private fun conversationTitle(roomName: String, isDirect: Boolean, more: Int, accountLabel: String?): String? {
     val unread = if (more >= 99) "99+" else "${more + 1}"
-    return when {
+    val title = when {
         more > 0 && isDirect -> "$unread unread"
         more > 0 -> "$roomName ($unread unread)"
         isDirect -> null
         else -> roomName
+    }
+    return when {
+        accountLabel == null -> title
+        title == null -> "For $accountLabel"
+        else -> "For $accountLabel · $title"
     }
 }
 
@@ -513,15 +660,27 @@ private fun conversationTitle(roomName: String, isDirect: Boolean, more: Int): S
 class MarkReadReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val roomId = intent.getStringExtra("room_id") ?: return
+        // The account the notification was for, which need not be the one
+        // on screen; the room is marked read as that account and the
+        // window stays where it is.
+        val account = intent.getStringExtra("account")
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.cancel(roomId.hashCode())
+        cancelRoomNotification(manager, account, roomId)
         val app = (context.applicationContext as CommuneApplication).state.app
         // The request outlives this callback, which the system allows for
         // a short while once told.
         val result = goAsync()
         thread {
             try {
-                runBlocking { app.markRoomRead(roomId) }
+                runBlocking {
+                    withTimeout(MARK_READ_LIMIT_MS) {
+                        // In a process this tap started, the sessions are
+                        // still restoring, and the request used to be
+                        // dropped for want of one.
+                        awaitAccount(app, account)
+                        markRoomReadAs(app, account, roomId)
+                    }
+                }
             } catch (_: Exception) {
                 // The next sync will still show the room unread, which is
                 // the truth.
@@ -533,7 +692,58 @@ class MarkReadReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION = "io.github.steeb_k.commune.MARK_READ"
+
+        /// Inside the ten seconds or so a broadcast is allowed.
+        private const val MARK_READ_LIMIT_MS = 9_000L
     }
+}
+
+/// Take a room's notification down. One posted before notifications
+/// carried their account has no tag and names none.
+private fun cancelRoomNotification(manager: NotificationManager, account: String?, roomId: String) {
+    if (account == null) manager.cancel(roomNotificationId(roomId))
+    else manager.cancel(account, roomNotificationId(roomId))
+}
+
+/// `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`, which the SDK
+/// documents and does not let an application name.
+private const val FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY = 0x00010000
+
+/// Take down the notification a reply was typed into. Blocks for a
+/// moment; call off the main thread.
+///
+/// From Android 15 the system keeps a notification that was replied from
+/// (`FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`) and does not act on the
+/// application's cancel while the flag is set: on the emulator, API 36,
+/// the notification stayed in the shade after its reply had been sent and
+/// the room marked read. An update from the application clears the flag,
+/// so the notification is posted once more as it is, silently, and
+/// canceled once the system has had time to take that in. The wait is a
+/// fixed one because there is nothing to watch: the list of active
+/// notifications answers with the update while it is still queued, and a
+/// cancel that arrives before it is posted only withdraws it.
+private fun cancelReplied(context: Context, manager: NotificationManager, account: String?, roomId: String) {
+    val id = roomNotificationId(roomId)
+    if (Build.VERSION.SDK_INT >= 35) {
+        manager.activeNotifications.firstOrNull { it.id == id && it.tag == account }
+            ?.notification
+            ?.takeIf { it.flags and FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY != 0 }
+            ?.let {
+                val same = Notification.Builder.recoverBuilder(context, it).setOnlyAlertOnce(true).build()
+                same.flags = same.flags and FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY.inv()
+                manager.notify(account, id, same)
+                Thread.sleep(REPLIED_UPDATE_SETTLE_MS)
+            }
+    }
+    cancelRoomNotification(manager, account, roomId)
+}
+
+/// How long the system is given to post the update [cancelReplied] sends
+/// before the cancel that follows it.
+private const val REPLIED_UPDATE_SETTLE_MS = 600L
+
+private suspend fun markRoomReadAs(app: CoreApp, account: String?, roomId: String) {
+    if (account.isNullOrEmpty()) app.markRoomRead(roomId) else app.markRoomReadAs(account, roomId)
 }
 
 /// The Reply button: what was typed into the notification is sent to the
@@ -547,6 +757,9 @@ class MarkReadReceiver : BroadcastReceiver() {
 class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val roomId = intent.getStringExtra("room_id") ?: return
+        // The reply goes out as the account the notification was for,
+        // whichever one the window is showing.
+        val account = intent.getStringExtra("account")
         val roomName = intent.getStringExtra("room_name") ?: "Commune"
         val text = RemoteInput.getResultsFromIntent(intent)
             ?.getCharSequence(KEY_TEXT)?.toString()?.trim().orEmpty()
@@ -555,7 +768,7 @@ class ReplyReceiver : BroadcastReceiver() {
         if (text.isEmpty()) {
             // Nothing typed is nothing sent, but the shade is still
             // showing its spinner and only a change takes it away.
-            manager.cancel(roomId.hashCode())
+            thread { cancelReplied(appContext, manager, account, roomId) }
             return
         }
         val app = (appContext as CommuneApplication).state.app
@@ -575,20 +788,23 @@ class ReplyReceiver : BroadcastReceiver() {
                     withTimeout(REPLY_LIMIT_MS) {
                         // In a process this tap started, the sessions are
                         // still restoring.
-                        var waited = 0
-                        while (app.sessionUserId() == null && waited++ < 16) delay(500)
-                        app.sendMessage(roomId, text, emptyList(), emptyList())
+                        awaitAccount(app, account)
+                        if (account.isNullOrEmpty()) {
+                            app.sendMessage(roomId, text, emptyList(), emptyList())
+                        } else {
+                            app.sendMessageAs(account, roomId, text)
+                        }
                     }
                 }
-                manager.cancel(roomId.hashCode())
+                cancelReplied(appContext, manager, account, roomId)
                 try {
-                    runBlocking { withTimeout(REPLY_LIMIT_MS) { app.markRoomRead(roomId) } }
+                    runBlocking { withTimeout(REPLY_LIMIT_MS) { markRoomReadAs(app, account, roomId) } }
                 } catch (_: Exception) {
                     // The room stays unread, which is the truth.
                 }
             } catch (failure: Exception) {
                 Log.w("CommuneReply", "Could not send a reply from the notification", failure)
-                postReplyFailed(appContext, roomId, roomName, text)
+                postReplyFailed(appContext, account, roomId, roomName, text)
             } finally {
                 awake?.let { if (it.isHeld) it.release() }
                 finish()
@@ -607,20 +823,22 @@ class ReplyReceiver : BroadcastReceiver() {
 /// Say that a reply typed into a notification did not go, in the place of
 /// the notification it was typed into, with the words so they are not
 /// lost. Tapping it opens the room.
-private fun postReplyFailed(context: Context, roomId: String, roomName: String, text: String) =
+private fun postReplyFailed(context: Context, account: String?, roomId: String, roomName: String, text: String) =
     synchronized(postLock) {
         val manager = context.getSystemService(NotificationManager::class.java)
         createMessageChannels(manager)
-        val id = roomId.hashCode()
+        val id = roomNotificationId(roomId)
         val openApp = PendingIntent.getActivity(
             context,
-            id,
+            requestCode(account.orEmpty(), roomId),
             Intent(context, MainActivity::class.java)
                 .putExtra("room_id", roomId)
+                .putExtra("account", account)
                 .setAction("io.github.steeb_k.commune.OPEN_ROOM"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         manager.notify(
+            account,
             id,
             Notification.Builder(context, MESSAGES_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notify_symbolic)

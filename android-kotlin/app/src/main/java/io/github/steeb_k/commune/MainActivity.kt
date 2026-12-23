@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra("room_id")?.let { state.openRoomById(it) }
+        intent.getStringExtra("room_id")?.let { state.openRoomById(it, intent.getStringExtra("account")) }
         handleRedirect(intent)
         handleMatrixLink(intent)
         handleShare(intent)
@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
             ((intent?.flags ?: 0) and
                 android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (!replayed) {
-            intent?.getStringExtra("room_id")?.let { state.openRoomById(it) }
+            intent?.getStringExtra("room_id")?.let { state.openRoomById(it, intent.getStringExtra("account")) }
             handleRedirect(intent)
             handleMatrixLink(intent)
             handleShare(intent)
