@@ -504,7 +504,7 @@ impl From<oo7::Error> for SecretError {
 impl From<&oo7::Error> for KeyringError {
     fn from(value: &oo7::Error) -> Self {
         match value {
-            oo7::Error::File(error) => error.into(),
+            oo7::Error::File(error) => error.as_ref().into(),
             oo7::Error::DBus(error) => error.into(),
         }
     }
@@ -525,6 +525,7 @@ impl From<&oo7::file::Error> for KeyringError {
             | Error::ChecksumMismatch
             | Error::AlgorithmMismatch(_)
             | Error::IncorrectSecret
+            | Error::InvalidKeyLength { .. }
             | Error::Crypto(_)
             | Error::Utf8(_)
             | Error::PartiallyCorruptedKeyring { .. } => Self::CorruptedFile,

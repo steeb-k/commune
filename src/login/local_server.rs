@@ -160,12 +160,11 @@ fn svg_icon() -> String {
 
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
-    use assert_matches2::assert_matches;
     use gtk::gio;
     use matrix_sdk::utils::local_server::LocalServerResponse;
 
     use super::local_server_landing_page;
-    use crate::config::tests::BUILD_DIR;
+    use crate::{config::tests::BUILD_DIR, test_utils::assert_matches};
 
     #[gtk::test]
     fn generate_local_server_landing_page() {
