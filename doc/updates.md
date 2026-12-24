@@ -558,6 +558,18 @@ pinned `matrix-rust-sdk` are left out and move with it by hand. `check.yml` runs
 on each, but only the nightly builds every platform, so merge early enough
 before a release for a nightly to have run.
 
+Held back on 24 December 2026, and to be looked at again by hand:
+
+* `ashpd` 0.14 and `oo7` 0.7.3, which only compile together. In that pair a
+  missing portal comes back as a plain D-Bus error, where `oo7` looks for
+  `PortalNotFound` before falling back to the Secret Service, so a Flatpak on a
+  desktop without the Secret portal would not find its sessions. The three
+  advisories against zbus 5 that `deny.toml` ignores stay until this moves.
+* `windows` and `windows-core` past 0.62, which `gdk4-win32` does not accept.
+
+`setup-gradle` is told to use its `basic` cache. The default since v6 is a
+proprietary component whose use accepts Gradle's commercial terms.
+
 ## Watching a run
 
 `build-aux/ci/watch-run.sh` blocks until a run finishes and then prints the
