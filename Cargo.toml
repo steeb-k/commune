@@ -280,7 +280,7 @@ windows = { version = "0.62", features = [
 # The `#[implement]` macro that builds the notification activator expands to
 # paths in `windows_core`, so it has to be nameable at the crate root rather
 # than only through `windows::core`.
-windows-core = "0.62"
+windows-core = "0.101"
 
 [dev-dependencies]
 assert_matches2 = "0.1"
