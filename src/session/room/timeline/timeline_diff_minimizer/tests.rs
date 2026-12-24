@@ -7,10 +7,10 @@ use std::{
     rc::Rc,
 };
 
-use assert_matches2::assert_matches;
 use matrix_sdk_ui::eyeball_im::Vector;
 
 use super::*;
+use crate::test_utils::assert_matches;
 
 /// Timeline item store to test `TimelineDiffMinimizer`.
 #[derive(Debug, Clone, Default)]

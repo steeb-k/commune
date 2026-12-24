@@ -42,6 +42,8 @@ mod session;
 mod session_list;
 mod session_view;
 mod system_settings;
+#[cfg(test)]
+mod test_utils;
 mod updates;
 mod user_facing_error;
 mod utils;
