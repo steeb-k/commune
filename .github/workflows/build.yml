@@ -293,7 +293,7 @@ jobs:
       - name: Make sure xvfb-run exists
         run: |
           command -v xvfb-run && exit 0
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             dnf -y install xorg-x11-server-Xvfb && exit 0
             sleep 15
           done

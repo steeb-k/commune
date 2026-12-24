@@ -737,6 +737,14 @@ time, so the retry has never actually fired. The same day an Android-only
 the new `nightly.yml` still run, and that `setup-gradle` accepts the
 wrapper.
 
+**1.rc9 and older never offer 1.rc10.** Their updater compares versions as
+semver does, which reads `rc10` as text and puts it before `rc9`. Found on 24
+December 2026 while 1.rc10 was being prepared. `compare_versions()` reads the
+number as a number from 1.rc10 on, but nothing can change a copy already
+installed: on Windows, macOS and Android, install 1.rc10 from the release page
+once, over the old one, and it updates itself from then on. The Flatpak is not
+affected, because Flatpak does its own updating.
+
 Still unrun or unseen:
 
 * **`publish.yml` has not published anything.** Every publishing step moved

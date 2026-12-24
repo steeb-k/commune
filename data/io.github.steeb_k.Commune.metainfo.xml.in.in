@@ -73,6 +73,73 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc10" type="development" date="2026-12-24">
+      <description>
+        <p>
+          The tenth release candidate is the result of using both applications heavily for
+          several days and fixing what that found. It was run on an Android emulator and on a
+          hidden desktop against a test server, not on a phone. It also moves to a new version
+          of the Matrix library: the first start converts the data kept on the device and can
+          take longer than usual, and an older version of Commune cannot be expected to read
+          that data afterward.
+        </p>
+        <ul>
+          <li>
+            Polls: create them, vote, end them, and see who voted, in rooms and in threads.
+          </li>
+          <li>
+            Tables in a message are drawn as tables.
+          </li>
+          <li>
+            A picture, video or file you save carries the date of its message instead of the
+            date it was downloaded.
+          </li>
+          <li>
+            Going to an old message, from a reply, a link, a search or the pinned list, opens
+            the history around it however far back it is.
+          </li>
+          <li>
+            New private rooms start with end-to-end encryption on.
+          </li>
+          <li>
+            When the server refuses a message, a reaction or an edit, the application says so
+            and why, and a refused reaction or edit no longer holds up the rest of the room.
+          </li>
+          <li>
+            On the desktop, attachments can carry a caption.
+          </li>
+          <li>
+            On the desktop, pasting a long text no longer freezes the window, and neither does
+            leaving a room while its video is loading.
+          </li>
+          <li>
+            On the desktop, moving between rooms with pictures, videos, GIFs or locations uses
+            far less memory and no longer crashes.
+          </li>
+          <li>
+            On Android, every signed-in account notifies, and a notification can be replied to
+            or marked as read without opening the application.
+          </li>
+          <li>
+            On Android, notifications for thread replies and invitations arrive, open the right
+            place, and do not come back once read.
+          </li>
+          <li>
+            On Android, the room list, invitations, room details, members, settings and the
+            picture viewer were rebuilt, and large pictures and videos open at once and show
+            their progress.
+          </li>
+          <li>
+            On Android, a thread can be sent everything a room can: attachments, voice messages,
+            stickers, GIFs and locations.
+          </li>
+          <li>
+            On Windows, macOS and Android, the ninth candidate does not offer this one as an
+            update: install it from the release page once, over the old one.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc9" type="development" date="2026-12-17">
       <description>
         <p>
