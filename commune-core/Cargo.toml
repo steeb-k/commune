@@ -185,7 +185,7 @@ rustls-pemfile = "2"
 
 # Linux-only dependencies.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13.9", default-features = false, features = [
+ashpd = { version = "0.14.3", default-features = false, features = [
     "tokio",
     "tracing",
 ] }
