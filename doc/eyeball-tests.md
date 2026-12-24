@@ -1937,3 +1937,16 @@ written, unless it says otherwise; none of it on a real profile.
 * [ ] **An event drawn twice** was not seen in five restarts with polls,
       votes and messages arriving as the room opened; if it is, the log has
       "The timeline holds events twice" and the room shows one copy.
+
+## A long paragraph in the composer — 23 December 2026
+
+`doc/guardrails.md`, "A long paragraph does not freeze the composer". The
+cause was measured outside the application; the fix was **not seen** in it.
+
+* [ ] Paste 70 KB with no line break: the window answers again at once.
+* [ ] Type in the middle and at the end of a 4000-character paragraph: no
+      stutter.
+* [ ] `@`, `#` and `:` completion still open, filter and insert, including a
+      name with an accent.
+* [ ] A mention between two pieces of text is still sent as a mention, and
+      is still there after leaving the room and coming back.

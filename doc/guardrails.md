@@ -330,6 +330,28 @@ On 23 December 2026, system GTK 4.24.1, the build of this round:
   with no click: they are in the composer. Seen failing first, as above.
 * **An event drawn twice**: not seen, before or after.
 
+## A long paragraph does not freeze the composer
+
+Found on 23 December 2026: 70 KB pasted as one line froze the window for more
+than four minutes. The composer walked its text with
+`GtkTextIter::forward_cursor_position()`, whose cache of cursor positions
+stops working after the first edit of a buffer: GTK clears it when the text
+changed but does not store the new stamp (`_gtk_text_buffer_get_line_log_attrs()`
+in 4.24.1), so it is cleared at every call. Each step then looks at the
+whole paragraph.
+
+Measured on a bare `GtkTextBuffer` that was edited once: 0.3 s for a
+paragraph of 1000 characters, 1.2 s for 2000, 3 s for 4000, against 0.005 s
+or less by `char`. The draft is checked while typing, so this was felt in a
+long message and not only in a paste.
+
+`ComposerParser::next_chunk()` and `is_buffer_empty()` go by `char`. The
+search for a word in `completion_popover.rs` does too, through
+`forward_word_char()` and `backward_word_char()`, which step over combining
+marks so that a decomposed accent does not end the word. All of this is
+upstream's code; keep ours in a rebase, and do not bring a cursor position
+move back into a loop over the composer.
+
 ## Declined, and why
 
 * **Merging the receipt requests** (`send_multiple_receipts`): the read

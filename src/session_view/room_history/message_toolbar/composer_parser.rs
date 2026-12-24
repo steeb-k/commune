@@ -75,7 +75,7 @@ impl<'a> ComposerParser<'a> {
             .and_then(|widget| widget.downcast::<Pill>().ok())
             .and_then(|p| p.source())
         {
-            self.iter.forward_cursor_position();
+            self.iter.forward_char();
 
             return Some(match source.downcast::<EmoticonSource>() {
                 Ok(emoticon) => ComposerChunk::Emoticon(emoticon),
@@ -85,8 +85,15 @@ impl<'a> ComposerParser<'a> {
 
         // This chunk is not a mention. Go forward until the next mention or the
         // end and return the text in between.
+        //
+        // This goes by `char` and not by cursor position. A child anchor is always
+        // a single `char`, and GTK never refreshes the stamp of its cache of
+        // cursor positions (`_gtk_text_buffer_get_line_log_attrs()`, seen in
+        // 4.24.1), so once a buffer was edited every move by cursor position
+        // looks at the whole paragraph again. That is a second for 2000
+        // characters, and a frozen window for a big paste.
         let start = self.iter;
-        while self.iter.forward_cursor_position() && self.iter != self.end {
+        while self.iter.forward_char() && self.iter != self.end {
             if self
                 .iter
                 .child_anchor()

@@ -559,7 +559,7 @@ mod imp {
                     return false;
                 }
 
-                if !iter.forward_cursor_position() {
+                if !iter.forward_char() {
                     // We are at the end and we did not encounter a non-whitespace character, the
                     // buffer is empty.
                     return true;
