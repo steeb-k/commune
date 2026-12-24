@@ -32,8 +32,8 @@ undoing.
 
 It defaults to **on**. In an unencrypted room the homeserver already stored
 the message that carries the link, so asking it about that link tells it
-almost nothing new. That is not true of GIF search, which leaves Matrix
-entirely, which is why that one defaults to off and this one does not.
+almost nothing new. GIF search leaves Matrix entirely and defaults to on too,
+since 24 December 2026, but it sends nothing until the user types a search.
 
 ## Encrypted rooms are not negotiable
 

@@ -1998,3 +1998,11 @@ in the application.**
 * [ ] **A sender's name with a screen reader**: a button for somebody who can
       be mentioned, a disabled one for oneself, and it follows a change of the
       room's permissions while the room is open.
+
+## GIF search on by default — 24 December 2026
+
+`doc/gif-search.md`. The tab was seen in the hidden desktop with a profile that
+never touched the setting.
+
+* [ ] **The sticker picker has a GIFs tab** in a new installation of a release
+      build, and turning off _GIF Search_ in the settings takes it away.

@@ -39,9 +39,9 @@
       <description>Whether the homeserver is told that you are here while this application is syncing. Turning this off does not hide anything already published and has no effect on a homeserver that keeps the Presence module switched off, which most of them do</description>
     </key>
     <key name="gif-search-enabled" type="b">
-      <default>false</default>
+      <default>true</default>
       <summary>Enable GIF search</summary>
-      <description>Whether the GIF search is available in the sticker picker. It is disabled by default because searching sends the search text and the IP address of this device to KLIPY, a third-party service</description>
+      <description>Whether the GIF search is available in the sticker picker. Nothing is sent until the user searches, and searching sends the search text and the IP address of this device to KLIPY, a third-party service</description>
     </key>
     <key name="sessions" type="s">
       <default>'[]'</default>

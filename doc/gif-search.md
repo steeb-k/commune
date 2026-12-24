@@ -124,14 +124,23 @@ With no key in the build there is no GIF tab and no tab row.
 Opened from a thread's composer (third round of 22 December 2026), a GIF
 goes through `send_thread_gif()`: the same download, upload and share report
 as `send_gif()`, sent through the thread's timeline, where the SDK gives a
-sticker event the thread relation. **Never seen**: the debug build has no
-key and so no GIF tab. The sticker half of the same path was seen.
+sticker event the thread relation. **Never seen** from a thread; from a room
+it was, on 24 December 2026, against a stand-in for the service. A debug build
+has no key and so no GIF tab. The sticker half of the thread path was seen.
 
 A search says what it is doing: a ring while the first page loads and under
 the grid while the next one does, "No GIFs found" with the term when nothing
 matched, and "The search did not work" when the request failed —
 `fetchGifPage()` used to swallow the exception and leave the prompt up. The
 keyboard's search key searches.
+
+### The Android results play
+
+`GifCell` decoded a preview with `BitmapFactory`, which returns the first frame
+only, so the results on Android were stills from the day the picker was
+written; reported with 1.rc10. They are decoded with `ImageDecoder` now, and
+Compose draws the drawable and redraws when it asks to. It stops when its cell
+leaves the screen.
 
 ### Nothing is requested until the user searches
 
@@ -142,18 +151,18 @@ for merely opening the sticker picker. Clearing the search box returns to the
 prompt. `klipy::trending` was removed rather than left unused; the endpoint is
 still there if it is ever wanted.
 
-### The feature is opt-in
+### The feature is on, and can be turned off
 
-`gif-search-enabled` in the GSettings schema, `false` by default, with a switch
-in the account settings under "Composer". Until it is turned on, nothing is
-requested from KLIPY. The reason is that a search sends what the user types
+`gif-search-enabled` in the GSettings schema, `true` by default, with a switch
+in the account settings under "Composer". A search sends what the user types
 and the IP address of their device to a party that is not their homeserver and
-not part of Matrix, which is not what anyone expects of a Matrix client.
+not part of Matrix; the switch says so. Opening the tab sends nothing, see
+above.
 
-The cost is discoverability: nobody finds the tab without going to the
-settings first. An in-tab explanation with an "Enable" button would be more
-discoverable and just as honest about the data; it is the obvious next change
-if the switch turns out to be too well hidden.
+It was `false` until 24 December 2026, and 1.rc10 is the last release where it
+is. Nobody found the tab without going to the settings first: after installing
+1.rc10 it was reported as having vanished from the desktop. An installation
+that turned the switch off itself keeps it off. Android never had the switch.
 
 ### A GIF is sent as an `m.sticker`, uploaded to the homeserver
 

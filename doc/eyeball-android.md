@@ -2454,6 +2454,10 @@ accounts are needed for most of it — one an admin of a room, one not.
 * [ ] **The keyboard's search key searches GIFs**, a ring shows while it
       does, a search for nonsense says "No GIFs found" with the term, and
       one made offline says "The search did not work".
+* [ ] **The GIF results move** while they are on screen, and stay inside
+      their cells while the grid scrolls. Seen on the emulator against a
+      stand-in for KLIPY, and a GIF sent from there moved in the room; not
+      with the real service.
 * [ ] **A build without a GIF key has no GIF tab and no tab row.**
 
 ### Search and going to a message
