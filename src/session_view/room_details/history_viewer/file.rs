@@ -2,7 +2,9 @@ use adw::{prelude::*, subclass::prelude::*};
 use gtk::{glib, glib::clone};
 use tracing::error;
 
-use super::{FileRow, HistoryViewerEvent, HistoryViewerEventType, HistoryViewerTimeline};
+use super::{
+    FileRow, HistoryViewerEvent, HistoryViewerEventType, HistoryViewerTimeline, hold_first_event,
+};
 use crate::{
     components::{LoadingRow, MediaSaveJobs},
     prelude::*,
@@ -134,6 +136,7 @@ mod imp {
                 }
             ));
             self.list_view.set_model(Some(&model));
+            hold_first_event(&self.list_view);
 
             let timeline_state_handler = timeline.connect_state_notify(clone!(
                 #[weak(rename_to = imp)]

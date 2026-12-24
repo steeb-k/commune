@@ -168,6 +168,9 @@ fun SessionSetupScreen(state: CommuneState) {
                         ) { Text("Use Recovery Key") }
                     }
                 }
+                // No key was ever made, so there is none to enter: only
+                // "Not Now" below is left.
+                unverified && security.recovery == FfiRecoveryState.DISABLED -> {}
                 unverified -> {
                     Button(
                         onClick = { showKeyEntry = true },

@@ -191,6 +191,8 @@ mod imp {
                 .build();
 
             self.binding.replace(Some(state_binding));
+            self.message_state
+                .set_failure_reason(event.send_failure_reason());
 
             let header_state_handler = event.connect_header_state_notify(clone!(
                 #[weak(rename_to = imp)]
@@ -209,6 +211,11 @@ mod imp {
                     imp.update_content();
                     imp.update_thread_chip();
                     imp.update_shield();
+                    imp.message_state.set_failure_reason(
+                        imp.event
+                            .obj()
+                            .and_then(|event| event.send_failure_reason()),
+                    );
                 }
             ));
 

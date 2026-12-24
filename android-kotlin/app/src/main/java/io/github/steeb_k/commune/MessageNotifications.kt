@@ -220,6 +220,25 @@ private const val EXTRA_SUMMARY = "io.github.steeb_k.commune.SUMMARY"
 private const val EXTRA_ROOM_NAME = "io.github.steeb_k.commune.ROOM_NAME"
 private const val EXTRA_ACCOUNT_LABEL = "io.github.steeb_k.commune.ACCOUNT_LABEL"
 
+/// The ID of the event whose words the notification shows, for
+/// [Notifier] to look again when that event is edited or removed.
+private const val EXTRA_EVENT_ID = "io.github.steeb_k.commune.EVENT_ID"
+
+/// The threads the notification has announced replies in, and the newest
+/// reply of each: two arrays, side by side. A room has one notification and
+/// it shows one message, so the thread of the reply before that one would
+/// be forgotten without them, and Mark as Read would leave it unread. On
+/// the button's intents under the same names.
+private const val EXTRA_THREAD_ROOTS = "io.github.steeb_k.commune.THREAD_ROOTS"
+private const val EXTRA_THREAD_EVENTS = "io.github.steeb_k.commune.THREAD_EVENTS"
+
+/// The threads in the given extras: each root, and the newest reply.
+private fun coveredThreads(extras: Bundle?): Map<String, String> {
+    val roots = extras?.getStringArray(EXTRA_THREAD_ROOTS) ?: return emptyMap()
+    val events = extras.getStringArray(EXTRA_THREAD_EVENTS) ?: return emptyMap()
+    return roots.zip(events).toMap()
+}
+
 /// Posting reads what the shade shows — the room's "more" figure and its
 /// badge — and writes it back changed; two sources on their own threads
 /// take turns, or one would overwrite the other's figure.
@@ -469,7 +488,8 @@ internal fun postRoomMessage(
     quiet: Boolean = false,
     // The thread the message is a reply in, and the message itself, when
     // known: Mark as Read then also reads the thread up to it, which the
-    // room's own receipt does not do.
+    // room's own receipt does not do, and so for the threads of the
+    // messages this one takes the place of.
     threadRoot: String? = null,
     eventId: String? = null,
 ) = synchronized(postLock) {
@@ -486,6 +506,10 @@ internal fun postRoomMessage(
         active != null -> active.extras.getInt(EXTRA_MORE) + 1
         else -> 0
     }
+    val threads = coveredThreads(active?.extras).toMutableMap()
+    if (threadRoot != null && eventId != null) threads[threadRoot] = eventId
+    val threadRoots = threads.keys.toTypedArray()
+    val threadEvents = threads.values.toTypedArray()
     // An update stays on the channel the news arrived on; anything new is
     // quiet exactly when somebody is looking at the application.
     val channel = when {
@@ -527,8 +551,8 @@ internal fun postRoomMessage(
         Intent(context, MarkReadReceiver::class.java)
             .putExtra("room_id", roomId)
             .putExtra("account", account)
-            .putExtra("thread_root", threadRoot)
-            .putExtra("event_id", eventId)
+            .putExtra(EXTRA_THREAD_ROOTS, threadRoots)
+            .putExtra(EXTRA_THREAD_EVENTS, threadEvents)
             .setAction(MarkReadReceiver.ACTION)
             .setData(roomIntentData(account, roomId)),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -554,6 +578,9 @@ internal fun postRoomMessage(
                 putString(EXTRA_ROOM_NAME, roomName)
                 if (accountLabel != null) putString(EXTRA_ACCOUNT_LABEL, accountLabel)
                 if (fallbackFor != null) putString(EXTRA_FALLBACK_FOR, fallbackFor)
+                (eventId ?: fallbackFor)?.let { putString(EXTRA_EVENT_ID, it) }
+                putStringArray(EXTRA_THREAD_ROOTS, threadRoots)
+                putStringArray(EXTRA_THREAD_EVENTS, threadEvents)
             }
         )
         // Message content stays off the lock screen when the user hides
@@ -570,6 +597,8 @@ internal fun postRoomMessage(
                 .putExtra("room_id", roomId)
                 .putExtra("account", account)
                 .putExtra("room_name", roomName)
+                .putExtra(EXTRA_THREAD_ROOTS, threadRoots)
+                .putExtra(EXTRA_THREAD_EVENTS, threadEvents)
                 .setAction(ReplyReceiver.ACTION)
                 .setData(roomIntentData(account, roomId)),
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -642,13 +671,63 @@ internal fun replaceFallback(
     timestamp: Long,
     count: Int? = null,
     canReply: Boolean = true,
+    threadRoot: String? = null,
 ) = synchronized(postLock) {
     if (!fallbackShownFor(context, account, roomId, eventId)) return@synchronized
     postRoomMessage(
         context, account, accountLabel, roomId, roomName, isDirect, sender, text, count, timestamp,
-        update = true, canReply = canReply,
+        update = true, canReply = canReply, threadRoot = threadRoot, eventId = eventId,
     )
 }
+
+/// The event whose words the shade shows for the room, when it is known.
+internal fun shownEvent(context: Context, account: String, roomId: String): String? {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    return activeRoomNotification(manager, account, roomId)?.extras?.getString(EXTRA_EVENT_ID)
+}
+
+/// The event the shade shows was edited: put its new words in, quietly.
+/// Nothing if it shows them already, or something else by now.
+internal fun rewordShown(context: Context, account: String, roomId: String, eventId: String, text: String) =
+    synchronized(postLock) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val active = activeRoomNotification(manager, account, roomId) ?: return@synchronized
+        if (active.extras.getString(EXTRA_EVENT_ID) != eventId) return@synchronized
+        val builder = Notification.Builder.recoverBuilder(context, active).setOnlyAlertOnce(true)
+        val style = builder.style as? Notification.MessagingStyle ?: return@synchronized
+        val old = style.messages.lastOrNull() ?: return@synchronized
+        if (old.text?.toString() == text) return@synchronized
+        style.messages.clear()
+        style.addMessage(Notification.MessagingStyle.Message(text, old.timestamp, old.senderPerson))
+        // The room stands in for the sender under its own ID; see
+        // [postRoomMessage].
+        val sender = old.senderPerson?.takeIf { style.isGroupConversation && it.key != roomId }
+        builder.setContentText(if (sender != null) "${sender.name}: $text" else text)
+        manager.notify(account, roomNotificationId(roomId), builder.build())
+    }
+
+/// The event the shade shows was removed, and the room has other messages
+/// unread: how many is all that is left to say.
+internal fun countInPlaceOf(
+    context: Context,
+    account: String,
+    accountLabel: String?,
+    roomId: String,
+    eventId: String,
+    roomName: String,
+    isDirect: Boolean,
+    count: Int,
+) = synchronized(postLock) {
+    if (shownEvent(context, account, roomId) != eventId) return@synchronized
+    postRoomMessage(
+        context, account, accountLabel, roomId, roomName, isDirect, null, countSentence(count), count,
+        summary = true, update = true,
+    )
+}
+
+/// The line that is only a count.
+internal fun countSentence(count: Int): String =
+    if (count == 1) "1 new message" else "$count new messages"
 
 /// Take the event's stand-in down: the event turned out to be nothing to
 /// show. Only the stand-in — a newer message that took its place stays.
@@ -668,12 +747,15 @@ internal fun refreshRoomCount(context: Context, account: String, roomId: String,
     val id = roomNotificationId(roomId)
     val active = activeRoomNotification(manager, account, roomId)
         ?: return@synchronized
-    val more = if (active.extras.getBoolean(EXTRA_SUMMARY)) 0 else (count - 1).coerceAtLeast(0)
+    val summary = active.extras.getBoolean(EXTRA_SUMMARY)
+    val more = if (summary) 0 else (count - 1).coerceAtLeast(0)
     if (active.number == count && active.extras.getInt(EXTRA_MORE) == more) return@synchronized
     val builder = Notification.Builder.recoverBuilder(context, active)
         .setNumber(count)
         .setOnlyAlertOnce(true)
         .addExtras(Bundle().apply { putInt(EXTRA_MORE, more) })
+    // There the count is the line itself.
+    if (summary) builder.setContentText(countSentence(count))
     // The recovered builder carries the style it was built with; the title
     // is the only part of it the count changes.
     (builder.style as? Notification.MessagingStyle)?.let { style ->
@@ -781,14 +863,7 @@ class MarkReadReceiver : BroadcastReceiver() {
                         // dropped for want of one.
                         awaitAccount(app, account)
                         markRoomReadAs(app, account, roomId)
-                        // A reply in a thread: the room's receipt is for
-                        // the room's own timeline, and the thread keeps
-                        // its count until a receipt names it.
-                        val threadRoot = intent.getStringExtra("thread_root")
-                        val eventId = intent.getStringExtra("event_id")
-                        if (!account.isNullOrEmpty() && threadRoot != null && eventId != null) {
-                            app.markThreadReadAs(account, roomId, threadRoot, eventId)
-                        }
+                        markThreadsReadAs(app, account, roomId, coveredThreads(intent.extras))
                     }
                 }
             } catch (failure: Exception) {
@@ -857,6 +932,28 @@ private suspend fun markRoomReadAs(app: CoreApp, account: String?, roomId: Strin
     if (account.isNullOrEmpty()) app.markRoomRead(roomId) else app.markRoomReadAs(account, roomId)
 }
 
+/// Mark each of the given threads as read up to its given reply. The room's
+/// receipt is for the room's own timeline, and a thread keeps its count
+/// until a receipt names it.
+private suspend fun markThreadsReadAs(
+    app: CoreApp,
+    account: String?,
+    roomId: String,
+    threads: Map<String, String>,
+) {
+    if (account.isNullOrEmpty()) return
+    for ((root, eventId) in threads) {
+        try {
+            app.markThreadReadAs(account, roomId, root, eventId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // One that is refused does not keep the others unread.
+            Log.w("CommuneNotify", "Could not mark a thread read from its notification", failure)
+        }
+    }
+}
+
 /// The Reply button: what was typed into the notification is sent to the
 /// room as a message, the room is marked read — answering it is reading it
 /// — and the notification comes down, all without the application coming
@@ -909,7 +1006,12 @@ class ReplyReceiver : BroadcastReceiver() {
                 }
                 cancelReplied(appContext, manager, account, roomId)
                 try {
-                    runBlocking { withTimeout(REPLY_LIMIT_MS) { markRoomReadAs(app, account, roomId) } }
+                    runBlocking {
+                        withTimeout(REPLY_LIMIT_MS) {
+                            markRoomReadAs(app, account, roomId)
+                            markThreadsReadAs(app, account, roomId, coveredThreads(intent.extras))
+                        }
+                    }
                 } catch (_: Exception) {
                     // The room stays unread, which is the truth.
                 }

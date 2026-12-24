@@ -263,6 +263,7 @@ arrive, and the first version of this fix put the focus on the room's title
 instead — where a space typed next opened Room Details. It puts the focus on
 the page, then tries the composer every tenth of a second for three seconds,
 and gives up at once if the focus has moved from where it put it.
+`CreateDirectChatDialog` does the same since the third pass, below.
 
 ### One map renderer, not one for each map
 
@@ -352,6 +353,79 @@ marks so that a decomposed accent does not end the word. All of this is
 upstream's code; keep ours in a rebase, and do not bring a cursor position
 move back into a loop over the composer.
 
+A second GTK bug showed up behind the first: after a paste longer than the
+entry, the box grew but showed two lines at its top and nothing below. The
+text view does not take over its new height while it is still scrolling to the
+cursor. `settle_entry_height()` in `message_toolbar/mod.rs` asks for a new
+allocation on each frame until it has, about a fifth of a second.
+Reproduced in a bare `GtkSourceView`, nine pastes of nine, and gone in nine of
+nine with the same loop.
+
+Seen in the application on 23 December 2026, in the hidden rig: 20 KB pasted
+in 1.8 s where it took 109 s, 70 KB in 3.9 s, and a key typed into 5 KB in
+0.7 s where it took 3.7 s or more, all counting the test tool's own 0.7 s.
+
+## From the third desktop pass — 23 December 2026
+
+Found in the hidden rig. The fixes compile, what can be computed is tested,
+and the causes in GTK were checked on a bare list view; **none was seen in the
+application**.
+
+### Media rows are filled when the media arrive a few at a time
+
+`VisualMediaRowModel` rebuilt its rows from the one a change falls in. Events
+are inserted between the last media and the loading item, so that was the
+loading item's row, and a partial row above it was never completed. An
+encrypted room is loaded twenty events at a time whatever they are, so the
+batches hold a few media each, and the Media page showed rows of 5, 1, 3 and
+2. The computation is in `visual_media_row_model/layout.rs` now, without GTK
+objects, and its tests make many small changes and compare each result with
+the rows made in one go.
+
+### The Files and Audio pages open at the newest
+
+A `GtkListView` holds on to the item it is scrolled to, and the first item was
+the loading row: everything inserted before it was pushed out of the top. The
+Media page scrolls back after every batch until its first load is over.
+`hold_first_event()`, in `history_viewer/mod.rs`, does it once for the other
+two, when the first event is inserted, so that the list holds that one and
+somebody who scrolls during a long load is left alone.
+
+### Lists on the Media page are white on black
+
+libadwaita sets the text color of every `listview` to a view's, which is black
+in the light style, over the white the page asks for. The list inherits its
+color now, so the date headings can be read.
+
+### One pixel from the bottom is the bottom
+
+`GtkListView` turns its position into whole pixels at each allocation and can
+lose one just after we scrolled to the end. The rounding only goes wrong when
+there is little to scroll, up to about a screen or two, which is why it was a
+short thread that showed it. `is_at_bottom()` wanted an exact
+match, so the history stopped following its newest message and one's own reply
+in a thread stayed below the composer. It accepts two pixels
+(`BOTTOM_TOLERANCE`), which is less than any scroll made on purpose.
+
+### New Direct Chat
+
+A chat that was just made takes the keyboard, the way a new room does. Escape
+closes the dialog from its search entry, which handles that key itself and
+said so with `stop-search`, to nobody.
+
+### The role of a sender's name does not change
+
+GTK refuses a new accessible role once a screen reader has seen a widget, and
+logs a critical. `MessageSenderName` switched between button and label when
+the permissions changed. It is always a button now, disabled when the sender
+cannot be mentioned.
+
+`gtk_at_context_set_accessible_role: assertion '!self->realized' failed` is
+another matter, and is **not fixed**. `gtk_widget_set_accessible_role()` checks
+first, so our calls cannot reach that assertion; what is left is
+`gtk_widget_root()`, for a widget whose context a reader realized before the
+widget was in a window. Which widgets those are is not known.
+
 ## Declined, and why
 
 * **Merging the receipt requests** (`send_multiple_receipts`): the read
@@ -364,6 +438,11 @@ move back into a loop over the composer.
   whole rather than shipped as a stub.
 
 ## Rebase guide
+
+The third pass touched `VisualMediaRowModel` (ours), one line after
+`set_model()` in the history viewers `file.rs` and `audio.rs`, `is_at_bottom()`
+in `room_history/mod.rs`, the end of `create_direct_chat()`, and
+`update_activatable()` in `sender_name.rs`; the last four are upstream's code.
 
 The pass of 23 December moved the making of the map renderer out of
 `LocationViewer::constructed()` into `map_renderer()`; upstream builds it in

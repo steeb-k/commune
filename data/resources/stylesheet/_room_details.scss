@@ -26,6 +26,9 @@ visual-media-history-viewer {
 
   listview {
     background: none;
+    // libadwaita gives lists the text color of a view, which is black in the
+    // light style.
+    color: inherit;
     padding: 2px;
 
     > row {

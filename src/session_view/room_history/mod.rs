@@ -1323,7 +1323,7 @@ mod imp {
                 .listview
                 .vadjustment()
                 .expect("GtkListView has a vadjustment");
-            (adj.value() + adj.page_size() - adj.upper()).abs() < 0.0001
+            is_scrolled_to_bottom(adj.value(), adj.page_size(), adj.upper())
         }
 
         /// Update the visibility of the scroll button.
@@ -2458,6 +2458,14 @@ mod imp {
             dialog.present(Some(&*self.obj()));
         }
 
+        /// Try the messages of this room that failed to send again.
+        #[template_callback]
+        async fn retry_failed_sends(&self) {
+            if let Some(room) = self.room() {
+                room.core().retry_failed_sends().await;
+            }
+        }
+
         /// View the list of pending knock requests.
         ///
         /// Viewing them is reviewing them: every request the banner counted
@@ -2667,4 +2675,44 @@ fn is_openable_admin_contact(admin_contact: impl AsRef<str>) -> bool {
         scheme.to_ascii_lowercase().as_str(),
         "mailto" | "http" | "https" | "tel" | "sms" | "xmpp" | "matrix"
     )
+}
+
+/// How far from its end a history can be and still be at the bottom, in
+/// pixels.
+///
+/// `GtkListView` keeps its position as a fraction of its height and turns it
+/// back into whole pixels every time it is allocated, which can lose one right
+/// after we scrolled to the very end. This is less than any scroll that
+/// somebody would notice, so a view that was moved up on purpose is past it.
+const BOTTOM_TOLERANCE: f64 = 2.0;
+
+/// Whether a scrolled view with the given adjustment values presents the end of
+/// its content.
+fn is_scrolled_to_bottom(value: f64, page_size: f64, upper: f64) -> bool {
+    upper - (value + page_size) <= BOTTOM_TOLERANCE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_scrolled_to_bottom;
+
+    #[test]
+    fn a_rounded_position_is_at_the_bottom() {
+        assert!(is_scrolled_to_bottom(1170.0, 830.0, 2000.0));
+        // One pixel short, which is what a list view can settle on.
+        assert!(is_scrolled_to_bottom(1169.0, 830.0, 2000.0));
+        // Content that does not fill the view.
+        assert!(is_scrolled_to_bottom(0.0, 830.0, 830.0));
+        assert!(is_scrolled_to_bottom(0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_view_that_was_scrolled_up_is_not_at_the_bottom() {
+        assert!(!is_scrolled_to_bottom(1167.0, 830.0, 2000.0));
+        // One line of text.
+        assert!(!is_scrolled_to_bottom(1150.0, 830.0, 2000.0));
+        assert!(!is_scrolled_to_bottom(0.0, 830.0, 2000.0));
+        // A message arrived below what is on screen.
+        assert!(!is_scrolled_to_bottom(1170.0, 830.0, 2040.0));
+    }
 }

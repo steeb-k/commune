@@ -52,6 +52,8 @@ pub struct PushedNotification {
     /// When the event was sent, in milliseconds since the Unix epoch;
     /// zero for an invite, which carries no timestamp.
     pub timestamp: u64,
+    /// The root of the thread the event is a reply in, if it is.
+    pub thread_root: Option<String>,
 }
 
 /// Why a pushed event could not be looked at, as opposed to looked at and
@@ -210,6 +212,7 @@ pub async fn fetch_pushed_event(
         is_direct: item.is_direct_message_room,
         body,
         timestamp,
+        thread_root: item.thread_id.map(|root| root.to_string()),
     }))
 }
 

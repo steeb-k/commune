@@ -1,6 +1,9 @@
 use adw::{prelude::*, subclass::prelude::*};
+use commune_core::session::{RefusedAction, RefusedSend, SendFailureReason};
+use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use ruma::{OwnedEventId, OwnedUserId, RoomId, RoomOrAliasId};
+use tokio::sync::broadcast::error::RecvError;
 use tracing::{error, warn};
 
 // The call view is WebRTC over GStreamer, absent on Android; see
@@ -73,6 +76,8 @@ mod imp {
         /// The current session.
         #[property(get, set = Self::set_session, explicit_notify, nullable)]
         session: glib::WeakRef<Session>,
+        /// The task showing what was refused in this session.
+        refused_sends_handle: RefCell<Option<glib::JoinHandle<()>>>,
         window_active_handler_id: RefCell<Option<glib::SignalHandlerId>>,
         /// The window of the call that is happening, if it is still open.
         #[cfg(not(target_os = "android"))]
@@ -307,6 +312,10 @@ mod imp {
         }
 
         fn dispose(&self) {
+            if let Some(handle) = self.refused_sends_handle.take() {
+                handle.abort();
+            }
+
             if let Some(handler_id) = self.window_active_handler_id.take()
                 && let Some(window) = self.parent_window()
             {
@@ -332,7 +341,78 @@ mod imp {
                 self.watch_calls(session);
             }
 
+            if let Some(handle) = self.refused_sends_handle.take() {
+                handle.abort();
+            }
+            if let Some(session) = session {
+                self.watch_refused_sends(session);
+            }
+
             self.obj().notify_session();
+        }
+
+        /// Say so when a reaction, an edit or the like is refused and undone,
+        /// since nothing in the timeline does.
+        fn watch_refused_sends(&self, session: &Session) {
+            let mut receiver = session.core().subscribe_refused_sends();
+
+            let handle = spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    loop {
+                        match receiver.recv().await {
+                            Ok(refused) => imp.show_refused_send(refused),
+                            Err(RecvError::Lagged(_)) => {}
+                            Err(RecvError::Closed) => break,
+                        }
+                    }
+                }
+            ));
+            self.refused_sends_handle.replace(Some(handle));
+        }
+
+        /// Show a toast about the given refused request.
+        fn show_refused_send(&self, refused: RefusedSend) {
+            let message = match (refused.action, refused.reason) {
+                (RefusedAction::Reaction, SendFailureReason::NotAllowed) => {
+                    gettext("You do not have permission to react in this room")
+                }
+                (RefusedAction::Reaction, _) => gettext("Your reaction was not sent"),
+                (RefusedAction::Edit, SendFailureReason::NotAllowed) => {
+                    gettext("Your edit was not saved: you do not have permission")
+                }
+                (RefusedAction::Edit, SendFailureReason::TooLarge) => {
+                    gettext("Your edit was not saved: the message is too long")
+                }
+                (RefusedAction::Edit, _) => gettext("Your edit was not saved"),
+                (RefusedAction::Removal, _) => gettext("Could not remove message"),
+                (RefusedAction::Poll, SendFailureReason::NotAllowed) => {
+                    gettext("You do not have permission to answer polls in this room")
+                }
+                (RefusedAction::Poll, _) => gettext("Your poll answer was not sent"),
+                (RefusedAction::Other, _) => gettext("Something you did was not sent"),
+            };
+
+            let toast = adw::Toast::new(&message);
+            // Not behind another toast: by then it is unclear what it is about.
+            toast.set_priority(adw::ToastPriority::High);
+            if let Some(text) = refused.text {
+                // The words would otherwise be gone with the edit.
+                toast.set_timeout(0);
+                toast.set_button_label(Some(&gettext("Copy Text")));
+                toast.connect_button_clicked(clone!(
+                    #[weak(rename_to = obj)]
+                    self.obj(),
+                    move |_| {
+                        obj.clipboard().set_text(&text);
+                    }
+                ));
+            }
+
+            if let Some(window) = self.parent_window() {
+                window.add_toast(toast);
+            }
         }
 
         /// Open a window for a call as soon as there is one.

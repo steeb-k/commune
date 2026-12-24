@@ -690,8 +690,14 @@ internal interface UniffiCallbackInterfaceMediaProgressListenerMethod0 : com.sun
 internal interface UniffiCallbackInterfaceMemberListListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`members`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceRefusedSendListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`refused`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceRoomListListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`rooms`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceRoomSendListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`canSendMessage`: Byte,`isBlocked`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceTimelineListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`items`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
@@ -827,6 +833,25 @@ internal open class UniffiVTableCallbackInterfaceMemberListListener(
     }
 
 }
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onRefused")
+internal open class UniffiVTableCallbackInterfaceRefusedSendListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onRefused`: UniffiCallbackInterfaceRefusedSendListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onRefused`: UniffiCallbackInterfaceRefusedSendListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceRefusedSendListener(`uniffiFree`,`uniffiClone`,`onRefused`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceRefusedSendListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onRefused` = other.`onRefused`
+    }
+
+}
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "onUpdate")
 internal open class UniffiVTableCallbackInterfaceRoomListListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -840,6 +865,25 @@ internal open class UniffiVTableCallbackInterfaceRoomListListener(
     ): UniffiVTableCallbackInterfaceRoomListListener(`uniffiFree`,`uniffiClone`,`onUpdate`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceRoomListListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onUpdate` = other.`onUpdate`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onUpdate")
+internal open class UniffiVTableCallbackInterfaceRoomSendListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onUpdate`: UniffiCallbackInterfaceRoomSendListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onUpdate`: UniffiCallbackInterfaceRoomSendListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceRoomSendListener(`uniffiFree`,`uniffiClone`,`onUpdate`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceRoomSendListener) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `onUpdate` = other.`onUpdate`
@@ -1036,6 +1080,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_room_send_listener(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_thread_listener(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener(
@@ -1152,6 +1198,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_logout(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_mark_room_and_threads_read(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read_as(
@@ -1171,6 +1219,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_commune_core_checksum_method_coreapp_my_image_packs(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_notification_keywords(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_notified_event_state(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_oauth_login_url(
     ): Int
@@ -1376,6 +1426,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_refused_send_listener(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_room_address(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_room_avatar(
@@ -1391,6 +1443,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_commune_core_checksum_method_coreapp_set_room_notification_mode(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_room_permissions_matrix(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_send_listener(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_room_server_acl(
     ): Int
@@ -1444,7 +1498,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_memberlistlistener_on_update(
     ): Int
+    external fun uniffi_commune_core_checksum_method_refusedsendlistener_on_refused(
+    ): Int
     external fun uniffi_commune_core_checksum_method_roomlistlistener_on_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_roomsendlistener_on_update(
     ): Int
     external fun uniffi_commune_core_checksum_method_timelinelistener_on_update(
     ): Int
@@ -1483,7 +1541,9 @@ internal object UniffiLib {
         uniffiCallbackInterfaceConnectionListener.register(this)
         uniffiCallbackInterfaceMediaProgressListener.register(this)
         uniffiCallbackInterfaceMemberListListener.register(this)
+        uniffiCallbackInterfaceRefusedSendListener.register(this)
         uniffiCallbackInterfaceRoomListListener.register(this)
+        uniffiCallbackInterfaceRoomSendListener.register(this)
         uniffiCallbackInterfaceTimelineListener.register(this)
         uniffiCallbackInterfaceTypingListener.register(this)
         uniffiCallbackInterfaceUpdateProgressListener.register(this)
@@ -1563,6 +1623,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_clear_member_list_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_clear_pinned_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_clear_room_send_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_clear_thread_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1680,6 +1742,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_logout(`ptr`: Long,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_mark_room_and_threads_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_commune_core_fn_method_coreapp_mark_room_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_mark_room_read_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,
@@ -1699,6 +1763,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_my_image_packs(`ptr`: Long,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_notification_keywords(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_notified_event_state(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_oauth_login_url(`ptr`: Long,
     ): Long
@@ -1904,6 +1970,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_set_push_gateway_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`gatewayUrl`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_refused_send_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_room_address(`ptr`: Long,`roomId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_set_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`width`: RustBuffer.ByValue,`height`: RustBuffer.ByValue,
@@ -1920,6 +1988,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_set_room_permissions_matrix(`ptr`: Long,`roomId`: RustBuffer.ByValue,`matrix`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_send_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_room_server_acl(`ptr`: Long,`roomId`: RustBuffer.ByValue,`allow`: RustBuffer.ByValue,`deny`: RustBuffer.ByValue,`allowIpLiterals`: Byte,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_set_share_presence(`ptr`: Long,`share`: Byte,
@@ -1984,6 +2054,14 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_commune_core_fn_method_memberlistlistener_on_update(`ptr`: Long,`members`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_commune_core_fn_clone_refusedsendlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_refusedsendlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_refusedsendlistener(`vtable`: UniffiVTableCallbackInterfaceRefusedSendListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_refusedsendlistener_on_refused(`ptr`: Long,`refused`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_commune_core_fn_clone_roomlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_commune_core_fn_free_roomlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1991,6 +2069,14 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_init_callback_vtable_roomlistlistener(`vtable`: UniffiVTableCallbackInterfaceRoomListListener,
     ): Unit
     external fun uniffi_commune_core_fn_method_roomlistlistener_on_update(`ptr`: Long,`rooms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_roomsendlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_roomsendlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_roomsendlistener(`vtable`: UniffiVTableCallbackInterfaceRoomSendListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_roomsendlistener_on_update(`ptr`: Long,`canSendMessage`: Byte,`isBlocked`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_clone_timelinelistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
@@ -2301,6 +2387,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener() and 0xFFFF) != 17449) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_room_send_listener() and 0xFFFF) != 16254) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_thread_listener() and 0xFFFF) != 14879) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2475,6 +2564,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_logout() and 0xFFFF) != 6099) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_mark_room_and_threads_read() and 0xFFFF) != 50708) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_mark_room_read() and 0xFFFF) != 35982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2503,6 +2595,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_notification_keywords() and 0xFFFF) != 32346) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_notified_event_state() and 0xFFFF) != 46809) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_oauth_login_url() and 0xFFFF) != 32485) {
@@ -2811,6 +2906,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as() and 0xFFFF) != 53368) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_refused_send_listener() and 0xFFFF) != 49477) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_address() and 0xFFFF) != 27361) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2833,6 +2931,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_permissions_matrix() and 0xFFFF) != 54094) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_send_listener() and 0xFFFF) != 46517) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_server_acl() and 0xFFFF) != 28402) {
@@ -2913,7 +3014,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_memberlistlistener_on_update() and 0xFFFF) != 50899) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_refusedsendlistener_on_refused() and 0xFFFF) != 9333) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_roomlistlistener_on_update() and 0xFFFF) != 57878) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_roomsendlistener_on_update() and 0xFFFF) != 39655) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_timelinelistener_on_update() and 0xFFFF) != 24581) {
@@ -4840,6 +4947,11 @@ public interface CoreAppInterface {
     fun `clearPinnedListener`()
     
     /**
+     * Stop feeding the room's send listener.
+     */
+    fun `clearRoomSendListener`()
+    
+    /**
      * Stop pushing thread updates.
      */
     fun `clearThreadListener`()
@@ -5269,6 +5381,13 @@ public interface CoreAppInterface {
     suspend fun `logout`()
     
     /**
+     * Mark the given room as read together with its threads: the room
+     * list's Mark as Read, which is about everything the room's badge
+     * counts. Opening a room is not this; see [`Self::mark_room_read()`].
+     */
+    suspend fun `markRoomAndThreadsRead`(`roomId`: kotlin.String)
+    
+    /**
      * Mark the given room as read, sending a read receipt and moving the
      * fully-read marker to the end of its timeline, as the application's
      * room history does when the newest message is looked at.
@@ -5347,6 +5466,13 @@ public interface CoreAppInterface {
      * enabled keyword push rules.
      */
     suspend fun `notificationKeywords`(): List<kotlin.String>
+    
+    /**
+     * What became of an event the given account was notified of, for the
+     * embedder to keep a notification that is still showing it honest.
+     * Read from the device; asks the homeserver nothing.
+     */
+    suspend fun `notifiedEventState`(`userId`: kotlin.String, `roomId`: kotlin.String, `eventId`: kotlin.String): FfiNotifiedEvent
     
     /**
      * The OAuth 2.0 authorization URL to open in the browser, with the
@@ -6066,6 +6192,13 @@ public interface CoreAppInterface {
     suspend fun `setPushGatewayAs`(`userId`: kotlin.String, `gatewayUrl`: kotlin.String, `pushkey`: kotlin.String)
     
     /**
+     * Tell the listener about the requests of the active session that are
+     * refused from now on. Replaces any previous listener; like the
+     * connection listener, it is set again when the account changes.
+     */
+    fun `setRefusedSendListener`(`listener`: RefusedSendListener)
+    
+    /**
      * Change one aspect of the room's addresses. The canonical-alias
      * event is read, mutated exactly as the application's aliases model
      * does, and sent back whole; registering and unregistering local
@@ -6120,6 +6253,12 @@ public interface CoreAppInterface {
      * levels are carried over untouched.
      */
     suspend fun `setRoomPermissionsMatrix`(`roomId`: kotlin.String, `matrix`: FfiPowerLevelsMatrix)
+    
+    /**
+     * Tell the listener whether messages can be sent in the given room,
+     * now and on every change. Replaces any previous listener.
+     */
+    fun `setRoomSendListener`(`roomId`: kotlin.String, `listener`: RoomSendListener)
     
     /**
      * Replace the room's server ACL.
@@ -6765,6 +6904,21 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_clear_pinned_listener(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Stop feeding the room's send listener.
+     */override fun `clearRoomSendListener`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_clear_room_send_listener(
         it,
         _status)
 }
@@ -8358,6 +8512,33 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Mark the given room as read together with its threads: the room
+     * list's Mark as Read, which is about everything the room's badge
+     * counts. Opening a room is not this; see [`Self::mark_room_read()`].
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `markRoomAndThreadsRead`(`roomId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_room_and_threads_read(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`roomId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
      * Mark the given room as read, sending a read receipt and moving the
      * fully-read marker to the end of its timeline, as the application's
      * room history does when the newest message is looked at.
@@ -8632,6 +8813,34 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceString.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
+     * What became of an event the given account was notified of, for the
+     * embedder to keep a notification that is still showing it honest.
+     * Read from the device; asks the homeserver nothing.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `notifiedEventState`(`userId`: kotlin.String, `roomId`: kotlin.String, `eventId`: kotlin.String) : FfiNotifiedEvent {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_notified_event_state(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiNotifiedEvent.lift(it) },
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
     )
@@ -11383,6 +11592,24 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Tell the listener about the requests of the active session that are
+     * refused from now on. Replaces any previous listener; like the
+     * connection listener, it is set again when the account changes.
+     */override fun `setRefusedSendListener`(`listener`: RefusedSendListener)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_set_refused_send_listener(
+        it,
+        
+        FfiConverterTypeRefusedSendListener.lower(`listener`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Change one aspect of the room's addresses. The canonical-alias
      * event is read, mutated exactly as the application's aliases model
      * does, and sent back whole; registering and unregistering local
@@ -11606,6 +11833,25 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         CoreException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * Tell the listener whether messages can be sent in the given room,
+     * now and on every change. Replaces any previous listener.
+     */
+    @Throws(CoreException::class)override fun `setRoomSendListener`(`roomId`: kotlin.String, `listener`: RoomSendListener)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_send_listener(
+        it,
+        
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeRoomSendListener.lower(`listener`),_status)
+}
+    }
+    
+    
 
     
     /**
@@ -12994,6 +13240,329 @@ public object FfiConverterTypeMemberListListener: FfiConverter<MemberListListene
 
 
 /**
+ * Something on the foreign side that wants to know what was refused.
+ */
+public interface RefusedSendListener {
+    
+    /**
+     * The given request was refused and undone.
+     */
+    fun `onRefused`(`refused`: FfiRefusedSend)
+    
+    companion object
+}
+
+/**
+ * Something on the foreign side that wants to know what was refused.
+ */
+open class RefusedSendListenerImpl: Disposable, AutoCloseable, RefusedSendListener
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_commune_core_fn_free_refusedsendlistener(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_commune_core_fn_clone_refusedsendlistener(handle, status)
+        }
+    }
+
+    
+    /**
+     * The given request was refused and undone.
+     */override fun `onRefused`(`refused`: FfiRefusedSend)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_refusedsendlistener_on_refused(
+        it,
+        
+        FfiConverterTypeFfiRefusedSend.lower(`refused`),_status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceRefusedSendListener {
+    internal object `onRefused`: UniffiCallbackInterfaceRefusedSendListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`refused`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeRefusedSendListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onRefused`(
+                    FfiConverterTypeFfiRefusedSend.lift(`refused`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeRefusedSendListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeRefusedSendListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceRefusedSendListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onRefused`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_commune_core_fn_init_callback_vtable_refusedsendlistener(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRefusedSendListener: FfiConverter<RefusedSendListener, Long> {
+    internal val handleMap = UniffiHandleMap<RefusedSendListener>()
+
+    override fun lower(value: RefusedSendListener): Long {
+        if (value is RefusedSendListenerImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): RefusedSendListener {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return RefusedSendListenerImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): RefusedSendListener {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: RefusedSendListener) = 8UL
+
+    override fun write(value: RefusedSendListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
  * Something on the foreign side that wants to know when the room list
  * changes.
  */
@@ -13218,6 +13787,335 @@ public object FfiConverterTypeRoomListListener: FfiConverter<RoomListListener, L
     override fun allocationSize(value: RoomListListener) = 8UL
 
     override fun write(value: RoomListListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Something on the foreign side that wants to know whether messages can
+ * be sent in a room.
+ */
+public interface RoomSendListener {
+    
+    /**
+     * Whether our own member may send messages, and whether a message that
+     * failed holds back the ones after it.
+     */
+    fun `onUpdate`(`canSendMessage`: kotlin.Boolean, `isBlocked`: kotlin.Boolean)
+    
+    companion object
+}
+
+/**
+ * Something on the foreign side that wants to know whether messages can
+ * be sent in a room.
+ */
+open class RoomSendListenerImpl: Disposable, AutoCloseable, RoomSendListener
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_commune_core_fn_free_roomsendlistener(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_commune_core_fn_clone_roomsendlistener(handle, status)
+        }
+    }
+
+    
+    /**
+     * Whether our own member may send messages, and whether a message that
+     * failed holds back the ones after it.
+     */override fun `onUpdate`(`canSendMessage`: kotlin.Boolean, `isBlocked`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_roomsendlistener_on_update(
+        it,
+        
+        FfiConverterBoolean.lower(`canSendMessage`),
+        FfiConverterBoolean.lower(`isBlocked`),_status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceRoomSendListener {
+    internal object `onUpdate`: UniffiCallbackInterfaceRoomSendListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`canSendMessage`: Byte,`isBlocked`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeRoomSendListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onUpdate`(
+                    FfiConverterBoolean.lift(`canSendMessage`),
+                    FfiConverterBoolean.lift(`isBlocked`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeRoomSendListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeRoomSendListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceRoomSendListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onUpdate`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_commune_core_fn_init_callback_vtable_roomsendlistener(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRoomSendListener: FfiConverter<RoomSendListener, Long> {
+    internal val handleMap = UniffiHandleMap<RoomSendListener>()
+
+    override fun lower(value: RoomSendListener): Long {
+        if (value is RoomSendListenerImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): RoomSendListener {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return RoomSendListenerImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): RoomSendListener {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: RoomSendListener) = 8UL
+
+    override fun write(value: RoomSendListener, buf: ByteBuffer) {
         buf.putLong(lower(value))
     }
 }
@@ -16646,6 +17544,11 @@ data class FfiPushedNotification (
      * zero for an invite.
      */
     var `timestamp`: kotlin.ULong
+    , 
+    /**
+     * The root of the thread the event is a reply in, if it is.
+     */
+    var `threadRoot`: kotlin.String?
     
 ){
     
@@ -16670,6 +17573,7 @@ public object FfiConverterTypeFfiPushedNotification: FfiConverterRustBuffer<FfiP
             FfiConverterBoolean.read(buf),
             FfiConverterTypeFfiNotificationBody.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -16681,7 +17585,8 @@ public object FfiConverterTypeFfiPushedNotification: FfiConverterRustBuffer<FfiP
             FfiConverterBoolean.allocationSize(value.`isOwn`) +
             FfiConverterBoolean.allocationSize(value.`isDirect`) +
             FfiConverterTypeFfiNotificationBody.allocationSize(value.`body`) +
-            FfiConverterULong.allocationSize(value.`timestamp`)
+            FfiConverterULong.allocationSize(value.`timestamp`) +
+            FfiConverterOptionalString.allocationSize(value.`threadRoot`)
     )
 
     override fun write(value: FfiPushedNotification, buf: ByteBuffer) {
@@ -16693,6 +17598,7 @@ public object FfiConverterTypeFfiPushedNotification: FfiConverterRustBuffer<FfiP
             FfiConverterBoolean.write(value.`isDirect`, buf)
             FfiConverterTypeFfiNotificationBody.write(value.`body`, buf)
             FfiConverterULong.write(value.`timestamp`, buf)
+            FfiConverterOptionalString.write(value.`threadRoot`, buf)
     }
 }
 
@@ -16748,6 +17654,70 @@ public object FfiConverterTypeFfiReaction: FfiConverterRustBuffer<FfiReaction> {
             FfiConverterString.write(value.`key`, buf)
             FfiConverterULong.write(value.`count`, buf)
             FfiConverterBoolean.write(value.`isOwn`, buf)
+    }
+}
+
+
+
+/**
+ * A request that was refused for good and undone, which nothing in the
+ * timeline tells.
+ */
+data class FfiRefusedSend (
+    /**
+     * The room it was for.
+     */
+    var `roomId`: kotlin.String
+    , 
+    /**
+     * What it was trying to do.
+     */
+    var `action`: FfiRefusedAction
+    , 
+    /**
+     * Why it was refused.
+     */
+    var `reason`: FfiSendFailure
+    , 
+    /**
+     * The text of a refused edit, so that it is not lost with it.
+     */
+    var `text`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRefusedSend: FfiConverterRustBuffer<FfiRefusedSend> {
+    override fun read(buf: ByteBuffer): FfiRefusedSend {
+        return FfiRefusedSend(
+            FfiConverterString.read(buf),
+            FfiConverterTypeFfiRefusedAction.read(buf),
+            FfiConverterTypeFfiSendFailure.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiRefusedSend) = (
+            FfiConverterString.allocationSize(value.`roomId`) +
+            FfiConverterTypeFfiRefusedAction.allocationSize(value.`action`) +
+            FfiConverterTypeFfiSendFailure.allocationSize(value.`reason`) +
+            FfiConverterOptionalString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: FfiRefusedSend, buf: ByteBuffer) {
+            FfiConverterString.write(value.`roomId`, buf)
+            FfiConverterTypeFfiRefusedAction.write(value.`action`, buf)
+            FfiConverterTypeFfiSendFailure.write(value.`reason`, buf)
+            FfiConverterOptionalString.write(value.`text`, buf)
     }
 }
 
@@ -17076,7 +18046,12 @@ data class FfiRoom (
     var `highlight`: FfiRoomHighlight
     , 
     /**
-     * The number of unread notifications.
+     * The number of unread notifications, those of the room's threads
+     * among them.
+     *
+     * Reading the room's own timeline does not read its threads: what is
+     * left after that is theirs, and stays until each was opened or the
+     * room was marked as read as a whole.
      */
     var `notificationCount`: kotlin.ULong
     , 
@@ -17084,14 +18059,9 @@ data class FfiRoom (
      * The number of unread notifications as the homeserver last counted
      * them, whatever this device has worked out since.
      *
-     * `notification_count` is zero as soon as the room's own timeline has
-     * been read here, which is what a badge wants. The homeserver's
-     * figure also counts the replies in threads, which reading the room's
-     * timeline does not clear, and it only moves when a receipt has
-     * reached the server. The embedder's notifier goes by this one: a
-     * room read to its end with a thread still unread is not "read on
-     * every device", and taking it for that dropped the record of what
-     * had been announced and took a thread reply's notification down.
+     * The same figure as `notification_count` since that one counts
+     * threads too. The embedder's notifier goes by this one: only at zero
+     * is the room read on every device.
      */
     var `serverNotificationCount`: kotlin.ULong
     , 
@@ -17101,7 +18071,8 @@ data class FfiRoom (
     var `isDirect`: kotlin.Boolean
     , 
     /**
-     * Whether all messages are read.
+     * Whether all messages are read, in the room's own timeline and in its
+     * threads.
      */
     var `isRead`: kotlin.Boolean
     , 
@@ -20643,6 +21614,108 @@ public object FfiConverterTypeFfiNotificationBody : FfiConverterRustBuffer<FfiNo
 
 
 /**
+ * What became of an event that was announced.
+ */
+sealed class FfiNotifiedEvent {
+    
+    /**
+     * It says what it said, or nothing here knows better.
+     */
+    object Unchanged : FfiNotifiedEvent()
+    
+    
+    /**
+     * It was edited.
+     */
+    data class Edited(
+        /**
+         * What it says now.
+         */
+        val `body`: io.github.steeb_k.commune.core.FfiNotificationBody) : FfiNotifiedEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * It was removed.
+     */
+    object Removed : FfiNotifiedEvent()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiNotifiedEvent : FfiConverterRustBuffer<FfiNotifiedEvent>{
+    override fun read(buf: ByteBuffer): FfiNotifiedEvent {
+        return when(buf.getInt()) {
+            1 -> FfiNotifiedEvent.Unchanged
+            2 -> FfiNotifiedEvent.Edited(
+                FfiConverterTypeFfiNotificationBody.read(buf),
+                )
+            3 -> FfiNotifiedEvent.Removed
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FfiNotifiedEvent): ULong = when(value) {
+        is FfiNotifiedEvent.Unchanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is FfiNotifiedEvent.Edited -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeFfiNotificationBody.allocationSize(value.`body`)
+            )
+        }
+        is FfiNotifiedEvent.Removed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: FfiNotifiedEvent, buf: ByteBuffer) {
+        when(value) {
+            is FfiNotifiedEvent.Unchanged -> {
+                buf.putInt(1)
+                Unit
+            }
+            is FfiNotifiedEvent.Edited -> {
+                buf.putInt(2)
+                FfiConverterTypeFfiNotificationBody.write(value.`body`, buf)
+                Unit
+            }
+            is FfiNotifiedEvent.Removed -> {
+                buf.putInt(3)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
  * What a request for older history came to.
  */
 
@@ -20787,6 +21860,61 @@ public object FfiConverterTypeFfiRecoveryState: FfiConverterRustBuffer<FfiRecove
     override fun allocationSize(value: FfiRecoveryState) = 4UL
 
     override fun write(value: FfiRecoveryState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a refused request was trying to do.
+ */
+
+enum class FfiRefusedAction {
+    
+    /**
+     * Add a reaction.
+     */
+    REACTION,
+    /**
+     * Edit a message.
+     */
+    EDIT,
+    /**
+     * Remove a message.
+     */
+    REMOVAL,
+    /**
+     * Answer or end a poll.
+     */
+    POLL,
+    /**
+     * Something else that has no row in the timeline.
+     */
+    OTHER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRefusedAction: FfiConverterRustBuffer<FfiRefusedAction> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiRefusedAction.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiRefusedAction) = 4UL
+
+    override fun write(value: FfiRefusedAction, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -21591,6 +22719,62 @@ public object FfiConverterTypeFfiRoomNotificationMode: FfiConverterRustBuffer<Ff
 
 
 /**
+ * Why a message was not sent.
+ */
+
+enum class FfiSendFailure {
+    
+    /**
+     * Our own user may not send this in the room.
+     */
+    NOT_ALLOWED,
+    /**
+     * The message or the file is too large.
+     */
+    TOO_LARGE,
+    /**
+     * The encryption settings do not allow sending to somebody in the
+     * room.
+     */
+    UNTRUSTED,
+    /**
+     * The file is gone from this device.
+     */
+    MISSING_FILE,
+    /**
+     * None of the above.
+     */
+    OTHER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSendFailure: FfiConverterRustBuffer<FfiSendFailure> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiSendFailure.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiSendFailure) = 4UL
+
+    override fun write(value: FfiSendFailure, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * How far a locally sent event has got.
  */
 
@@ -22063,8 +23247,8 @@ sealed class FfiTimelineItem {
         /**
          * The document a text message presents — its formatted body when
          * that is usable HTML, its plain body otherwise, with links and
-         * mentions detected either way. Empty for anything but a text
-         * message.
+         * mentions detected either way. For a media message, the same of
+         * its caption. Empty for anything else.
          */
         val `rich`: List<io.github.steeb_k.commune.core.FfiRichBlock>, 
         /**
@@ -22085,6 +23269,10 @@ sealed class FfiTimelineItem {
          * How far a locally sent event got, `None` for remote echoes.
          */
         val `sendState`: io.github.steeb_k.commune.core.FfiSendState?, 
+        /**
+         * Why the event was not sent, when it was refused for good.
+         */
+        val `sendFailure`: io.github.steeb_k.commune.core.FfiSendFailure?, 
         /**
          * How much of a local echo's media has been uploaded, between 0
          * and 1, while the send queue reports it.
@@ -22159,6 +23347,7 @@ public object FfiConverterTypeFfiTimelineItem : FfiConverterRustBuffer<FfiTimeli
                 FfiConverterBoolean.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalTypeFfiSendState.read(buf),
+                FfiConverterOptionalTypeFfiSendFailure.read(buf),
                 FfiConverterOptionalFloat.read(buf),
                 )
             2 -> FfiTimelineItem.DateDivider(
@@ -22193,6 +23382,7 @@ public object FfiConverterTypeFfiTimelineItem : FfiConverterRustBuffer<FfiTimeli
                 + FfiConverterBoolean.allocationSize(value.`isPinned`)
                 + FfiConverterOptionalString.allocationSize(value.`previewUrl`)
                 + FfiConverterOptionalTypeFfiSendState.allocationSize(value.`sendState`)
+                + FfiConverterOptionalTypeFfiSendFailure.allocationSize(value.`sendFailure`)
                 + FfiConverterOptionalFloat.allocationSize(value.`uploadProgress`)
             )
         }
@@ -22239,6 +23429,7 @@ public object FfiConverterTypeFfiTimelineItem : FfiConverterRustBuffer<FfiTimeli
                 FfiConverterBoolean.write(value.`isPinned`, buf)
                 FfiConverterOptionalString.write(value.`previewUrl`, buf)
                 FfiConverterOptionalTypeFfiSendState.write(value.`sendState`, buf)
+                FfiConverterOptionalTypeFfiSendFailure.write(value.`sendFailure`, buf)
                 FfiConverterOptionalFloat.write(value.`uploadProgress`, buf)
                 Unit
             }
@@ -23008,6 +24199,38 @@ public object FfiConverterOptionalTypeFfiMatrixLink: FfiConverterRustBuffer<FfiM
         } else {
             buf.put(1)
             FfiConverterTypeFfiMatrixLink.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiSendFailure: FfiConverterRustBuffer<FfiSendFailure?> {
+    override fun read(buf: ByteBuffer): FfiSendFailure? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiSendFailure.read(buf)
+    }
+
+    override fun allocationSize(value: FfiSendFailure?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiSendFailure.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiSendFailure?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiSendFailure.write(value, buf)
         }
     }
 }

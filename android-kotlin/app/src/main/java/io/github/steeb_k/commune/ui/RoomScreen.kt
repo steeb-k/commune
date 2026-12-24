@@ -115,12 +115,7 @@ import io.github.steeb_k.commune.core.FfiRoom
 import io.github.steeb_k.commune.core.FfiRoomCategory
 import io.github.steeb_k.commune.core.FfiStateChange
 import io.github.steeb_k.commune.core.FfiTimelineItem
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
-
-private val DATE = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault())
-private val DATE_WITH_YEAR = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault())
 
 /// Whether the given time, in milliseconds since the epoch, falls in the
 /// year it is now. A date in another year is written with its year.
@@ -133,7 +128,7 @@ internal fun isThisYear(millis: Long): Boolean {
 /// The words of a date divider: the weekday and the day, and the year when
 /// it is not this one — the GTK divider's rule.
 internal fun dayLabel(millis: Long): String =
-    (if (isThisYear(millis)) DATE else DATE_WITH_YEAR).format(Date(millis))
+    Clock.format(if (isThisYear(millis)) "EEEE, MMMM d" else "EEEE, MMMM d, yyyy", millis)
 
 @Composable
 fun RoomScreen(state: CommuneState, room: FfiRoom) {
@@ -226,8 +221,11 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
             InviteBanner(state)
         } else {
             SaveProgressBar(state)
-            ComposerActionBar(state)
-            if (state.recordingVoice) {
+            SendsBlockedBar(state)
+            if (state.canSendMessages) ComposerActionBar(state)
+            if (!state.canSendMessages) {
+                NoSendPermission()
+            } else if (state.recordingVoice) {
                 RecordingBar(state)
             } else {
                 Composer(
@@ -2215,8 +2213,9 @@ internal fun MessageBubble(
                 Row(verticalAlignment = Alignment.Bottom) {
                     // A text message is the document the core built from its
                     // formatted body: markup, links, mentions and emoticons
-                    // drawn as the GTK history draws them. A file is its
-                    // name beside a save button, as the GTK file row.
+                    // drawn as the GTK history draws them, and so is the
+                    // caption of a picture. A file is its name beside a
+                    // save button, as the GTK file row.
                     // Everything else shows its plain body.
                     if (mediaKind == FfiMediaKind.FILE) {
                         FileBubbleRow(
@@ -2265,7 +2264,16 @@ internal fun MessageBubble(
                 }
                 // A file's caption goes under its row, where a picture's
                 // goes under the picture.
-                if (mediaKind == FfiMediaKind.FILE && body.isNotEmpty()) {
+                if (mediaKind == FfiMediaKind.FILE && event.rich.isNotEmpty()) {
+                    RichBody(
+                        state,
+                        event.rich,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 4.dp),
+                        onLongPress = onBubbleLongPress,
+                    )
+                } else if (mediaKind == FfiMediaKind.FILE && body.isNotEmpty()) {
                     Text(
                         body,
                         style = MaterialTheme.typography.bodyLarge,
@@ -2512,6 +2520,64 @@ internal fun StateLine(state: CommuneState, event: FfiTimelineItem.Event) {
     }
 }
 
+/// In place of the composer in a room our own member may only read, in the
+/// words the desktop uses.
+@Composable
+internal fun NoSendPermission() {
+    Text(
+        "You don’t have permission to send messages to this room",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+    )
+}
+
+/// Why nothing written now is going out: the room sends in order, and a
+/// message that was refused holds back the rest. It may be out of sight,
+/// further up or in a thread, so this is said beside the composer.
+@Composable
+internal fun SendsBlockedBar(state: CommuneState) {
+    if (!state.sendsBlocked) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+    ) {
+        Text(
+            "A message was not sent, and the ones after it are waiting",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.TextButton(onClick = { state.retrySends() }) {
+            Text("Try Again")
+        }
+    }
+}
+
+/// A refused edit, with its text to be copied before it is gone.
+@Composable
+internal fun RefusedEditDialog(state: CommuneState) {
+    val (message, text) = state.refusedEdit ?: return
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.dismissRefusedEdit() },
+        title = { Text("Edit Not Saved") },
+        text = { Text("$message The message is as it was before.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                state.dismissRefusedEdit()
+            }) { Text("Copy My Text") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { state.dismissRefusedEdit() }) {
+                Text("Close")
+            }
+        },
+    )
+}
+
 /// How far a message of one's own has got, under its words: a clock while
 /// it waits in the send queue — which is where a message written offline
 /// sits, looking otherwise exactly like one that was delivered — and the
@@ -2559,7 +2625,21 @@ private fun SendStateLine(state: CommuneState, event: FfiTimelineItem.Event, isM
                 )
             }
         }
-        io.github.steeb_k.commune.core.FfiSendState.RECOVERABLE_ERROR,
+        // The connection's doing, and tried again by itself: not a failure
+        // to act on, so it does not look like one.
+        io.github.steeb_k.commune.core.FfiSendState.RECOVERABLE_ERROR -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 2.dp),
+        ) {
+            Icon(
+                Icons.Outlined.Schedule,
+                contentDescription = null,
+                tint = dim,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.size(4.dp))
+            Text("Waiting to send…", style = small, color = dim)
+        }
         io.github.steeb_k.commune.core.FfiSendState.PERMANENT_ERROR -> Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(top = 2.dp),
@@ -2571,9 +2651,23 @@ private fun SendStateLine(state: CommuneState, event: FfiTimelineItem.Event, isM
                 modifier = Modifier.size(12.dp),
             )
             Spacer(Modifier.size(4.dp))
-            Text("Not sent", style = small, color = MaterialTheme.colorScheme.error)
+            Text(
+                when (event.sendFailure) {
+                    io.github.steeb_k.commune.core.FfiSendFailure.NOT_ALLOWED ->
+                        "Not sent: no permission"
+                    io.github.steeb_k.commune.core.FfiSendFailure.TOO_LARGE ->
+                        "Not sent: too large"
+                    io.github.steeb_k.commune.core.FfiSendFailure.UNTRUSTED ->
+                        "Not sent: unverified sessions"
+                    io.github.steeb_k.commune.core.FfiSendFailure.MISSING_FILE ->
+                        "Not sent: the file is gone"
+                    else -> "Not sent"
+                },
+                style = small,
+                color = MaterialTheme.colorScheme.error,
+            )
             Spacer(Modifier.size(8.dp))
-            // Both failures can be tried again, as on the desktop: trying
+            // It can be tried again, as on the desktop: trying
             // something the server will refuse again is harmless, and the
             // reason may have been fixed.
             Text(

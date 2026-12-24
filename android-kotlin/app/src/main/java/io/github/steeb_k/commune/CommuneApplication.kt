@@ -67,9 +67,18 @@ class CommuneApplication : Application() {
         }
     }
 
-    /// Follow the system's 12/24-hour setting as it is changed, with a
-    /// window up or not.
+    /// Follow the system's 12/24-hour setting and its time zone as they are
+    /// changed, with a window up or not.
     private fun watchClockSetting() {
+        registerReceiver(
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                    io.github.steeb_k.commune.ui.Clock.refresh(this@CommuneApplication)
+                    if (::state.isInitialized) state.followTimeZone()
+                }
+            },
+            android.content.IntentFilter(android.content.Intent.ACTION_TIMEZONE_CHANGED),
+        )
         val observer = object : android.database.ContentObserver(
             android.os.Handler(android.os.Looper.getMainLooper()),
         ) {

@@ -3057,3 +3057,61 @@ unless it says otherwise; nothing on a phone.
       Seen on the emulator.
 * [ ] **A picture sent to an encrypted room**, and the viewer opening it.
       Seen on the emulator.
+
+## A refused reaction or edit — 23 December 2026
+
+`doc/failed-sends.md`, "What has no row is undone and reported". **Not seen**
+yet.
+
+* [ ] A reaction the server refuses goes away again with a toast, and a
+      message written after it is sent.
+* [ ] An edit too large to send goes back to the old text, and _Edit Not
+      Saved_ offers _Copy My Text_.
+* [ ] A room left stuck by a refused reaction or edit in an earlier version
+      sends its waiting messages after the update.
+* [ ] A refused message says why after "Not sent", and the line over the
+      composer says that the ones after it are waiting, in the room and in a
+      thread; _Try Again_ sends them in order.
+* [ ] With the connection cut, a message reads "Sending…" or "Waiting to
+      send…", never "Not sent", and goes out when it is back.
+* [ ] In a room where our own member may not write, the composer is replaced
+      by a line that says so, in the room and in a thread, and comes back live
+      when the permission does.
+
+## Fixes from the fourth pass — 23 December 2026
+
+None of this has been seen anywhere yet; the core's half is unit-tested where
+it can be.
+
+* [ ] **The room list shows an edited message in its new words.** Edit the
+      newest message of a room from another client: the row's second line
+      changes and its time does not. Restart: the same. No notification for
+      the edit.
+* [ ] **Removing the newest message** when the one before it was edited shows
+      that one, edited words and all. Pin something after it: no change.
+* [ ] **A poll in its stable form** (`m.poll.start`) as the newest message
+      reads "Poll: " and the question, live and after a restart.
+* [ ] **A room with unread threads keeps its badge.** In a room with unread
+      messages and unread threads, open it and go back: the badge falls to
+      the threads' number and the row stays bold. Restart: the same number.
+      Open each thread: the badge goes.
+* [ ] **A room without unread threads** loses its badge within a moment of
+      being opened, and does not get it back.
+* [ ] **Mark as Read in the row's menu** clears the badge of a room with
+      unread threads, and it stays away after a restart.
+* [ ] **A thread whose newest reply was removed** can be read: open it, and
+      the room's badge falls. No 400 in logcat. On the desktop too, where the
+      receipt can be checked on the server.
+* [ ] **Mark as read on a notification that covered a thread reply and then a
+      message of the room** leaves neither unread. The same with two threads,
+      and with Reply in place of Mark as read.
+* [ ] **A picture, a video, an audio file and a file with a formatted
+      caption** draw it bold, with links, in a room and in a thread. One
+      without a caption draws as before.
+* [ ] **Changing the time zone while a room is open**, and while it is not,
+      moves the day dividers with the times. In the ordinary case there is one
+      divider per day and the list does not jump as messages arrive.
+* [ ] **A notification follows its message.** With two unread messages in a
+      room, edit the newer from another client: the notification says the new
+      words, without a sound. Remove it: "2 new messages" or what the count
+      is. Then a new message: its words, with a sound.

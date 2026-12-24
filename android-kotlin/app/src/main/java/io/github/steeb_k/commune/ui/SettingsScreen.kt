@@ -155,7 +155,9 @@ private fun VerifyRow(state: CommuneState) {
             SettingsRow(
                 title = "This Session",
                 caption = "Not verified, and there is no other verified session to " +
-                    "compare with. Enter your recovery key under Account Recovery.",
+                    "compare with." +
+                    if (security?.recovery == FfiRecoveryState.DISABLED) ""
+                    else " Enter your recovery key under Account Recovery.",
             )
         unverified && security?.identity == FfiCryptoIdentityState.MISSING -> SettingsRow(
             title = "This Session",

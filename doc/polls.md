@@ -217,9 +217,12 @@ the decrypted item.
 ## The room list and notifications
 
 `poll_question()` reads the question out of a start event in either form, and
-`poll_preview()` makes the line: "Poll: " and the question. The facade's
-`latest_preview()` falls back to it when the room's latest event is not a
-message, and `NotificationBody::of()` returns it as a `Text`.
+`poll_preview()` makes the line: "Poll: " and the question. The core's
+`Room::latest_message()` uses it for the Android room list, and
+`NotificationBody::of()` returns it as a `Text`. The SDK never offers a
+stable poll as a room's latest event, so `latest_message()` finds the newest
+one in the store itself (`doc/android-rooms.md`, "Fixes from the fourth
+pass").
 
 It is a `Text` rather than a variant of its own on purpose. The desktop
 matches `NotificationBody` exhaustively, so a new variant would not compile

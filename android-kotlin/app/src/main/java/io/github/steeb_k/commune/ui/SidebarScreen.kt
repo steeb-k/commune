@@ -852,7 +852,7 @@ private fun RoomRowMenu(
                     text = { Text("Mark as Read") },
                     onClick = {
                         onDismiss()
-                        state.markRead(room.roomId)
+                        state.markRoomAndThreadsRead(room.roomId)
                     },
                 )
             }

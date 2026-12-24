@@ -636,23 +636,24 @@ pub struct FfiRoom {
     pub category: FfiRoomCategory,
     /// The highlight state of the room.
     pub highlight: FfiRoomHighlight,
-    /// The number of unread notifications.
+    /// The number of unread notifications, those of the room's threads
+    /// among them.
+    ///
+    /// Reading the room's own timeline does not read its threads: what is
+    /// left after that is theirs, and stays until each was opened or the
+    /// room was marked as read as a whole.
     pub notification_count: u64,
     /// The number of unread notifications as the homeserver last counted
     /// them, whatever this device has worked out since.
     ///
-    /// `notification_count` is zero as soon as the room's own timeline has
-    /// been read here, which is what a badge wants. The homeserver's
-    /// figure also counts the replies in threads, which reading the room's
-    /// timeline does not clear, and it only moves when a receipt has
-    /// reached the server. The embedder's notifier goes by this one: a
-    /// room read to its end with a thread still unread is not "read on
-    /// every device", and taking it for that dropped the record of what
-    /// had been announced and took a thread reply's notification down.
+    /// The same figure as `notification_count` since that one counts
+    /// threads too. The embedder's notifier goes by this one: only at zero
+    /// is the room read on every device.
     pub server_notification_count: u64,
     /// Whether the room is a direct chat.
     pub is_direct: bool,
-    /// Whether all messages are read.
+    /// Whether all messages are read, in the room's own timeline and in its
+    /// threads.
     pub is_read: bool,
     /// The timestamp of the latest activity, in milliseconds since the
     /// Unix epoch.
@@ -699,131 +700,60 @@ pub struct FfiRoom {
 
 impl From<&Room> for FfiRoom {
     fn from(room: &Room) -> Self {
-        let latest = latest_preview(room);
+        let latest = room.latest_message();
+        // The homeserver's count: the room's own timeline and its threads
+        // together.
+        let is_left = matches!(room.category(), crate::session::RoomCategory::Left);
+        let server_counts = if is_left {
+            matrix_sdk::sync::UnreadNotificationsCount::default()
+        } else {
+            room.matrix_room().unread_notification_counts()
+        };
+        // The core's own answer goes by the room's timeline alone once that
+        // was looked at, and by this count until then: a room with unread
+        // threads lost its badge when it was opened and had it back after
+        // the next start. Here the count has the last word both times.
+        let is_read = room.is_read() && server_counts.notification_count == 0;
+        let highlight = if room.is_read() && !is_read {
+            if server_counts.highlight_count > 0 {
+                FfiRoomHighlight::Highlight
+            } else {
+                FfiRoomHighlight::Bold
+            }
+        } else {
+            room.highlight().into()
+        };
 
         Self {
             room_id: room.room_id().to_string(),
             display_name: room.display_name().into(),
             category: room.category().into(),
-            highlight: room.highlight().into(),
-            notification_count: room.notification_count(),
-            server_notification_count: if matches!(
-                room.category(),
-                crate::session::RoomCategory::Left
-            ) {
+            highlight,
+            notification_count: if is_read {
                 0
             } else {
-                room.matrix_room()
-                    .unread_notification_counts()
-                    .notification_count
+                server_counts.notification_count
             },
+            server_notification_count: server_counts.notification_count,
             is_direct: room.is_direct(),
-            is_read: room.is_read(),
+            is_read,
             latest_activity: room.latest_activity(),
             avatar_url: room.avatar_url().map(|uri| uri.to_string()),
             joined_members_count: room.joined_members_count(),
             topic: room.topic(),
-            latest_event_sender: latest.as_ref().map(|preview| preview.sender.clone()),
-            latest_event_body: latest.as_ref().map(|preview| preview.body.clone()),
-            latest_event_is_own: latest.as_ref().is_some_and(|preview| preview.is_own),
-            latest_event_id: latest.as_ref().map(|preview| preview.event_id.clone()),
-            latest_event_timestamp: latest.map_or(0, |preview| preview.timestamp),
+            latest_event_sender: latest.as_ref().map(|latest| latest.sender.to_string()),
+            latest_event_body: latest.as_ref().map(|latest| latest.body.clone()),
+            latest_event_is_own: latest
+                .as_ref()
+                .is_some_and(|latest| latest.sender == room.matrix_room().own_user_id()),
+            latest_event_id: latest.as_ref().map(|latest| latest.event_id.to_string()),
+            latest_event_timestamp: latest.map_or(0, |latest| latest.timestamp),
             is_encrypted: room.is_encrypted(),
             direct_member_id: room
                 .direct_member_user_id()
                 .map(|user_id| user_id.to_string()),
         }
     }
-}
-
-/// The latest message of a room, when the stored latest event is a
-/// readable message.
-struct LatestPreview {
-    /// Who sent it.
-    sender: String,
-    /// Its body.
-    body: String,
-    /// Whether our own user sent it.
-    is_own: bool,
-    /// Its event ID.
-    event_id: String,
-    /// Its `origin_server_ts`, in milliseconds since the Unix epoch.
-    timestamp: u64,
-}
-
-/// The room's latest message, when the stored latest event is a readable
-/// message.
-fn latest_preview(room: &Room) -> Option<LatestPreview> {
-    let matrix_sdk::latest_events::LatestEventValue::Remote(event) =
-        room.matrix_room().latest_event()
-    else {
-        return None;
-    };
-    let Some(message) = crate::matrix::original_message_event_from_raw(event.raw()) else {
-        return latest_sticker_preview(room, event.raw())
-            .or_else(|| latest_poll_preview(room, event.raw()));
-    };
-    let is_own = message.sender == room.matrix_room().own_user_id();
-
-    Some(LatestPreview {
-        sender: message.sender.to_string(),
-        body: message.content.msgtype.body().to_owned(),
-        is_own,
-        event_id: message.event_id.to_string(),
-        timestamp: message.origin_server_ts.0.into(),
-    })
-}
-
-/// The preview of the given latest event when it is a sticker: "Sticker"
-/// and what the sticker says it shows, when it says. The room list drew
-/// nothing at all under a room whose newest event was one.
-fn latest_sticker_preview(
-    room: &Room,
-    raw: &ruma::serde::Raw<ruma::events::AnySyncTimelineEvent>,
-) -> Option<LatestPreview> {
-    let value = raw.deserialize_as::<serde_json::Value>().ok()?;
-    if value.get("type")?.as_str()? != "m.sticker" {
-        return None;
-    }
-    let sender = value.get("sender")?.as_str()?;
-    let description = value
-        .get("content")
-        .and_then(|content| content.get("body"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|body| !body.is_empty());
-
-    Some(LatestPreview {
-        sender: sender.to_owned(),
-        body: match description {
-            Some(description) => format!("Sticker: {description}"),
-            None => "Sticker".to_owned(),
-        },
-        is_own: sender == room.matrix_room().own_user_id().as_str(),
-        event_id: value.get("event_id")?.as_str()?.to_owned(),
-        timestamp: value.get("origin_server_ts")?.as_u64()?,
-    })
-}
-
-/// The preview of the given latest event when it starts a poll, in either
-/// form: "Poll:" and the question, which is the line the notification for
-/// it carries too.
-fn latest_poll_preview(
-    room: &Room,
-    raw: &ruma::serde::Raw<ruma::events::AnySyncTimelineEvent>,
-) -> Option<LatestPreview> {
-    let value = raw.deserialize_as::<serde_json::Value>().ok()?;
-    let question =
-        crate::session::poll_question(value.get("type")?.as_str()?, value.get("content")?)?;
-    let sender = value.get("sender")?.as_str()?;
-
-    Some(LatestPreview {
-        sender: sender.to_owned(),
-        body: crate::session::poll_preview(&question),
-        is_own: sender == room.matrix_room().own_user_id().as_str(),
-        event_id: value.get("event_id")?.as_str()?.to_owned(),
-        timestamp: value.get("origin_server_ts")?.as_u64()?,
-    })
 }
 
 /// Something on the foreign side that wants to know when the room list
@@ -1836,8 +1766,8 @@ pub enum FfiTimelineItem {
         body: String,
         /// The document a text message presents — its formatted body when
         /// that is usable HTML, its plain body otherwise, with links and
-        /// mentions detected either way. Empty for anything but a text
-        /// message.
+        /// mentions detected either way. For a media message, the same of
+        /// its caption. Empty for anything else.
         rich: Vec<FfiRichBlock>,
         /// The authenticity shield, in an encrypted room, when the message
         /// deserves one.
@@ -1849,6 +1779,8 @@ pub enum FfiTimelineItem {
         preview_url: Option<String>,
         /// How far a locally sent event got, `None` for remote echoes.
         send_state: Option<FfiSendState>,
+        /// Why the event was not sent, when it was refused for good.
+        send_failure: Option<FfiSendFailure>,
         /// How much of a local echo's media has been uploaded, between 0
         /// and 1, while the send queue reports it.
         upload_progress: Option<f32>,
@@ -1889,6 +1821,187 @@ pub enum FfiSendState {
     PermanentError,
     /// The server acknowledged the event.
     Sent,
+}
+
+/// Why a message was not sent.
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum FfiSendFailure {
+    /// Our own user may not send this in the room.
+    NotAllowed,
+    /// The message or the file is too large.
+    TooLarge,
+    /// The encryption settings do not allow sending to somebody in the
+    /// room.
+    Untrusted,
+    /// The file is gone from this device.
+    MissingFile,
+    /// None of the above.
+    Other,
+}
+
+impl From<crate::session::SendFailureReason> for FfiSendFailure {
+    fn from(value: crate::session::SendFailureReason) -> Self {
+        use crate::session::SendFailureReason as Core;
+
+        match value {
+            Core::NotAllowed => Self::NotAllowed,
+            Core::TooLarge => Self::TooLarge,
+            Core::Untrusted => Self::Untrusted,
+            Core::MissingFile => Self::MissingFile,
+            Core::Other => Self::Other,
+        }
+    }
+}
+
+/// What a refused request was trying to do.
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum FfiRefusedAction {
+    /// Add a reaction.
+    Reaction,
+    /// Edit a message.
+    Edit,
+    /// Remove a message.
+    Removal,
+    /// Answer or end a poll.
+    Poll,
+    /// Something else that has no row in the timeline.
+    Other,
+}
+
+/// A request that was refused for good and undone, which nothing in the
+/// timeline tells.
+#[derive(uniffi::Record)]
+pub struct FfiRefusedSend {
+    /// The room it was for.
+    pub room_id: String,
+    /// What it was trying to do.
+    pub action: FfiRefusedAction,
+    /// Why it was refused.
+    pub reason: FfiSendFailure,
+    /// The text of a refused edit, so that it is not lost with it.
+    pub text: Option<String>,
+}
+
+/// Something on the foreign side that wants to know what was refused.
+#[uniffi::export(with_foreign)]
+pub trait RefusedSendListener: Send + Sync {
+    /// The given request was refused and undone.
+    fn on_refused(&self, refused: FfiRefusedSend);
+}
+
+/// Something on the foreign side that wants to know whether messages can
+/// be sent in a room.
+#[uniffi::export(with_foreign)]
+pub trait RoomSendListener: Send + Sync {
+    /// Whether our own member may send messages, and whether a message that
+    /// failed holds back the ones after it.
+    fn on_update(&self, can_send_message: bool, is_blocked: bool);
+}
+
+/// The tasks feeding the two listeners above. Process-wide, as the
+/// connection listener's is.
+static REFUSED_SEND_LISTENER_HANDLE: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+static ROOM_SEND_LISTENER_HANDLE: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+
+/// Put the given task in the given slot, ending the one it replaces.
+fn replace_listener_task(
+    slot: &Mutex<Option<tokio::task::AbortHandle>>,
+    handle: Option<tokio::task::AbortHandle>,
+) {
+    let previous = std::mem::replace(&mut *slot.lock().expect("mutex is not poisoned"), handle);
+    if let Some(previous) = previous {
+        previous.abort();
+    }
+}
+
+/// What is said about sending, and the sends that failed.
+#[uniffi::export]
+impl CoreApp {
+    /// Tell the listener about the requests of the active session that are
+    /// refused from now on. Replaces any previous listener; like the
+    /// connection listener, it is set again when the account changes.
+    pub fn set_refused_send_listener(&self, listener: Arc<dyn RefusedSendListener>) {
+        use tokio::sync::broadcast::error::RecvError;
+
+        let list = self.session_list.clone();
+        let handle = RUNTIME
+            .spawn(async move {
+                let session = wait_for_ready_session(&list).await;
+                let mut receiver = session.subscribe_refused_sends();
+                // The channel lives as long as the session, which must not
+                // be kept alive for it.
+                drop(session);
+
+                loop {
+                    let refused = match receiver.recv().await {
+                        Ok(refused) => refused,
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    };
+
+                    use crate::session::RefusedAction;
+                    listener.on_refused(FfiRefusedSend {
+                        room_id: refused.room_id.to_string(),
+                        action: match refused.action {
+                            RefusedAction::Reaction => FfiRefusedAction::Reaction,
+                            RefusedAction::Edit => FfiRefusedAction::Edit,
+                            RefusedAction::Removal => FfiRefusedAction::Removal,
+                            RefusedAction::Poll => FfiRefusedAction::Poll,
+                            RefusedAction::Other => FfiRefusedAction::Other,
+                        },
+                        reason: refused.reason.into(),
+                        text: refused.text,
+                    });
+                }
+            })
+            .abort_handle();
+
+        replace_listener_task(&REFUSED_SEND_LISTENER_HANDLE, Some(handle));
+    }
+
+    /// Tell the listener whether messages can be sent in the given room,
+    /// now and on every change. Replaces any previous listener.
+    pub fn set_room_send_listener(
+        &self,
+        room_id: String,
+        listener: Arc<dyn RoomSendListener>,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+
+        let handle = RUNTIME
+            .spawn(async move {
+                let permissions = room.permissions();
+                permissions.ensure_loaded().await;
+                let mut states = permissions.subscribe();
+                let mut blocked = room.subscribe_is_send_queue_blocked();
+                let mut last = None;
+
+                loop {
+                    let next = (
+                        permissions.state().can_send_message,
+                        room.is_send_queue_blocked(),
+                    );
+                    if last != Some(next) {
+                        last = Some(next);
+                        listener.on_update(next.0, next.1);
+                    }
+
+                    tokio::select! {
+                        next = states.next() => if next.is_none() { break },
+                        next = blocked.next() => if next.is_none() { break },
+                    }
+                }
+            })
+            .abort_handle();
+
+        replace_listener_task(&ROOM_SEND_LISTENER_HANDLE, Some(handle));
+        Ok(())
+    }
+
+    /// Stop feeding the room's send listener.
+    pub fn clear_room_send_listener(&self) {
+        replace_listener_task(&ROOM_SEND_LISTENER_HANDLE, None);
+    }
 }
 
 /// What kind of event a timeline item is.
@@ -3434,6 +3547,21 @@ impl CoreApp {
         Self::mark_read(room).await;
     }
 
+    /// Mark the given room as read together with its threads: the room
+    /// list's Mark as Read, which is about everything the room's badge
+    /// counts. Opening a room is not this; see [`Self::mark_room_read()`].
+    pub async fn mark_room_and_threads_read(&self, room_id: String) {
+        let Ok(room) = self.room(&room_id) else {
+            return;
+        };
+
+        Self::mark_read(room.clone()).await;
+        RUNTIME
+            .spawn(async move { room.send_receipt_for_all_threads().await })
+            .await
+            .expect("task was not aborted");
+    }
+
     /// [`Self::mark_room_read()`] as the given account, whichever one is
     /// active: the Mark as Read button of a notification acts for the
     /// account the notification is for, without the window changing
@@ -3621,27 +3749,12 @@ impl CoreApp {
         root_event_id: String,
         event_id: String,
     ) -> Result<(), CoreError> {
-        use ruma::{
-            api::client::receipt::create_receipt::v3::ReceiptType, events::receipt::ReceiptThread,
-        };
-
-        let session = self.session_of(&user_id)?;
         let room = self.room_of(&user_id, &room_id)?;
         let root = parse_event_id(&root_event_id)?;
         let event_id = parse_event_id(&event_id)?;
-        let receipt_type = if session.settings().public_read_receipts_enabled() {
-            ReceiptType::Read
-        } else {
-            ReceiptType::ReadPrivate
-        };
-        let matrix_room = room.matrix_room().clone();
 
         RUNTIME
-            .spawn(async move {
-                matrix_room
-                    .send_single_receipt(receipt_type, ReceiptThread::Thread(root), event_id)
-                    .await
-            })
+            .spawn(async move { room.send_thread_receipt(root, event_id).await })
             .await
             .expect("task was not aborted")
             .map_err(|error| CoreError::Failed {
@@ -4719,7 +4832,32 @@ impl CoreApp {
             is_direct: pushed.is_direct,
             body: pushed.body.into(),
             timestamp: pushed.timestamp,
+            thread_root: pushed.thread_root,
         }))
+    }
+
+    /// What became of an event the given account was notified of, for the
+    /// embedder to keep a notification that is still showing it honest.
+    /// Read from the device; asks the homeserver nothing.
+    pub async fn notified_event_state(
+        &self,
+        user_id: String,
+        room_id: String,
+        event_id: String,
+    ) -> FfiNotifiedEvent {
+        let Ok(room) = self.room_of(&user_id, &room_id) else {
+            return FfiNotifiedEvent::Unchanged;
+        };
+        let Ok(event_id) = parse_event_id(&event_id) else {
+            return FfiNotifiedEvent::Unchanged;
+        };
+        let matrix_room = room.matrix_room().clone();
+
+        RUNTIME
+            .spawn(async move { crate::session::notified_event(&matrix_room, &event_id).await })
+            .await
+            .expect("task was not aborted")
+            .into()
     }
 
     /// Change the account's password. `current_password` answers the
@@ -8185,6 +8323,34 @@ pub struct FfiPushedNotification {
     /// When the event was sent, in milliseconds since the Unix epoch;
     /// zero for an invite.
     pub timestamp: u64,
+    /// The root of the thread the event is a reply in, if it is.
+    pub thread_root: Option<String>,
+}
+
+/// What became of an event that was announced.
+#[derive(uniffi::Enum)]
+pub enum FfiNotifiedEvent {
+    /// It says what it said, or nothing here knows better.
+    Unchanged,
+    /// It was edited.
+    Edited {
+        /// What it says now.
+        body: FfiNotificationBody,
+    },
+    /// It was removed.
+    Removed,
+}
+
+impl From<crate::session::NotifiedEvent> for FfiNotifiedEvent {
+    fn from(event: crate::session::NotifiedEvent) -> Self {
+        use crate::session::NotifiedEvent;
+
+        match event {
+            NotifiedEvent::Unchanged => Self::Unchanged,
+            NotifiedEvent::Edited(body) => Self::Edited { body: body.into() },
+            NotifiedEvent::Removed => Self::Removed,
+        }
+    }
 }
 
 /// What a notification says — the application's `NotificationBody`.
@@ -9320,10 +9486,11 @@ async fn push_room_updates(session: &Session, listener: Arc<dyn RoomListListener
     {
         let (rooms, mut stream) = room_list.subscribe_entries();
         for room in &rooms {
-            watch_room(room, &notify_tx);
+            watch_room(room, &room_list, &notify_tx);
         }
 
         let notify_tx = notify_tx.clone();
+        let watched_list = room_list.clone();
         RUNTIME.spawn(async move {
             loop {
                 let diff = tokio::select! {
@@ -9335,7 +9502,7 @@ async fn push_room_updates(session: &Session, listener: Arc<dyn RoomListListener
                 };
 
                 for room in diff_added_rooms(&diff) {
-                    watch_room(&room, &notify_tx);
+                    watch_room(&room, &watched_list, &notify_tx);
                 }
 
                 if notify_tx.send(()).is_err() {
@@ -9343,6 +9510,17 @@ async fn push_room_updates(session: &Session, listener: Arc<dyn RoomListListener
                 }
             }
         });
+    }
+
+    if let Some(event_cache) = session.client().event_cache() {
+        // Subscribed to here rather than in the task, so that nothing the
+        // first look is too early for is missed.
+        let updates = event_cache.subscribe_to_room_generic_updates();
+        RUNTIME.spawn(watch_latest_messages(
+            room_list.clone(),
+            updates,
+            notify_tx.clone(),
+        ));
     }
 
     loop {
@@ -9356,6 +9534,62 @@ async fn push_room_updates(session: &Session, listener: Arc<dyn RoomListListener
         // Debounce: collect the burst before snapshotting again.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         while notify_rx.try_recv().is_ok() {}
+    }
+}
+
+/// Keep what the newest message of each room needs looked up, and nudge the
+/// notify channel when that changed a line of the list: once for every room,
+/// and again for a room whose stored events changed.
+///
+/// The SDK's own answer is watched by `watch_room()`. This is for what it
+/// does not say, a stable poll above all, which moves nothing there.
+async fn watch_latest_messages(
+    room_list: crate::session::RoomList,
+    mut updates: tokio::sync::broadcast::Receiver<
+        matrix_sdk::event_cache::RoomEventCacheGenericUpdate,
+    >,
+    notify_tx: mpsc::UnboundedSender<()>,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+
+    let mut has_changed = false;
+    for room in room_list.snapshot() {
+        if notify_tx.is_closed() {
+            return;
+        }
+        has_changed |= room.refresh_latest_message().await;
+    }
+    if has_changed && notify_tx.send(()).is_err() {
+        return;
+    }
+
+    loop {
+        let update = tokio::select! {
+            () = notify_tx.closed() => break,
+            update = updates.recv() => update,
+        };
+        let room_id = match update {
+            Ok(update) => update.room_id,
+            // Too many at once to keep: the rooms that were missed are
+            // looked at with their next event.
+            Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Closed) => break,
+        };
+
+        let Some(room) = room_list.get(&room_id) else {
+            continue;
+        };
+        // A room with something unread may have a notification up, showing
+        // a message this very change edited or removed; the notifier looks
+        // when it is given the list.
+        let has_unread = room
+            .matrix_room()
+            .unread_notification_counts()
+            .notification_count
+            > 0;
+        if (room.refresh_latest_message().await || has_unread) && notify_tx.send(()).is_err() {
+            break;
+        }
     }
 }
 
@@ -9377,7 +9611,11 @@ fn diff_added_rooms(diff: &eyeball_im::VectorDiff<Room>) -> Vec<Room> {
 
 /// Nudge the notify channel whenever something the sidebar shows changes on
 /// the given room.
-fn watch_room(room: &Room, notify_tx: &mpsc::UnboundedSender<()>) {
+fn watch_room(
+    room: &Room,
+    room_list: &crate::session::RoomList,
+    notify_tx: &mpsc::UnboundedSender<()>,
+) {
     macro_rules! forward {
         ($subscriber:expr) => {{
             let notify_tx = notify_tx.clone();
@@ -9412,7 +9650,12 @@ fn watch_room(room: &Room, notify_tx: &mpsc::UnboundedSender<()>) {
     // the count: none of the above moves when it lands, so the snapshot
     // taken for the count carried the message before — and a notification
     // built from it announced the previous message, one behind, every time.
+    //
+    // The homeserver's count is watched here as well. The core's own is
+    // zero in a room whose timeline was read, and does not move when a
+    // reply in one of its threads arrives or is read.
     let notify_tx = notify_tx.clone();
+    let room_list = room_list.clone();
     let matrix_room = room.matrix_room().clone();
     RUNTIME.spawn(async move {
         let latest_id = |room: &matrix_sdk::Room| match room.latest_event() {
@@ -9421,7 +9664,12 @@ fn watch_room(room: &Room, notify_tx: &mpsc::UnboundedSender<()>) {
             }
             _ => None,
         };
+        let counts = |room: &matrix_sdk::Room| {
+            let counts = room.unread_notification_counts();
+            (counts.notification_count, counts.highlight_count)
+        };
         let mut seen = latest_id(&matrix_room);
+        let mut seen_counts = counts(&matrix_room);
         let mut info = matrix_room.subscribe_info();
 
         loop {
@@ -9434,8 +9682,18 @@ fn watch_room(room: &Room, notify_tx: &mpsc::UnboundedSender<()>) {
                         break;
                     }
                     let now = latest_id(&matrix_room);
-                    if now != seen {
+                    let now_counts = counts(&matrix_room);
+                    let has_new_latest = now != seen;
+                    if has_new_latest {
+                        // An edit: when the message itself was sent is
+                        // looked up before the list says it.
+                        if let Some(room) = room_list.get(matrix_room.room_id()) {
+                            room.refresh_latest_message().await;
+                        }
+                    }
+                    if has_new_latest || now_counts != seen_counts {
                         seen = now;
+                        seen_counts = now_counts;
                         if notify_tx.send(()).is_err() {
                             break;
                         }
@@ -9914,6 +10172,21 @@ fn ffi_send_state(
     })
 }
 
+/// Why the event was not sent, when it was refused for good.
+fn ffi_send_failure(
+    send_state: Option<&matrix_sdk_ui::timeline::EventSendState>,
+) -> Option<FfiSendFailure> {
+    use matrix_sdk_ui::timeline::EventSendState;
+
+    match send_state? {
+        EventSendState::SendingFailed {
+            error,
+            is_recoverable: false,
+        } => Some(crate::session::SendFailureReason::from_error(error).into()),
+        _ => None,
+    }
+}
+
 /// How much of a local echo's media is uploaded, between 0 and 1, while
 /// the send queue says.
 fn ffi_upload_progress(
@@ -10160,7 +10433,7 @@ impl crate::matrix::rich_text::MentionResolver for RoomMentionNames<'_> {
 
 /// The document of the given message, for the FFI.
 ///
-/// Empty for anything but a text message.
+/// Empty for anything but a text message and the caption of a media message.
 fn ffi_rich_blocks(
     message: &matrix_sdk_ui::timeline::Message,
     sender: &ruma::UserId,
@@ -10176,11 +10449,25 @@ fn ffi_rich_blocks(
     use crate::matrix::ext_traits::AtMentionExt;
 
     let (body, formatted, is_emote) = match message.msgtype() {
-        MessageType::Text(content) => (&content.body, content.formatted.as_ref(), false),
-        MessageType::Notice(content) => (&content.body, content.formatted.as_ref(), false),
-        MessageType::Emote(content) => (&content.body, content.formatted.as_ref(), true),
-        MessageType::ServerNotice(content) => (&content.body, None, false),
-        _ => return Vec::new(),
+        MessageType::Text(content) => (content.body.as_str(), content.formatted.as_ref(), false),
+        MessageType::Notice(content) => (content.body.as_str(), content.formatted.as_ref(), false),
+        MessageType::Emote(content) => (content.body.as_str(), content.formatted.as_ref(), true),
+        MessageType::ServerNotice(content) => (content.body.as_str(), None, false),
+        media => {
+            // A media message is only words where it has a caption; its
+            // body is the name of the file otherwise.
+            let (caption, formatted) = match media {
+                MessageType::Image(content) => (content.caption(), content.formatted_caption()),
+                MessageType::Video(content) => (content.caption(), content.formatted_caption()),
+                MessageType::Audio(content) => (content.caption(), content.formatted_caption()),
+                MessageType::File(content) => (content.caption(), content.formatted_caption()),
+                _ => (None, None),
+            };
+            match caption.filter(|caption| !caption.trim().is_empty()) {
+                Some(caption) => (caption, formatted, false),
+                None => return Vec::new(),
+            }
+        }
     };
 
     // The application detects `@room` where the message may carry one and
@@ -10371,6 +10658,7 @@ fn ffi_timeline_item(
                     .is_some_and(|event_id| room.is_pinned(event_id)),
                 preview_url,
                 send_state: ffi_send_state(event.send_state()),
+                send_failure: ffi_send_failure(event.send_state()),
                 upload_progress: ffi_upload_progress(event.send_state()),
             }
         }

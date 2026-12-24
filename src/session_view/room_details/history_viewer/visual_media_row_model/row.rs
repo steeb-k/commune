@@ -1,6 +1,6 @@
 use gtk::{glib, subclass::prelude::*};
 
-use super::MediaAge;
+use super::{MediaAge, RowLayout};
 
 mod imp {
     use std::cell::{Cell, RefCell};
@@ -11,14 +11,8 @@ mod imp {
     pub struct VisualMediaRow {
         /// The items presented on this row.
         pub(super) items: RefCell<Vec<glib::Object>>,
-        /// The number of items that fit on a full row.
-        pub(super) n_columns: Cell<u32>,
-        /// The age of the section that this row belongs to.
-        pub(super) age: Cell<Option<MediaAge>>,
-        /// The position of the first item of this row in the source model.
-        pub(super) source_position: Cell<u32>,
-        /// Whether this row presents the loading item.
-        pub(super) is_loading: Cell<bool>,
+        /// Where the row is in the source model, and what it is.
+        pub(super) layout: Cell<Option<RowLayout>>,
     }
 
     #[glib::object_subclass]
@@ -39,36 +33,24 @@ glib::wrapper! {
 }
 
 impl VisualMediaRow {
-    /// Construct a row presenting the given media items.
-    pub(super) fn new(
-        items: Vec<glib::Object>,
-        n_columns: u32,
-        age: Option<MediaAge>,
-        source_position: u32,
-    ) -> Self {
+    /// Construct a row presenting the given items, which are the ones that the
+    /// layout covers.
+    pub(super) fn new(items: Vec<glib::Object>, layout: RowLayout) -> Self {
         let obj = glib::Object::new::<Self>();
 
         let imp = obj.imp();
         imp.items.replace(items);
-        imp.n_columns.set(n_columns);
-        imp.age.set(age);
-        imp.source_position.set(source_position);
+        imp.layout.set(Some(layout));
 
         obj
     }
 
-    /// Construct a row presenting the given loading item.
-    ///
-    /// The age is the one of the section that the row is appended to, so that
-    /// the loading item does not get a heading of its own.
-    pub(super) fn new_loading(
-        item: glib::Object,
-        age: Option<MediaAge>,
-        source_position: u32,
-    ) -> Self {
-        let obj = Self::new(vec![item], 1, age, source_position);
-        obj.imp().is_loading.set(true);
-        obj
+    /// Where this row is in the source model, and what it is.
+    pub(super) fn layout(&self) -> RowLayout {
+        self.imp()
+            .layout
+            .get()
+            .expect("layout should be set at construction")
     }
 
     /// The items presented on this row.
@@ -81,7 +63,7 @@ impl VisualMediaRow {
     /// This is always at least 1, and the number of items of the row is never
     /// larger than it.
     pub(crate) fn n_columns(&self) -> u32 {
-        self.imp().n_columns.get().max(1)
+        self.layout().n_columns
     }
 
     /// The age of the section that this row belongs to.
@@ -89,21 +71,11 @@ impl VisualMediaRow {
     /// This is `None` only for the loading item when there is no media before
     /// it.
     pub(crate) fn age(&self) -> Option<MediaAge> {
-        self.imp().age.get()
+        self.layout().age
     }
 
     /// Whether this row presents the loading item.
     pub(crate) fn is_loading(&self) -> bool {
-        self.imp().is_loading.get()
-    }
-
-    /// The position of the first item of this row in the source model.
-    pub(super) fn source_position(&self) -> u32 {
-        self.imp().source_position.get()
-    }
-
-    /// The position after the last item of this row in the source model.
-    pub(super) fn source_end(&self) -> u32 {
-        self.source_position() + self.imp().items.borrow().len() as u32
+        self.layout().is_loading
     }
 }

@@ -149,6 +149,7 @@ src/session_view/invite_request.blp
 src/session_view/invite_request.rs
 src/session_view/media_viewer.blp
 src/session_view/media_viewer.rs
+src/session_view/mod.rs
 src/session_view/room_details/addresses_subpage/completion_popover.blp
 src/session_view/room_details/addresses_subpage/mod.blp
 src/session_view/room_details/addresses_subpage/mod.rs
@@ -205,6 +206,7 @@ src/session_view/room_history/message_row/file.rs
 src/session_view/room_history/message_row/location.blp
 src/session_view/room_history/message_row/location.rs
 src/session_view/room_history/message_row/message_state_stack.blp
+src/session_view/room_history/message_row/message_state_stack.rs
 src/session_view/room_history/message_row/mod.blp
 src/session_view/room_history/message_row/mod.rs
 src/session_view/room_history/message_row/poll.blp

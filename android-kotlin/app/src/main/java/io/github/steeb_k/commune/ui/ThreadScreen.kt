@@ -61,13 +61,16 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
         // and sent as an edit; anything else written here is a reply in
         // the thread. A reply armed in the room before the thread was
         // opened is the room's, and is not shown here.
-        if (state.editing != null) ComposerActionBar(state)
+        SendsBlockedBar(state)
+        if (state.editing != null && state.canSendMessages) ComposerActionBar(state)
         // Everything the room's composer sends, sent from here as a reply
         // in the thread: `CommuneState` asks which thread is open when the
         // send is confirmed. Completion is the room's, since the members
         // and the emoticons are. No draft is kept: the room's draft is
         // one text per room, and a thread has none of its own here yet.
-        if (state.recordingVoice) {
+        if (!state.canSendMessages) {
+            NoSendPermission()
+        } else if (state.recordingVoice) {
             RecordingBar(state)
         } else {
             Composer(

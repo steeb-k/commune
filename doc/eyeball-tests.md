@@ -1941,7 +1941,11 @@ written, unless it says otherwise; none of it on a real profile.
 ## A long paragraph in the composer — 23 December 2026
 
 `doc/guardrails.md`, "A long paragraph does not freeze the composer". The
-cause was measured outside the application; the fix was **not seen** in it.
+fix was seen in the hidden rig on 23 December 2026: 70 KB pasted in 3.9 s,
+with the test tool's own 0.7 s in it.
+
+* [ ] After a long paste the box is full of text, down to the cursor, and
+      not two lines at the top of an empty box.
 
 * [ ] Paste 70 KB with no line break: the window answers again at once.
 * [ ] Type in the middle and at the end of a 4000-character paragraph: no
@@ -1950,3 +1954,47 @@ cause was measured outside the application; the fix was **not seen** in it.
       name with an accent.
 * [ ] A mention between two pieces of text is still sent as a mention, and
       is still there after leaving the room and coming back.
+
+## A refused reaction or edit — 23 December 2026
+
+`doc/failed-sends.md`, "What has no row is undone and reported". **Not seen**
+yet. In a throwaway room, raise the level for `m.reaction` or for messages
+from another client while the room is open.
+
+* [ ] A reaction the server refuses goes away again, a toast says that you do
+      not have permission to react, and a message written after it is sent.
+* [ ] An edit too large to send goes back to the old text, the toast stays
+      with _Copy Text_, and the button copies the new text.
+* [ ] A room left stuck by a refused reaction or edit in an earlier version
+      sends its waiting messages after the update.
+* [ ] A refused message shows the error icon with the reason in its tooltip,
+      and the banner "A message was not sent, and the ones after it are
+      waiting"; _Try Again_ sends them in order, _Discard_ takes the banner
+      away.
+
+## Fixes from the third desktop pass — 23 December 2026
+
+`doc/guardrails.md`, "From the third desktop pass". **None of these was seen
+in the application.**
+
+* [ ] **The Media grid in an encrypted room.** Open Room Details ▸ Media in an
+      encrypted room with many pictures among its messages, right after
+      starting the application: every row is full but the last one under each
+      heading, and stays so while scrolling down loads more.
+* [ ] **The date headings on the Media page**, "This Week" and the like, are
+      white on the black page in the light style and in the dark one.
+* [ ] **The Files page** of a room with more files than fit opens at the
+      newest file, the first time after opening Room Details. The same for
+      Audio. Scrolling down while the spinner row is there is not undone.
+* [ ] **A thread follows its newest reply.** Restart, open a thread with a
+      captioned picture and a reaction in it, several times over: no
+      scroll-to-bottom button at the bottom, and a reply sent then is on screen.
+* [ ] **A history that was scrolled up stays there** when a message arrives,
+      in a room and in a thread, even after a single notch of the wheel or a
+      short touchpad swipe.
+* [ ] **After New Direct Chat**, typing goes into the new chat's composer.
+* [ ] **Escape in the New Direct Chat search** closes the dialog, with and
+      without text in the entry.
+* [ ] **A sender's name with a screen reader**: a button for somebody who can
+      be mentioned, a disabled one for oneself, and it follows a change of the
+      room's permissions while the room is open.

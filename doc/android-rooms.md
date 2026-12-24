@@ -63,7 +63,8 @@ latest message and the unread badge.
   activity otherwise. It is not refreshed by a clock, only by the list
   changing, so a row can say a time after midnight that should have become
   "Yesterday". Any sync fixes it.
-* **The badge** stops at "99+", and is the error color for a highlight.
+* **The badge** stops at "99+", and is the error color for a highlight. It
+  counts the room's threads too; "Fixes from the fourth pass", below.
 * **A direct chat** is marked by the icon wherever it is listed — this
   application, like the GTK one, lists a chat somebody else started under
   Rooms. Its avatar is `RoomListAvatar`: the room's own picture, and without
@@ -84,7 +85,7 @@ screen. Its entries, by what the room is:
 
 | Entry | Offered for |
 | --- | --- |
-| Mark as Read / Mark as Unread | joined rooms, whichever applies |
+| Mark as Read / Mark as Unread | joined rooms, whichever applies; reading includes the threads |
 | Notifications… | joined rooms; the level is read when the dialog opens |
 | Move to Favorites / Rooms / Low Priority | as before |
 | Accept Invitation | invitations |
@@ -266,6 +267,54 @@ From the second heavy-use pass.
 * **"No results"** where a query matches no room, in place of an empty page.
   Counted over the sections the list shows, so a query that only matches a
   room in a section it does not draw says the same.
+
+## Fixes from the fourth pass, 23 December 2026
+
+**The second line of a room whose newest message was edited was blank.** The
+SDK's latest event is then the edit, which the facade's `latest_preview()`
+read as no message at all. The line is made by the core now, in
+`commune-core/src/session/room/latest_message.rs`: `Room::latest_message()`
+reads a message, an edit, a sticker or a poll in either form. For an edit it
+gives the new words under the _message's_ ID, so the notifier does not take
+an edit for a new message. A blank line after the newest message was removed
+was the same bug: what was newest after that was an edited one.
+
+Two things need the store, and `Room::refresh_latest_message()` looks them up
+and keeps them with the room, because the list is put together without
+waiting for anything:
+
+* When an edited message was sent. The row shows that time, not the edit's.
+* The newest poll in its stable form, which the SDK's latest event looks past
+  altogether. It is only found among the events this device has stored.
+
+`watch_latest_messages()` in the facade does the looking: once for every room
+when the list starts, and for a room whenever its stored events change. The
+desktop's list has no second line and uses none of this.
+
+**The badge says the same before and after a restart.** The core's
+`Room::is_read` goes by the room's own timeline once that timeline was opened
+and by the homeserver's count until then. That count includes the replies in
+threads (the sync filter does not ask for `unread_thread_notifications`), so
+opening a room with unread threads took its badge away and the next start
+brought it back.
+
+* On Android the homeserver's count now has the last word:
+  `FfiRoom::is_read` is false while there is any, and `notification_count` is
+  that count. A room whose threads are unread stays bold with a badge until
+  they were read, after opening it as after a restart. When a room is opened
+  the badge falls when the receipt has come back with a sync, a moment later
+  than it used to.
+* **The desktop does otherwise, and was left alone.** It loads the timeline of
+  every room, so there a room with nothing unread but threads is read, before
+  and after a restart alike. Android cannot do that without loading every
+  room's timeline too. The two are each consistent and not the same.
+* Opening a room still reads its own timeline and no thread.
+* _Mark as Read_ in the row's menu reads the threads as well
+  (`mark_room_and_threads_read()`), by a receipt that names no thread, on the
+  newest event known. With the badge counting threads, an entry that left them
+  would have looked broken.
+* `watch_room()` watches the homeserver's counts, since the core's own count
+  does not move for a thread.
 
 ## Not done
 

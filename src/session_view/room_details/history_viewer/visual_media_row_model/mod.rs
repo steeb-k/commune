@@ -3,6 +3,7 @@ use std::fmt;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 
 mod age;
+mod layout;
 mod row;
 // These tests need GTK initialized, because the model implements
 // `GtkSectionModel` and registering that interface asserts on it.
@@ -13,6 +14,7 @@ mod row;
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests;
 
+use self::layout::{RowLayout, first_affected_row, layout_rows};
 pub(crate) use self::{age::MediaAge, row::VisualMediaRow};
 use crate::utils::BoundObject;
 
@@ -172,16 +174,13 @@ mod imp {
                 return;
             }
 
-            // The rows cover the underlying model without a gap, so the first row that
-            // ends after the change is the one that contains it. When the change is at
-            // the very end there is none, and the last row is rebuilt anyway: it can be
-            // partial, in which case the added items belong to it.
-            let index = {
-                let rows = self.rows.borrow();
-                rows.iter()
-                    .position(|row| row.source_end() > position)
-                    .unwrap_or_else(|| rows.len().saturating_sub(1))
-            };
+            let layouts = self
+                .rows
+                .borrow()
+                .iter()
+                .map(VisualMediaRow::layout)
+                .collect::<Vec<_>>();
+            let index = first_affected_row(&layouts, position);
 
             self.rebuild_from(index);
         }
@@ -221,91 +220,33 @@ mod imp {
 
             // The rows before the index are kept, so the new ones start where they stop,
             // and the first age to compare with is the one of the last kept row.
-            let (mut position, mut age) = {
+            let (start, age) = {
                 let rows = self.rows.borrow();
-                let position = rows.get(index).map_or_else(
-                    || rows.last().map_or(0, VisualMediaRow::source_end),
-                    VisualMediaRow::source_position,
-                );
-                let age = index
+                index
                     .checked_sub(1)
                     .and_then(|index| rows.get(index))
-                    .and_then(VisualMediaRow::age);
-
-                (position, age)
+                    .map_or((0, None), |row| (row.layout().end(), row.age()))
             };
 
             let timestamp_fn = self.timestamp_fn();
             let now = glib::DateTime::now_local().expect("current time should be available");
-            let n_columns = self.n_columns.get();
-            let n_source_items = model.n_items();
 
-            let mut rows = Vec::new();
-            let mut items = Vec::with_capacity(n_columns as usize);
-            let mut items_position = position;
+            let items = (start..model.n_items())
+                .map_while(|position| model.item(position))
+                .collect::<Vec<_>>();
+            let ages = items
+                .iter()
+                .map(|item| timestamp_fn(item).map(|timestamp| MediaAge::new(&timestamp, &now)));
+            let layouts = layout_rows(ages, start, age, self.n_columns.get());
 
-            while position < n_source_items {
-                let Some(item) = model.item(position) else {
-                    break;
-                };
-
-                let Some(timestamp) = timestamp_fn(&item) else {
-                    // This is the loading item. It is presented on a row of its own, at the
-                    // end of the last section.
-                    if !items.is_empty() {
-                        rows.push(VisualMediaRow::new(
-                            std::mem::take(&mut items),
-                            n_columns,
-                            age,
-                            items_position,
-                        ));
-                    }
-
-                    rows.push(VisualMediaRow::new_loading(item, age, position));
-
-                    position += 1;
-                    items_position = position;
-                    continue;
-                };
-
-                let item_age = MediaAge::new(&timestamp, &now);
-                // The events are paginated backwards but their timestamps are not
-                // guaranteed to decrease, while the sections must stay in order, so an
-                // item is never presented as more recent than the one before it.
-                let item_age = age.map_or(item_age, |age| item_age.max(age));
-
-                if age != Some(item_age) && !items.is_empty() {
-                    // The section ends here, so does the row, even if it is not full.
-                    rows.push(VisualMediaRow::new(
-                        std::mem::take(&mut items),
-                        n_columns,
-                        age,
-                        items_position,
-                    ));
-                    items_position = position;
-                }
-
-                age = Some(item_age);
-                items.push(item);
-
-                if items.len() as u32 == n_columns {
-                    rows.push(VisualMediaRow::new(
-                        std::mem::take(&mut items),
-                        n_columns,
-                        age,
-                        items_position,
-                    ));
-                    items_position = position + 1;
-                }
-
-                position += 1;
-            }
-
-            if !items.is_empty() {
-                rows.push(VisualMediaRow::new(items, n_columns, age, items_position));
-            }
-
-            rows
+            let mut items = items.into_iter();
+            layouts
+                .into_iter()
+                .map(|layout| {
+                    let row_items = items.by_ref().take(layout.n_items as usize).collect();
+                    VisualMediaRow::new(row_items, layout)
+                })
+                .collect()
         }
     }
 }

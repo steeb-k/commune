@@ -6,10 +6,11 @@ mod user_list;
 
 use self::{user::DirectChatUser, user_list::DirectChatUserList};
 use crate::{
-    Window,
+    Application,
     components::{PillSource, PillSourceRow},
     gettext,
     session::{Session, User},
+    spawn,
 };
 
 /// A page of the [`CreateDirectChatDialog`].
@@ -171,6 +172,14 @@ mod imp {
             self.set_visible_page(CreateDirectChatDialogPage::Error);
         }
 
+        /// Close the dialog when Escape is pressed in the search entry.
+        ///
+        /// The entry handles that key itself, so it never reaches the dialog.
+        #[template_callback]
+        fn stop_search(&self) {
+            self.obj().close();
+        }
+
         /// Create a direct chat with the user from the given row.
         #[template_callback]
         async fn create_direct_chat(&self, row: &gtk::ListBoxRow) {
@@ -188,15 +197,31 @@ mod imp {
             if let Ok(room) = user.get_or_create_direct_chat().await {
                 let obj = self.obj();
 
-                let Some(window) = obj
-                    .parent()
-                    .and_then(|widget| widget.root())
-                    .and_downcast::<Window>()
-                else {
+                if obj.root().is_none() {
+                    // The dialog was closed while waiting.
                     return;
-                };
+                }
 
-                window.session_view().select_room(room);
+                if let Some(window) = Application::default().main_window() {
+                    let session_view = window.session_view();
+                    session_view.select_room(room);
+
+                    // Closing gives the focus back to the button of the menu that
+                    // the dialog was opened from, and what is typed next would open
+                    // that menu again: see `CreateRoomDialog`.
+                    obj.connect_closed(clone!(
+                        #[weak]
+                        session_view,
+                        move |_| {
+                            glib::idle_add_local_once(move || {
+                                spawn!(async move {
+                                    session_view.focus_content().await;
+                                });
+                            });
+                        }
+                    ));
+                }
+
                 obj.close();
             } else {
                 self.show_error(&gettext("Could not create a new Direct Chat"));

@@ -121,6 +121,10 @@ enum SendOutcome {
     Cancelled,
 }
 
+/// The number of frames the entry must keep the right height for, before we
+/// stop looking at it.
+const ENTRY_SETTLED_FRAMES: u8 = 10;
+
 mod imp {
     use std::{
         cell::{Cell, RefCell},
@@ -139,6 +143,10 @@ mod imp {
         main_stack: TemplateChild<gtk::Stack>,
         #[template_child]
         pub(super) message_entry: TemplateChild<sourceview::View>,
+        /// Whether we are waiting for the entry to pick up its height.
+        is_entry_settling: Cell<bool>,
+        /// The number of frames since the entry had the right height.
+        entry_settled_frames: Cell<u8>,
         #[template_child]
         attach_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -269,6 +277,16 @@ mod imp {
 
             // Tab auto-completion.
             self.completion.set_parent(&*self.message_entry);
+
+            if let Some(adjustment) = self.message_entry.vadjustment() {
+                adjustment.connect_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.settle_entry_height();
+                    }
+                ));
+            }
 
             // Location.
             let location = Location::new();
@@ -447,6 +465,49 @@ mod imp {
 
             obj.notify_timeline();
             self.update_current_composer_state(old_timeline);
+        }
+
+        /// Make sure that the entry scrolls by the height it has.
+        ///
+        /// When a long paste makes the entry grow while it is scrolling to
+        /// the cursor, `GtkTextView` keeps the page size it had as a single
+        /// line, and draws the last two lines at the top of an empty box. It
+        /// only picks up the new height when it is allocated again once that
+        /// scroll is over, so ask for it until it does.
+        fn settle_entry_height(&self) {
+            self.entry_settled_frames.set(0);
+
+            if self.is_entry_settling.replace(true) {
+                return;
+            }
+
+            self.message_entry.add_tick_callback(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move |entry, _| {
+                    let is_settled = entry.vadjustment().is_none_or(|adjustment| {
+                        (adjustment.page_size() - f64::from(entry.height())).abs() < 1.0
+                    });
+
+                    if !is_settled {
+                        imp.entry_settled_frames.set(0);
+                        entry.queue_allocate();
+                        return glib::ControlFlow::Continue;
+                    }
+
+                    let frames = imp.entry_settled_frames.get() + 1;
+                    imp.entry_settled_frames.set(frames);
+
+                    if frames < ENTRY_SETTLED_FRAMES {
+                        glib::ControlFlow::Continue
+                    } else {
+                        imp.is_entry_settling.set(false);
+                        glib::ControlFlow::Break
+                    }
+                }
+            ));
         }
 
         /// The stack page that should be presented given the current state.

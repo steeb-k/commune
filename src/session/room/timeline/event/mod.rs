@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use commune_core::session::Poll;
+use commune_core::session::{Poll, SendFailureReason};
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
 use matrix_sdk_ui::timeline::{
@@ -323,6 +323,17 @@ mod imp {
             self.item().original_json().is_some()
         }
 
+        /// Why this event was not sent, when it was refused for good.
+        pub(super) fn send_failure_reason(&self) -> Option<SendFailureReason> {
+            match self.item().send_state()? {
+                EventSendState::SendingFailed {
+                    error,
+                    is_recoverable: false,
+                } => Some(SendFailureReason::from_error(error)),
+                _ => None,
+            }
+        }
+
         /// Compute the current state of this event.
         fn compute_state(&self) -> MessageState {
             let item = self.item();
@@ -511,6 +522,11 @@ glib::wrapper! {
 }
 
 impl Event {
+    /// Why this event was not sent, when it was refused for good.
+    pub(crate) fn send_failure_reason(&self) -> Option<SendFailureReason> {
+        self.imp().send_failure_reason()
+    }
+
     /// Create a new `Event` in the given room with the given SDK timeline item.
     pub fn new(timeline: &Timeline, item: EventTimelineItem, timeline_id: &str) -> Self {
         let obj = glib::Object::builder::<Self>()

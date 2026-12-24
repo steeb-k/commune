@@ -35,7 +35,9 @@ template $CreateDirectChatDialog: Adw.Dialog {
           ]
         }
 
-        Gtk.SearchEntry search_entry {}
+        Gtk.SearchEntry search_entry {
+          stop-search => $stop_search() swapped;
+        }
       }
     }
 

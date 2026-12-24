@@ -922,6 +922,39 @@ the sessions are restored. The intent is the newest message's: a room
 notification that gathered a thread reply and then a message of the main
 timeline opens the room.
 
+### What a notification covered, and what became of it
+
+Two findings of the fourth pass, 23 December 2026. Compiled and, in the core,
+unit-tested; not seen on the emulator.
+
+**_Mark as read_ reads every thread the notification announced.** A room has
+one notification, showing its newest message, and the button knew that
+message's thread alone. A thread reply followed by a message of the main
+timeline therefore left the thread unread. The notification's extras now keep
+the threads it announced replies in, each with its newest reply
+(`EXTRA_THREAD_ROOTS`, `EXTRA_THREAD_EVENTS`), and hand them to the next
+version of it. _Mark as read_ sends the room's receipt and one for each; one
+that is refused does not stop the others. _Reply_ marks the room as read and
+does the same. The push path did not know threads at all:
+`FfiPushedNotification` gained `thread_root`. Not covered: a stand-in made
+from the push payload that no fetch ever replaced, which has no thread to
+name, and threads that were unread before the notification.
+
+**A message that was edited or removed is not left standing.** The
+notification keeps the ID of the event it shows (`EXTRA_EVENT_ID`), and with
+each delivery of the room list `Notifier.recheck()` asks the core what became
+of it (`notified_event_state()`, from the event cache; no request). Edited:
+the new words go in. Removed: the notification becomes the count, "3 new
+messages", since the older messages were not kept; with nothing else unread it
+is taken down as before. Neither makes a sound. An edit counts when the SDK
+takes it for valid, by the sender of the message. An emote keeps its old line.
+The core delivers the list for every change in the stored events of a room
+with something unread, which is what brings the look about for a thread reply.
+A count line also follows the count now, where its text used to stay.
+
+`server_notification_count` and the list's badge are the same figure since
+the same day (`doc/android-rooms.md`).
+
 ### What was run, 23 December 2026
 
 Emulator, two accounts, background sync, against the throwaway Synapse; the

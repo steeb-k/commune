@@ -1201,3 +1201,24 @@ sanitizer configuration, and the `MatrixElement::Table` arm in
 `widgets.rs` and `tests.rs`, or is in `table.rs`, which is ours alone. The
 `Blockquote` arm wraps a bare table, and `HtmlWidgetConfig` has a field
 upstream's does not.
+
+## Captions and day dividers — fourth pass, 23 December 2026
+
+**A caption is drawn formatted.** `ffi_rich_blocks()` answered for text
+messages only, so a caption with a `formatted_body` showed its Markdown,
+`**bold**` and all. It takes `caption()` and `formatted_caption()` of a
+picture, a video, an audio file or a file now, and `rich` holds the caption.
+The bubble already drew `rich` where there was any; a file's caption, printed
+beside its row, does so too. The bubble is the thread's as well.
+
+**Day dividers follow the phone to another time zone.** The SDK places a
+divider as it adds an event, by the zone of that moment, and a room's timeline
+lives as long as the process: after a change of zone the times were new and
+the days old. `dividedByLocalDay()` in `ui/DayDividers.kt` goes over every
+list a `TimelineListener` delivers and puts a divider where the day changes
+now. One that is right stays the same item, and in the ordinary case the list
+comes out as it went in. `Intent.ACTION_TIMEZONE_CHANGED` has the lists on
+display gone over again. `Clock` holds the zone, so the times and the
+dividers' words are drawn again, and the formats that were made once per
+process (`DATE` here, two in `HistoryScreen.kt`) are gone. The desktop has
+the same fault by its code, which draws the same dividers, and was left alone.

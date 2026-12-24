@@ -565,6 +565,7 @@ private fun CommuneApp(state: CommuneState) {
             }
             VerificationDialog(state)
             io.github.steeb_k.commune.ui.MatrixLinkDialog(state)
+            io.github.steeb_k.commune.ui.RefusedEditDialog(state)
             io.github.steeb_k.commune.ui.SharePickerDialog(state)
             io.github.steeb_k.commune.ui.SaveAgainDialog(state)
             val room = state.openRoom

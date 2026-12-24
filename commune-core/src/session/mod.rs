@@ -71,7 +71,12 @@ use ruma::{
     },
     assign,
 };
-use tokio::{net::TcpStream, sync::mpsc, task::AbortHandle, time::sleep};
+use tokio::{
+    net::TcpStream,
+    sync::{broadcast, mpsc},
+    task::AbortHandle,
+    time::sleep,
+};
 use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, info};
 use url::Url;
@@ -101,8 +106,8 @@ pub use self::{
     },
     notifications::{
         NotificationBody, NotificationsError, NotificationsGlobalSetting, NotificationsRoomSetting,
-        NotificationsSettings, NotificationsSpecialRule, PushError, PushedFetchError,
-        PushedNotification, fetch_pushed_event,
+        NotificationsSettings, NotificationsSpecialRule, NotifiedEvent, PushError,
+        PushedFetchError, PushedNotification, fetch_pushed_event, notified_event,
     },
     presence::{Presence, PresenceError, PresenceList, UserPresence},
     remote::{
@@ -114,13 +119,14 @@ pub use self::{
     },
     room::{
         AclProblem, AliasError, AliasesState, ComposerChunk, ContentPreview, DuplicateGuard,
-        HistoryVisibilityValue, JoinRule, JoinRuleState, JoinRuleValue, MAX_BATCH_SIZE,
-        MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, MediaHistoryError, MediaHistoryEvent, MediaHistoryKind,
-        MediaHistoryPage, MediaMeasure, Member, MemberList, MemberRole, Membership, NewPoll,
-        POWER_LEVEL_MAX, Permissions, PermissionsError, PermissionsState, Poll, PollAnswer,
-        PollDefinition, PollError, PollForm, PollKind, PollVote, PowerLevelsMatrix,
-        ReceiptPosition, Room, RoomAliases, RoomCategory, RoomDetailsError, RoomDisplayName,
-        RoomHighlight, RoomSearch, RoomSettingsError, SearchError, SearchResult, ServerAclError,
+        HistoryVisibilityValue, JoinRule, JoinRuleState, JoinRuleValue, LatestMessage,
+        MAX_BATCH_SIZE, MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, MediaHistoryError, MediaHistoryEvent,
+        MediaHistoryKind, MediaHistoryPage, MediaMeasure, Member, MemberList, MemberRole,
+        Membership, NewPoll, POWER_LEVEL_MAX, Permissions, PermissionsError, PermissionsState,
+        Poll, PollAnswer, PollDefinition, PollError, PollForm, PollKind, PollVote,
+        PowerLevelsMatrix, ReceiptPosition, RefusedAction, RefusedSend, Room, RoomAliases,
+        RoomCategory, RoomDetailsError, RoomDisplayName, RoomHighlight, RoomSearch,
+        RoomSettingsError, SearchError, SearchResult, SendFailureReason, ServerAclError,
         ServerNotice, StablePollContent, StablePollEvent, StablePolls, TargetRoomCategory,
         ThreadCountMap, ThreadCounts, ThreadList, ThreadListError, Timeline, TimelineError,
         TimelineFocusKind, UpgradeInfo, acls_are_equal, add_room_to_space, aggregate_stable_polls,
@@ -316,6 +322,8 @@ struct SessionInner {
     verification_list: std::sync::OnceLock<VerificationList>,
     /// The calls of this session, built on first use.
     calls: std::sync::OnceLock<Calls>,
+    /// Where the rooms report what was refused and undone.
+    refused_sends: broadcast::Sender<RefusedSend>,
     /// The task feeding the room list from the sync loop.
     room_updates_handle: Mutex<Option<AbortHandle>>,
 }
@@ -395,6 +403,7 @@ impl Session {
             security: std::sync::OnceLock::new(),
             verification_list: std::sync::OnceLock::new(),
             calls: std::sync::OnceLock::new(),
+            refused_sends: broadcast::channel(16).0,
             room_updates_handle: Mutex::new(None),
         });
 
@@ -456,6 +465,19 @@ impl Session {
         SessionInner::sync(inner);
 
         debug!(session = self.session_id(), "A new session was prepared");
+    }
+
+    /// Subscribe to the reactions, edits and the like that were refused for
+    /// good and undone, which nothing else on screen tells.
+    #[must_use]
+    pub fn subscribe_refused_sends(&self) -> broadcast::Receiver<RefusedSend> {
+        self.inner.refused_sends.subscribe()
+    }
+
+    /// Report a request that was refused and undone.
+    pub(crate) fn report_refused_send(&self, refused: RefusedSend) {
+        // Fails when nobody listens, which is fine.
+        let _ = self.inner.refused_sends.send(refused);
     }
 
     /// The stored session this was restored from.

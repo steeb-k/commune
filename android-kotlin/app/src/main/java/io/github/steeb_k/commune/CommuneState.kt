@@ -41,6 +41,7 @@ import io.github.steeb_k.commune.core.TimelineListener
 import io.github.steeb_k.commune.core.TypingListener
 import io.github.steeb_k.commune.core.VerificationListener
 import io.github.steeb_k.commune.core.initCore
+import io.github.steeb_k.commune.ui.dividedByLocalDay
 import kotlin.concurrent.thread
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -266,6 +267,60 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// The text of an edit that was refused and undone, with what to say
+    /// about it: shown until it is dismissed, so the words can be kept.
+    var refusedEdit by mutableStateOf<Pair<String, String>?>(null)
+        private set
+
+    fun dismissRefusedEdit() {
+        refusedEdit = null
+    }
+
+    /// A reaction, an edit or the like that the homeserver refused is taken
+    /// back by the core, and nothing in the timeline says so: this does.
+    private val refusedSendListener = object : io.github.steeb_k.commune.core.RefusedSendListener {
+        override fun onRefused(refused: io.github.steeb_k.commune.core.FfiRefusedSend) {
+            val message = refusedSendMessage(refused)
+            val text = refused.text
+            if (text == null) {
+                toast(message)
+            } else {
+                main.post { refusedEdit = message to text }
+            }
+        }
+    }
+
+    private fun refusedSendMessage(refused: io.github.steeb_k.commune.core.FfiRefusedSend): String {
+        val notAllowed = refused.reason == io.github.steeb_k.commune.core.FfiSendFailure.NOT_ALLOWED
+        return when (refused.action) {
+            io.github.steeb_k.commune.core.FfiRefusedAction.REACTION ->
+                if (notAllowed) "You do not have permission to react in this room"
+                else "Your reaction was not sent"
+            io.github.steeb_k.commune.core.FfiRefusedAction.EDIT -> when (refused.reason) {
+                io.github.steeb_k.commune.core.FfiSendFailure.NOT_ALLOWED ->
+                    "You do not have permission to edit messages in this room."
+                io.github.steeb_k.commune.core.FfiSendFailure.TOO_LARGE ->
+                    "The message is too long."
+                else -> "The server refused it."
+            }
+            io.github.steeb_k.commune.core.FfiRefusedAction.REMOVAL -> "Could not remove the message"
+            io.github.steeb_k.commune.core.FfiRefusedAction.POLL ->
+                if (notAllowed) "You do not have permission to answer polls in this room"
+                else "Your poll answer was not sent"
+            io.github.steeb_k.commune.core.FfiRefusedAction.OTHER -> "Something you did was not sent"
+        }
+    }
+
+    /// Whether our own member may send messages in the open room. Yes until
+    /// the core says otherwise, so the composer does not blink on opening.
+    var canSendMessages by mutableStateOf(true)
+        private set
+
+    /// Whether a message of the open room that was not sent is holding back
+    /// the ones written after it.
+    var sendsBlocked by mutableStateOf(false)
+        private set
+
     private var retryingConnection = false
 
     /// While the homeserver cannot be reached, ask it every few seconds
@@ -311,6 +366,7 @@ class CommuneState(context: Context) {
     private fun watchConnection() {
         connection = io.github.steeb_k.commune.core.FfiConnectionState.CONNECTING
         app.setConnectionListener(connectionListener)
+        app.setRefusedSendListener(refusedSendListener)
     }
 
     /// Which arming of the room-list listener is the current one. A
@@ -1166,6 +1222,8 @@ class CommuneState(context: Context) {
             room.roomId,
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
+                    @Suppress("NAME_SHADOWING")
+                    val items = dividedByLocalDay(items)
                     main.post {
                         if (openRoom?.roomId == room.roomId) {
                             // Something of ours is on its way out — a
@@ -1215,6 +1273,26 @@ class CommuneState(context: Context) {
             },
         )
 
+        canSendMessages = true
+        sendsBlocked = false
+        try {
+            app.setRoomSendListener(
+                room.roomId,
+                object : io.github.steeb_k.commune.core.RoomSendListener {
+                    override fun onUpdate(canSendMessage: Boolean, isBlocked: Boolean) {
+                        main.post {
+                            if (openRoom?.roomId == room.roomId) {
+                                canSendMessages = canSendMessage
+                                sendsBlocked = isBlocked
+                            }
+                        }
+                    }
+                },
+            )
+        } catch (_: Exception) {
+            // The room is gone; the homeserver will say what is refused.
+        }
+
         app.setTypingListener(
             room.roomId,
             object : TypingListener {
@@ -1253,6 +1331,7 @@ class CommuneState(context: Context) {
         // session alive to do it.
         app.clearTimelineListener()
         app.clearTypingListener()
+        app.clearRoomSendListener()
         notifier.visibleRoomId = null
         timeline = emptyList()
         typingUsers = emptyList()
@@ -1655,6 +1734,8 @@ class CommuneState(context: Context) {
         var early: List<FfiTimelineItem>? = null
         val listener = object : TimelineListener {
             override fun onUpdate(items: List<FfiTimelineItem>) {
+                @Suppress("NAME_SHADOWING")
+                val items = dividedByLocalDay(items)
                 main.post {
                     if (visit != focusVisit) return@post
                     if (focusedEventId == eventId && !jumpSeeking) {
@@ -2952,6 +3033,7 @@ class CommuneState(context: Context) {
         // its session alive behind the login page.
         app.clearTimelineListener()
         app.clearTypingListener()
+        app.clearRoomSendListener()
         openRoom = null
         rooms = emptyList()
         ownUserId = null
@@ -3603,6 +3685,8 @@ class CommuneState(context: Context) {
             room.roomId,
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
+                    @Suppress("NAME_SHADOWING")
+                    val items = dividedByLocalDay(items)
                     main.post {
                         if (pinnedOpen && visit == pinnedVisit) pinnedItems = items
                     }
@@ -3658,6 +3742,8 @@ class CommuneState(context: Context) {
             rootEventId,
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
+                    @Suppress("NAME_SHADOWING")
+                    val items = dividedByLocalDay(items)
                     main.post {
                         if (visit == threadVisit) {
                             threadItems = items
@@ -6369,6 +6455,31 @@ class CommuneState(context: Context) {
     fun setTypingEnabled(enabled: Boolean) {
         app.setTypingEnabled(enabled)
         settings = app.sessionSettings()
+    }
+
+    /// The phone went to another time zone: the lists on display get their
+    /// days divided where they now are. The lists that come from the core
+    /// after this are divided as they arrive.
+    fun followTimeZone() {
+        timeline = dividedByLocalDay(timeline)
+        focusItems = dividedByLocalDay(focusItems)
+        threadItems = dividedByLocalDay(threadItems)
+        pinnedItems = dividedByLocalDay(pinnedItems)
+    }
+
+    /// Mark the given room as read with every thread in it: what the badge
+    /// in the room list counts, and so what its Mark as Read has to be
+    /// about. Opening a room reads the room's own timeline alone.
+    fun markRoomAndThreadsRead(roomId: String) {
+        thread {
+            runBlocking {
+                try {
+                    app.markRoomAndThreadsRead(roomId)
+                } catch (_: Exception) {
+                    // The room stays unread, which is the truth.
+                }
+            }
+        }
     }
 
     private var markingRead = false

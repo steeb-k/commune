@@ -714,6 +714,7 @@ private class PushedMessage(
                         context, words.userId, accountLabel(app, words.userId), roomId, eventId, words.roomName, words.isDirect, from,
                         pushedSentence(words), words.timestamp.toLong(),
                         canReply = words.body !is FfiNotificationBody.Invite,
+                        threadRoot = words.threadRoot,
                     )
                 }
                 else -> {
@@ -730,6 +731,7 @@ private class PushedMessage(
                         context, account, accountLabel(app, account), roomId, words.roomName, words.isDirect,
                         from, pushedSentence(words), null, timestamp,
                         canReply = words.body !is FfiNotificationBody.Invite,
+                        threadRoot = words.threadRoot, eventId = eventId,
                     )
                 }
             }

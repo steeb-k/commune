@@ -33,17 +33,56 @@ strictly in order. A request that fails for good is parked — "wedged" — and
 **everything queued after it in the same room waits** until it is retried
 (`SendHandle::unwedge()`, which _Try Sending Again_ is) or removed
 (_Discard_). Before, the queue stepped over it and the later messages went
-out ahead of it. So a room with one failed message now shows the messages
-typed after it as still sending, for as long as the failed one is left
-alone; that is the SDK's choice and nothing here works around it.
+out ahead of it. That order is the SDK's choice and is kept; what this tree
+does about it is the next section.
 
 Two more things changed underneath and need nothing from this tree: a
 failure that parks a request no longer switches the room's queue off as well
 (retrying or discarding is enough, where `set_enabled(true)` was also needed
 before), and most 4xx and 5xx answers are now failures for good rather than
 something to try again — 429, the usual gateway errors and 520 still are.
-The room's own watcher (`watch_send_queue()` in the core) only acts on the
-recoverable kind and is as it was.
+The room's own watcher (`watch_send_queue()` in the core) restarts the queue
+after the recoverable kind, as it always did.
+
+## What has no row is undone and reported
+
+Found by both testers on 23 December 2026: a refused reaction or edit is
+parked like a message, but it has no row to say "not sent" on. The reaction
+stayed under the message and the edit looked saved, while everything written
+in the room afterward stayed on "Sending…", across restarts and after the
+permission came back. Taking the reaction off released the room; for an edit
+nothing in the room did, not even removing the message.
+
+`commune-core/src/session/room/refused_sends.rs` is the answer, for both
+applications. When a request is parked, `watch_send_queue()` reads the room's
+queue: a message, a sticker or a new poll keeps its row and stays; a reaction,
+an edit, a redaction, a poll answer or anything else without a row is aborted.
+The abort releases the queue and makes the SDK's timeline take the change
+back. The same is done for what an earlier run left parked, when the room's
+watcher starts. A request waiting for a new access token is left alone, since
+the SDK sends that one again by itself.
+
+What was undone goes out on `Session::subscribe_refused_sends()`. The desktop
+shows a toast, with _Copy Text_ and no timeout for an edit; Android shows a
+toast, or a dialog with _Copy My Text_ for an edit. The words of a long edit
+are not something to lose without asking. What was undone while starting up
+may come before anybody listens, and is then only in the log.
+
+A message that keeps its row now says why: `SendFailureReason`, read from the
+error, and after a restart from the text the SDK stored of it. The desktop has
+it in the tooltip of the error icon and Android after "Not sent". While one
+holds the room back, `Room::is_send_queue_blocked()` is true, and both show "A
+message was not sent, and the ones after it are waiting" with _Try Again_: a
+banner over the room on the desktop, a line over the composer on Android. The
+failed one can be out of sight, further up or in a thread, so its row alone
+does not explain the others.
+
+Seen on the desktop on 23 December 2026, in the hidden rig: a room left stuck
+by the build before released itself at the first start and sent its waiting
+message; a refused reaction (403) and a 36 KB edit (413) were undone with
+their toasts, and _Copy Text_ gave the whole edit back; a 70 KB message showed
+its reason and the banner, _Try Again_ tried it, and _Discard_ let the message
+behind it go out.
 
 ## Rebase guide
 
@@ -55,8 +94,11 @@ reshapes the actions group, those two are the whole feature.
 
 `SendStateLine` in `ui/RoomScreen.kt`, second round of 22 December 2026,
 compiled and not yet seen. A local echo shows a clock and "Sending…" while
-it waits, and "Not sent" with _Retry_ and _Discard_ once it has failed —
-both error states, for the reason above. _Retry_ is `retry_sends()`, which
+it waits, and "Not sent" with _Retry_ and _Discard_ once it was refused. A
+failure of the connection, which is tried again by itself, reads "Waiting to
+send…" since the fourth round; it used to read "Not sent" too. In a room our
+own member may not write in, the composer is replaced by a line that says so,
+as on the desktop. _Retry_ is `retry_sends()`, which
 re-enables the send queue and respawns its tasks, so it retries everything
 unsent in every room and not the one message: the facade has no per-item
 `unwedge()`. Since the SDK update of 23 December 2026 it also unwedges every
@@ -69,10 +111,7 @@ plain and an encrypted room: a message the server refused with 403 (the
 sender's power level lowered under it) or 413 (a 70 KB body) holds the ones
 behind it; _Retry_ once the cause is gone sends all of them in order and once
 each, _Discard_ releases the ones behind, and both still work after the
-process is killed and restarted. Not tried: a failed attachment, reaction,
-edit or redaction, and failures in several rooms at once. Neither
-application says why a send failed, or that the messages behind it are
-waiting for it. The long-press sheet carries _Try Sending Again_ and _Discard_
+process is killed and restarted. The long-press sheet carries _Try Sending Again_ and _Discard_
 for the same echo. A media echo also shows its upload and can be cancelled;
 `doc/android-room-screen.md`, "Delivery state".
 

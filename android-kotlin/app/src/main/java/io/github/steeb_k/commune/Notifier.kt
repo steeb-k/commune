@@ -19,6 +19,7 @@ import android.content.Context
 import io.github.steeb_k.commune.core.CoreApp
 import io.github.steeb_k.commune.core.FfiRoom
 import io.github.steeb_k.commune.core.FfiNotificationBody
+import io.github.steeb_k.commune.core.FfiNotifiedEvent
 import io.github.steeb_k.commune.core.FfiRoomCategory
 import io.github.steeb_k.commune.core.FfiSyncNotification
 import kotlin.concurrent.thread
@@ -213,6 +214,8 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 continue
             }
 
+            if (id in shown) recheck(account, room.roomId)
+
             // The latest message, when it is readable, with its sender. Our
             // own message is never shown: the count that raised this
             // notification is always for someone else, but the room list can
@@ -322,7 +325,6 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
             refreshRoomCount(context, account, roomId, count.toInt())
             return
         }
-        val countText = if (count == 1L) "1 new message" else "$count new messages"
         postRoomMessage(
             context,
             account,
@@ -331,12 +333,58 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
             io.github.steeb_k.commune.ui.roomName(room),
             room.isDirect,
             null,
-            countText,
+            countSentence(count.toInt()),
             count.toInt(),
             summary = true,
             // A count line already in the shade is corrected in place: the
             // same line with a new figure does not sound again.
             update = shown,
+        )
+    }
+
+    /// Rooms waiting for their turn in [recheck], and the thread they take
+    /// it on: every update of the list asks, and one look answers them all.
+    private val rechecking = HashSet<Pair<String, String>>()
+    private val recheckThread = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /// Look at what became of the message the shade shows for the room, and
+    /// bring the notification in line: an edited message gets its new
+    /// words, and one that was removed gives way to the count of what else
+    /// is unread. Without a sound either way.
+    private fun recheck(account: String, roomId: String) {
+        val key = account to roomId
+        synchronized(rechecking) { if (!rechecking.add(key)) return }
+        recheckThread.execute {
+            synchronized(rechecking) { rechecking.remove(key) }
+            try {
+                val eventId = shownEvent(context, account, roomId) ?: return@execute
+                val event = kotlinx.coroutines.runBlocking { app().notifiedEventState(account, roomId, eventId) }
+                when (event) {
+                    is FfiNotifiedEvent.Unchanged -> {}
+                    // The other kinds say what was sent and by whom, which
+                    // an edit does not change; an emote's line is left as
+                    // it is.
+                    is FfiNotifiedEvent.Edited -> (event.body as? FfiNotificationBody.Text)?.let {
+                        rewordShown(context, account, roomId, eventId, it.body)
+                    }
+                    is FfiNotifiedEvent.Removed -> main.post { countInstead(account, roomId, eventId) }
+                }
+            } catch (failure: Exception) {
+                android.util.Log.w("CommuneNotify", "Could not look at a notified message again", failure)
+            }
+        }
+    }
+
+    /// The message the shade shows was removed. With nothing else unread the
+    /// notification goes with the count, in [update]; until then it says how
+    /// much there is, by what the account delivered last.
+    private fun countInstead(account: String, roomId: String, eventId: String) {
+        val room = delivered[account]?.rooms?.firstOrNull { it.roomId == roomId } ?: return
+        val count = room.serverNotificationCount.toInt()
+        if (count == 0) return
+        countInPlaceOf(
+            context, account, accountLabel(app(), account), roomId, eventId,
+            io.github.steeb_k.commune.ui.roomName(room), room.isDirect, count,
         )
     }
 

@@ -43,6 +43,7 @@ use ruma::{
     events::{
         AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncStateEvent,
         AnySyncTimelineEvent, Mentions, SyncMessageLikeEvent, SyncStateEvent,
+        receipt::ReceiptThread,
         room::message::{
             LocationMessageEventContent, MessageType, RoomMessageEventContent,
             RoomMessageEventContentWithoutRelation,
@@ -52,11 +53,12 @@ use ruma::{
     },
     room_version_rules::RoomVersionRules,
 };
-use tracing::{error, warn};
+use tracing::{debug, error, warn};
 
 use super::{
     RoomCategory, WeakSession,
     poll::{NewPoll, Poll, PollError, PollForm, StablePolls, polls_in_timelines},
+    thread_receipts::{ReceiptTarget, thread_receipt_target},
 };
 use crate::{
     RUNTIME, UserFacingError,
@@ -250,6 +252,9 @@ struct TimelineInner {
     is_loading_start: SharedObservable<bool>,
     /// Whether events are being loaded at the end of the timeline.
     is_loading_end: SharedObservable<bool>,
+    /// The event of our own that a receipt for this thread was last sent
+    /// on. See [`Timeline::send_thread_receipt_on_own()`].
+    own_thread_receipt: std::sync::Mutex<Option<OwnedEventId>>,
 }
 
 impl TimelineInner {
@@ -343,6 +348,7 @@ impl Timeline {
                 has_reached_end: SharedObservable::new(false),
                 is_loading_start: SharedObservable::new(false),
                 is_loading_end: SharedObservable::new(false),
+                own_thread_receipt: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -801,6 +807,27 @@ impl Timeline {
             return;
         };
 
+        // In a thread the newest event is not always one the homeserver
+        // takes a receipt on, and the SDK does not look.
+        let position = if let Some(root) = self.thread_root() {
+            let up_to = match &position {
+                ReceiptPosition::End => None,
+                ReceiptPosition::Event(event_id) => Some(event_id),
+            };
+            let Some(target) = self.thread_receipt_target(root, up_to).await else {
+                debug!("Nothing in the thread to send a read receipt on");
+                return;
+            };
+            if target.is_own {
+                self.send_thread_receipt_on_own(receipt_type, root, target.event_id)
+                    .await;
+                return;
+            }
+            ReceiptPosition::Event(target.event_id)
+        } else {
+            position
+        };
+
         let handle = spawn_tokio!(async move {
             match position {
                 ReceiptPosition::End => matrix_timeline.mark_as_read(receipt_type).await,
@@ -814,6 +841,64 @@ impl Timeline {
 
         if let Err(receipt_error) = handle.await.expect("task was not aborted") {
             error!("Could not send read receipt: {receipt_error}");
+        }
+    }
+
+    /// The event a receipt for the thread this timeline shows is to name.
+    async fn thread_receipt_target(
+        &self,
+        root: &EventId,
+        up_to: Option<&OwnedEventId>,
+    ) -> Option<ReceiptTarget> {
+        let matrix_room = self.inner.matrix_room.clone();
+        let root = root.to_owned();
+        let up_to = up_to.cloned();
+
+        spawn_tokio!(
+            async move { thread_receipt_target(&matrix_room, &root, up_to.as_deref()).await }
+        )
+        .await
+        .expect("task was not aborted")
+    }
+
+    /// Send a receipt for the thread this timeline shows on an event of our
+    /// own, which is all there is to name when nobody else has one in it.
+    ///
+    /// The SDK's timeline refuses such a receipt, or points it at whatever
+    /// of somebody else's comes before, be it a removal. It still says
+    /// something: replies this device does not hold yet may lie before ours.
+    /// Once for each event, since nothing here is told that it was sent.
+    async fn send_thread_receipt_on_own(
+        &self,
+        receipt_type: ApiReceiptType,
+        root: &EventId,
+        event_id: OwnedEventId,
+    ) {
+        let previous = self
+            .inner
+            .own_thread_receipt
+            .lock()
+            .expect("mutex is not poisoned")
+            .replace(event_id.clone());
+        if previous.as_ref() == Some(&event_id) {
+            return;
+        }
+
+        let matrix_room = self.inner.matrix_room.clone();
+        let thread = ReceiptThread::Thread(root.to_owned());
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .send_single_receipt(receipt_type, thread, event_id)
+                .await
+        });
+
+        if let Err(receipt_error) = handle.await.expect("task was not aborted") {
+            error!("Could not send read receipt: {receipt_error}");
+            self.inner
+                .own_thread_receipt
+                .lock()
+                .expect("mutex is not poisoned")
+                .take();
         }
     }
 

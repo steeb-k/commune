@@ -403,19 +403,31 @@ internal object Clock {
     var is24Hour: Boolean by androidx.compose.runtime.mutableStateOf(true)
         private set
 
+    /// The time zone the phone is in, by its ID: state for the same
+    /// reason.
+    private var zone: String by androidx.compose.runtime.mutableStateOf(
+        java.util.TimeZone.getDefault().id,
+    )
+
     fun refresh(context: android.content.Context) {
         val now = android.text.format.DateFormat.is24HourFormat(context)
         if (now != is24Hour) is24Hour = now
+        val zoneNow = java.util.TimeZone.getDefault().id
+        if (zoneNow != zone) zone = zoneNow
     }
 
     /// The pattern for a time of day, for composing into a longer one.
     val pattern: String get() = if (is24Hour) "HH:mm" else "h:mm a"
 
-    fun time(millis: Long): String =
-        java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(millis))
+    /// The time, or the day, by the given pattern, where the phone is now.
+    fun format(pattern: String, millis: Long): String =
+        java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault())
+            .apply { timeZone = java.util.TimeZone.getTimeZone(zone) }
+            .format(java.util.Date(millis))
+
+    fun time(millis: Long): String = format(pattern, millis)
 
     /// A date pattern followed by the time of day.
     fun dated(datePattern: String, millis: Long): String =
-        java.text.SimpleDateFormat("$datePattern, $pattern", java.util.Locale.getDefault())
-            .format(java.util.Date(millis))
+        format("$datePattern, $pattern", millis)
 }

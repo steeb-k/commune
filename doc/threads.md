@@ -178,7 +178,8 @@ A thread timeline is deliberately **not** "live" in the app's sense
 
 * Its bottom **is** the present — new thread events arrive from sync — so the
   history sticks to the bottom and scrolls down on entry, unlike a focused
-  timeline.
+  timeline. It could settle a pixel short and then not stick, which hid one's
+  own reply: `doc/guardrails.md`, "One pixel from the bottom is the bottom".
 * It paginates backwards through the SDK's thread pagination and never
   forwards; `has_reached_end` is true from birth.
 * It does not show the room-wide typing row, is not preloaded, and does not
@@ -498,6 +499,31 @@ first minute, and the tap on a thread reply". Seen on the emulator for both
 accounts, the second through its account switch. The thread opens at its
 newest reply and is not scrolled to the one the notification named — with
 several unread they are the same place or near it.
+
+### The receipt goes on an event of the thread — 23 December 2026
+
+A thread whose newest reply had been removed could not be marked as read: the
+receipt went on the newest event the thread's timeline had seen, the
+redaction, and Synapse answered 400, "is not related to thread". A homeserver
+goes by the relations it has stored. A redaction has none, and a removed reply
+has lost its own.
+
+`thread_receipt_target()` in `commune-core/src/session/room/thread_receipts.rs`
+picks the newest event that still belongs to the thread: a reply, or an edit
+of or a reaction to a reply that is still there. Somebody else's is preferred
+over our own, since that is what is unread. It reads the thread's event cache,
+and the relations in the store when the thread is not loaded.
+
+* `Timeline::send_receipt_resolved()` uses it for every thread timeline, so
+  **the desktop is fixed with it**: `Timeline::send_receipt()` in
+  `src/session/room/timeline/mod.rs` goes through the same function.
+* `mark_thread_read_as()` uses it through `Room::send_thread_receipt()`: the
+  reply a notification names may have been removed since.
+* With no event left there is nothing to send, and nothing is.
+
+An unread thread keeps its room's badge up in the Android room list; the
+desktop's does not count threads. `doc/android-rooms.md`, "Fixes from the
+fourth pass".
 
 ### A thread that stopped at its newest few replies — 23 December 2026
 

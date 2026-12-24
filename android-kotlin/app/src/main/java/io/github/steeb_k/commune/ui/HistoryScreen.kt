@@ -61,11 +61,7 @@ import io.github.steeb_k.commune.CommuneState
 import io.github.steeb_k.commune.R
 import io.github.steeb_k.commune.core.FfiHistoryEvent
 import io.github.steeb_k.commune.core.FfiHistoryKind
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
-
-private val WHEN = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 
 @Composable
 fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
@@ -223,8 +219,6 @@ private sealed class TimelineEntry {
     class Cell(val event: FfiHistoryEvent, val index: Int) : TimelineEntry()
 }
 
-private val MONTH = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-
 /// The media grid as a timeline: month headers spanning the row, and a
 /// draggable scrubber along the edge that names where in time you are.
 @Composable
@@ -234,7 +228,7 @@ private fun MediaGrid(state: CommuneState, selected: Set<String>, toggle: (Strin
         val flat = mutableListOf<TimelineEntry>()
         var lastMonth: String? = null
         state.historyEvents.forEachIndexed { index, event ->
-            val month = MONTH.format(Date(event.timestamp.toLong()))
+            val month = Clock.format("MMMM yyyy", event.timestamp.toLong())
             if (month != lastMonth) {
                 flat.add(TimelineEntry.Month(month))
                 lastMonth = month
@@ -516,7 +510,7 @@ private fun FileRow(
             Text(event.body, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             Text(
                 listOfNotNull(
-                    WHEN.format(Date(event.timestamp.toLong())),
+                    Clock.format("MMM d, yyyy", event.timestamp.toLong()),
                     event.size?.let { formatSize(it.toLong()) },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,

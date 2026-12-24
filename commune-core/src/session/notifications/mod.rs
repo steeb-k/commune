@@ -17,12 +17,14 @@ use ruma::api::client::push::{Pusher, PusherIds, PusherInit, PusherKind, get_pus
 use tracing::{debug, info};
 
 mod body;
+mod notified;
 mod pushed;
 mod settings;
 
 pub(crate) use self::settings::spawn_load;
 pub use self::{
     body::NotificationBody,
+    notified::{NotifiedEvent, notified_event},
     pushed::{PushedFetchError, PushedNotification, fetch_pushed_event},
     settings::{
         NotificationsError, NotificationsGlobalSetting, NotificationsRoomSetting,
