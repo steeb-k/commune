@@ -18141,6 +18141,13 @@ data class FfiRoom (
     var `latestEventTimestamp`: kotlin.ULong
     , 
     /**
+     * The root of the thread the latest message is a reply in, when it is
+     * one. A notification made from this row has to open that thread and
+     * mark it read.
+     */
+    var `latestEventThreadRoot`: kotlin.String?
+    , 
+    /**
      * Whether the room is encrypted.
      */
     var `isEncrypted`: kotlin.Boolean
@@ -18182,6 +18189,7 @@ public object FfiConverterTypeFfiRoom: FfiConverterRustBuffer<FfiRoom> {
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -18205,6 +18213,7 @@ public object FfiConverterTypeFfiRoom: FfiConverterRustBuffer<FfiRoom> {
             FfiConverterBoolean.allocationSize(value.`latestEventIsOwn`) +
             FfiConverterOptionalString.allocationSize(value.`latestEventId`) +
             FfiConverterULong.allocationSize(value.`latestEventTimestamp`) +
+            FfiConverterOptionalString.allocationSize(value.`latestEventThreadRoot`) +
             FfiConverterBoolean.allocationSize(value.`isEncrypted`) +
             FfiConverterOptionalString.allocationSize(value.`directMemberId`)
     )
@@ -18227,6 +18236,7 @@ public object FfiConverterTypeFfiRoom: FfiConverterRustBuffer<FfiRoom> {
             FfiConverterBoolean.write(value.`latestEventIsOwn`, buf)
             FfiConverterOptionalString.write(value.`latestEventId`, buf)
             FfiConverterULong.write(value.`latestEventTimestamp`, buf)
+            FfiConverterOptionalString.write(value.`latestEventThreadRoot`, buf)
             FfiConverterBoolean.write(value.`isEncrypted`, buf)
             FfiConverterOptionalString.write(value.`directMemberId`, buf)
     }

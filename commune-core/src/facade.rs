@@ -692,6 +692,10 @@ pub struct FfiRoom {
     /// sends. The embedder uses it to drop a preview older than the newest
     /// message it has already announced for the room.
     pub latest_event_timestamp: u64,
+    /// The root of the thread the latest message is a reply in, when it is
+    /// one. A notification made from this row has to open that thread and
+    /// mark it read.
+    pub latest_event_thread_root: Option<String>,
     /// Whether the room is encrypted.
     pub is_encrypted: bool,
     /// The other user, when the room is a direct chat with one other user.
@@ -747,7 +751,10 @@ impl From<&Room> for FfiRoom {
                 .as_ref()
                 .is_some_and(|latest| latest.sender == room.matrix_room().own_user_id()),
             latest_event_id: latest.as_ref().map(|latest| latest.event_id.to_string()),
-            latest_event_timestamp: latest.map_or(0, |latest| latest.timestamp),
+            latest_event_timestamp: latest.as_ref().map_or(0, |latest| latest.timestamp),
+            latest_event_thread_root: latest
+                .and_then(|latest| latest.thread_root)
+                .map(|root| root.to_string()),
             is_encrypted: room.is_encrypted(),
             direct_member_id: room
                 .direct_member_user_id()

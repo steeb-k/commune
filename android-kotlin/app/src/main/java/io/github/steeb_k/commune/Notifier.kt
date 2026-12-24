@@ -396,12 +396,12 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
     /// An event the account's push rules notify for arrived with a sync:
     /// announce it, in its own words. Called on the main thread.
     ///
-    /// This is what announces a reply inside a thread and an invitation,
-    /// neither of which [update] can see — the room list names the latest
-    /// message of the room's own timeline, which a thread reply does not
-    /// change, and an invitation has no count — and it is what the GTK
-    /// application's notifications are made from. It is also the one that
-    /// knows an event is arriving now rather than being found unread,
+    /// This is what announces an invitation, which has no count for
+    /// [update] to see, and every message of a sync, of which the room list
+    /// names only the newest; and it is what the GTK application's
+    /// notifications are made from. The newest is claimed by whichever of
+    /// the two comes first, so both have to say which thread it is in. This
+    /// is also the one that knows an event is arriving now rather than being found unread,
     /// which is why a new account's quiet minute does not apply to it:
     /// only what is stamped before the login is that account's backlog.
     fun announce(notification: FfiSyncNotification) {
@@ -498,7 +498,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
             if (replacing != null) {
                 replaceFallback(
                     context, account, label, room.roomId, replacing, name, room.isDirect, sender, body, timestamp,
-                    count = count, canReply = canReply,
+                    count = count, canReply = canReply, threadRoot = room.latestEventThreadRoot,
                 )
             } else {
                 // The room may have come on screen while the sender was
@@ -506,7 +506,8 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 if (roomOnScreen(app(), account, room.roomId)) return@thread
                 postRoomMessage(
                     context, account, label, room.roomId, name, room.isDirect, sender, body, count, timestamp,
-                    canReply = canReply, quiet = quiet, eventId = room.latestEventId,
+                    canReply = canReply, quiet = quiet,
+                    threadRoot = room.latestEventThreadRoot, eventId = room.latestEventId,
                 )
             }
         }

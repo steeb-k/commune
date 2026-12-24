@@ -501,6 +501,13 @@ second after a post `activeRoomNotification()` now answers with what was
 posted. Every post and cancel of a room's notification therefore goes through
 `notifyRoom()` and `cancelRoomId()`.
 
+That was only half of it: 8 of 13 rounds still failed. The room list's newest
+message can be a reply in a thread, and when `Notifier.update()` announced it
+before `announce()` did, it did not say so. The core's `LatestMessage` now has
+the root of the thread, `FfiRoom` carries it as `latest_event_thread_root`, and
+both ways of announcing hand it over. A tap on such a notification opens the
+thread for the same reason.
+
 ## Rebase guide
 
 None of this touches a file upstream Fractal has: the Kotlin application and

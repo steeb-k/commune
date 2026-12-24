@@ -26,6 +26,27 @@ use crate::{matrix::original_message_event_from_raw, spawn_tokio};
 /// The type of the event that starts a poll in its stable form.
 const STABLE_POLL_START: &str = "m.poll.start";
 
+/// The root of the thread the given event is a reply in.
+fn thread_root(raw: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+    let value = raw.deserialize_as::<Value>().ok()?;
+    let relation = value.pointer("/content/m.relates_to")?;
+
+    (relation.get("rel_type")?.as_str()? == "m.thread")
+        .then(|| relation.get("event_id")?.as_str()?.try_into().ok())
+        .flatten()
+}
+
+/// What the store says of a message that was edited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EditedMessage {
+    /// The message.
+    event_id: OwnedEventId,
+    /// When it was sent.
+    timestamp: u64,
+    /// The root of the thread it is a reply in.
+    thread_root: Option<OwnedEventId>,
+}
+
 /// The newest message of a room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LatestMessage {
@@ -39,6 +60,9 @@ pub struct LatestMessage {
     /// When it was sent, in milliseconds since the Unix epoch. The time of
     /// the edit until the message itself was looked up.
     pub timestamp: u64,
+    /// The root of the thread it is a reply in. For an edited message, known
+    /// once the message itself was looked up.
+    pub thread_root: Option<OwnedEventId>,
     /// Whether this was read off an edit.
     from_edit: bool,
 }
@@ -52,6 +76,7 @@ impl LatestMessage {
                 body: message.content.msgtype.body().to_owned(),
                 event_id: message.event_id,
                 timestamp: message.origin_server_ts.0.into(),
+                thread_root: thread_root(raw),
                 from_edit: false,
             });
         }
@@ -79,6 +104,7 @@ impl LatestMessage {
             body: replacement.new_content.msgtype.body().to_owned(),
             event_id: replacement.event_id,
             timestamp: edit.origin_server_ts.0.into(),
+            thread_root: None,
             from_edit: true,
         })
     }
@@ -109,6 +135,7 @@ impl LatestMessage {
             body,
             event_id: value.get("event_id")?.as_str()?.try_into().ok()?,
             timestamp: value.get("origin_server_ts")?.as_u64()?,
+            thread_root: thread_root(raw),
             from_edit: false,
         })
     }
@@ -137,19 +164,20 @@ impl LatestMessage {
 pub(super) struct LatestMessageDetails {
     /// The newest stable poll of the room.
     poll: Option<LatestMessage>,
-    /// The message the SDK's answer is an edit of, and when it was sent.
-    edited: Option<(OwnedEventId, u64)>,
+    /// The message the SDK's answer is an edit of.
+    edited: Option<EditedMessage>,
 }
 
 impl LatestMessageDetails {
     /// The newest message of the room, given the SDK's answer.
     fn complete(&self, latest: Option<LatestMessage>) -> Option<LatestMessage> {
         let latest = latest.map(|mut latest| {
-            if let Some((event_id, timestamp)) = &self.edited
+            if let Some(edited) = &self.edited
                 && latest.from_edit
-                && latest.event_id == *event_id
+                && latest.event_id == edited.event_id
             {
-                latest.timestamp = *timestamp;
+                latest.timestamp = edited.timestamp;
+                latest.thread_root.clone_from(&edited.thread_root);
             }
             latest
         });
@@ -193,7 +221,11 @@ impl LatestMessageDetails {
             && let Ok(Some(original)) = store.find_event(room_id, &latest.event_id).await
             && let Some(timestamp) = original.timestamp()
         {
-            edited = Some((latest.event_id, timestamp.get().into()));
+            edited = Some(EditedMessage {
+                event_id: latest.event_id,
+                timestamp: timestamp.get().into(),
+                thread_root: thread_root(original.raw()),
+            });
         }
 
         Some(Self { poll, edited })
@@ -306,16 +338,50 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_in_a_thread_names_the_thread() {
+        let message = |relation: Value| {
+            LatestMessage::from_raw(&raw(&event(
+                "m.room.message",
+                "$message",
+                10,
+                json!({ "msgtype": "m.text", "body": "hi", "m.relates_to": relation }),
+            )))
+            .unwrap()
+        };
+
+        let reply = message(json!({
+            "rel_type": "m.thread",
+            "event_id": "$root",
+            "is_falling_back": true,
+            "m.in_reply_to": { "event_id": "$root" },
+        }));
+        assert_eq!(reply.thread_root.unwrap(), "$root");
+
+        let quote = message(json!({ "m.in_reply_to": { "event_id": "$other" } }));
+        assert_eq!(quote.thread_root, None);
+    }
+
+    #[test]
     fn an_edited_message_keeps_the_time_it_was_sent() {
         let details = LatestMessageDetails {
-            edited: Some(("$message".try_into().unwrap(), 20)),
+            edited: Some(EditedMessage {
+                event_id: "$message".try_into().unwrap(),
+                timestamp: 20,
+                thread_root: Some("$root".try_into().unwrap()),
+            }),
             poll: None,
         };
-        assert_eq!(details.complete(Some(edit())).unwrap().timestamp, 20);
+        let latest = details.complete(Some(edit())).unwrap();
+        assert_eq!(latest.timestamp, 20);
+        assert_eq!(latest.thread_root.unwrap(), "$root");
 
         // Looked up for another message: not this one's time.
         let details = LatestMessageDetails {
-            edited: Some(("$other".try_into().unwrap(), 20)),
+            edited: Some(EditedMessage {
+                event_id: "$other".try_into().unwrap(),
+                timestamp: 20,
+                thread_root: None,
+            }),
             poll: None,
         };
         assert_eq!(details.complete(Some(edit())).unwrap().timestamp, 50);
@@ -342,7 +408,11 @@ mod tests {
 
         // The poll came after the message, which was edited after the poll.
         let details = LatestMessageDetails {
-            edited: Some(("$message".try_into().unwrap(), 20)),
+            edited: Some(EditedMessage {
+                event_id: "$message".try_into().unwrap(),
+                timestamp: 20,
+                thread_root: None,
+            }),
             ..details
         };
         assert_eq!(details.complete(Some(edit())).unwrap().event_id, "$poll");
