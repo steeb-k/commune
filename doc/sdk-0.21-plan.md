@@ -273,6 +273,28 @@ implementation.
 `unstable-msc4426` feature. Only people on clients that support the same proposal
 would see it.
 
+## What the homeserver needs
+
+For Synapse, checked on 24 December 2026 against its documentation and the source
+of 1.163.0; the newest release was 1.167.1, a security release.
+
+| # | Feature | Synapse | Shown in `/_matrix/client/versions` as |
+| --- | --- | --- | --- |
+| 1-4, 7 | Search, edits, reasons, storage | Nothing | |
+| 5 | Block invites | 1.149 or newer, no setting | `org.matrix.msc4380.stable` |
+| 6 | Replace an attachment | Nothing new; `max_upload_size` applies | |
+| 8 | QR code sign-in | Matrix Authentication Service, then `experimental_features`: `msc4108_enabled` or `msc4388_mode` | `org.matrix.msc4108` |
+| 9 | Scheduled messages | 1.164 or newer, `max_event_delay_duration` | `org.matrix.msc4140` |
+| 10 | Message retention | `retention.enabled` and `experimental_features.msc1763_enabled` | |
+| 11 | User status | `include_profile_updates_in_sync` | `org.matrix.msc4429`, `org.matrix.msc4262` |
+
+* 1.164 is where Synapse got the endpoint that the SDK schedules through. An
+  older one can advertise delayed events and still refuse ours.
+* Synapse does not rate-limit reading a room's history or the key backup, so the
+  search sweep needs no exception there. It should be gentle all the same.
+* **`retention.enabled` deletes messages from the server for good** wherever a
+  policy applies. It is not to be turned on to try item 10.
+
 ## Left alone on purpose
 
 The SDK now has its own version of several things Commune does by hand: mutual
