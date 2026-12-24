@@ -214,11 +214,13 @@ mod imp {
                 // The homeserver refuses changes, so the address can only be
                 // looked at.
                 let row = adw::ActionRow::new();
+                row.set_use_markup(false);
                 row.set_title(&address);
                 return row.upcast();
             }
 
             let row = RemovableRow::new();
+            row.set_use_markup(false);
             row.set_title(&address);
             row.set_remove_button_tooltip_text(Some(gettext_f(
                 "Remove “{address}”",

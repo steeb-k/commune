@@ -70,6 +70,33 @@ Two settings on the client builder, in `utils/matrix/mod.rs`:
   there to prevent.
 * **In the cache directory**, not with the data, because the event cache can
   rebuild it. It is `cache_path.join("search_index")`.
+  **On Android it is with the data** (`data_path.join("search_index")`,
+  since 22 December 2026): the system empties an application's cache while
+  it runs when storage is low, and an index whose directory has gone fails
+  every batch with `Failed to acquire Lockfile: IoError(NotFound)` until the
+  process restarts. An index left in the cache by an older build is removed
+  at start. Seen failing on the emulator before the change; the change
+  itself was not provoked, only run.
+
+**The passphrase is the index's key as it is, since `matrix-sdk` 0.20.** The
+SDK stopped stretching it with PBKDF2, which made opening each room's index
+slow, and asks for a high-entropy key instead. The session's passphrase is
+thirty random alphanumeric characters (`secret/mod.rs`), which is one. **An
+index written by an older build cannot be opened with the new derivation, and
+the SDK deletes and recreates it**: the first start after the move to
+`matrix-sdk-0.21.0` (23 December 2026) starts every room's index empty. The
+same start empties the event cache (its schema went from 16 to 21), so what
+is fetched again is indexed on its way in and the two stay in step; a room
+is searchable as far back as it has been read since. An older build pointed
+at the new index would in turn fail to open it and — being older — would
+not recreate it.
+
+Seen on that day, on data the previous build had written: the desktop logged
+"Recreating the search index: … Invalid MAC" once for each room at its first
+start, and the Android application logged it for a room when that room was
+first searched. After it, a search
+in an encrypted room found a message from before the update on both, the
+room having been opened since.
 
 Left at its default the store is in memory, which means reindexing from
 nothing on every launch. That is the failure mode to watch for if this line is
@@ -131,6 +158,13 @@ a cache lookup; every one would be a tantivy commit; and the stream only runs
 while a view is subscribed, so it would not cover more than the sweep does.
 The sweep is one pass, at the one moment the index is read.
 
+**Upstream closed this hole in `matrix-sdk` 0.20** — the index has its own
+channel now, and "events that were unable to decrypt when received, and got
+decrypted later on, are now indexed for search". The sweep stays: it is also
+what repairs an index that was created after the events were stored, it is
+idempotent, and nothing in the SDK does that unless
+`EventCache::run_search_backfill()` is called, which nothing here does.
+
 ### Re-index This Room
 
 **Re-index This Room** is the remedy for the upgrade hole, and now the explicit
@@ -185,9 +219,13 @@ is real.
 
 ## Results are newest first
 
-The server sorts that way on request (`OrderBy::Recent`). The index sorts by
-relevance only, so all of its results are fetched in one go — `LOCAL_MAX_RESULTS`,
-500 — and ordered here before being handed out a page at a time from `pending`.
+The server sorts that way on request (`OrderBy::Recent`). The index sorted by
+relevance only until `matrix-sdk` 0.20 and sorts newest first since, by the
+timestamp it stored with each event. All of its results are still fetched in
+one go — `LOCAL_MAX_RESULTS`, 500 — and ordered here, by the events' own
+`origin_server_ts`, before being handed out a page at a time from `pending`.
+What the SDK's change buys is that a search with more than 500 matches now
+loses its oldest ones rather than its least relevant ones.
 
 In a conversation the recent match is usually the one being looked for. This
 is why the two paths present the same way despite paginating differently: the
@@ -293,6 +331,60 @@ second one, and clears itself after three seconds — a permanent highlight on a
 live timeline reads as a selection. Rows built after it is set pick it up in
 `bind_list_item_to_item` like the focused one; rows already on screen are walked
 and updated, which is what `update_target_event_rows()` is for.
+
+**The row is kept clear of _Back to Latest_.** `GtkListView::scroll_to()`
+scrolls no further than it must, so a target that was below the view landed
+flush with the bottom edge, under the button drawn over that corner. The list
+view takes no margin, so `clear_scroll_btn_after_scroll()` nudges the row up
+two frames after the scroll, by the button's height and twice its margin, and
+never by more than would push the row's top out. A timeline just focused on an
+event often has nothing below it yet, so the nudge is retried every quarter
+second for three seconds while the row still sits in that corner, and stops
+the moment somebody scrolls. Since 22 December 2026.
+
+**A link to an event is a way in too.** A `matrix.to` or `matrix:` link to an
+event inside a message has no pill, and `GtkLabel` used to hand it to the
+browser. `activate_matrix_link()` in `src/utils/matrix/mod.rs` is connected to
+`activate-link` on every message label (`new_message_label()` and
+`LabelWithWidgets`) and gives any Matrix URI to `session.show-matrix-uri`,
+which for an event is `show_room_event()`: select the room, then
+`focus_on_event()` as above. A threaded reply lands in a timeline focused on
+it, which shows its thread (`doc/threads.md`); it does not open the thread's
+own view with its composer. A room the user is not in gets the room preview.
+
+### A jump in place has to switch off the stick to the bottom
+
+Found on 22 December 2026: a search result for a message **the live timeline
+already held** closed the search and showed the bottom of the room, with no
+highlight in sight. The jump did run. `RoomHistory` sticks to the bottom
+while the view is at the bottom, and the room was at the bottom when the
+search was opened; closing the search maps the list again, its upper bound
+changes, and `scroll_max_value_changed()` — which only asked whether the
+view was sticky — scrolled back down over the jump. An idle callback queued
+by an earlier `scroll_down()` could do the same. A focused timeline never
+had the problem, because stickiness is off there, which is why the jump to
+an unloaded message always worked and this one never did.
+
+`highlight_event()` now clears `is_sticky` and `is_auto_scrolling`;
+`can_stick_to_bottom()` — not focused, and nothing highlighted — guards both
+places the view re-sticks, in `scroll_value_changed()` and
+`scroll_max_value_changed()`; `scroll_down()`'s idle callback returns when
+the auto-scroll was cancelled before it ran; and `restore_sticky()` puts the
+stick back when the highlight is cleared with the view at the bottom. The
+pinned list's jump goes through the same code and was checked after the
+fix: it lands on the message. Before the fix it had the same fault whenever
+the room was at the bottom.
+
+### A reply's quote goes to the message it quotes
+
+`room-history.focus-on-event` takes an event ID, and the quote above a reply
+(`message_row/reply.rs`) activates it on a click, with a pointer cursor and
+the tooltip _Go to Message_. `show_event_from_row()` behind it differs from
+`focus_on_event()` in one way: when the timeline on screen — a thread's, or
+a focused one — holds the event, it is highlighted there, so that a quote
+clicked inside a thread does not throw the user out of the thread. Anything
+else is `focus_on_event()`. The click is a bubble-phase gesture, so a link
+or a mention inside the quote still takes its own click.
 
 ## Two bugs fixed on the way
 
@@ -448,4 +540,23 @@ Integration points, which are where a rebase will conflict:
   moment it is needed, rather than a second visit to press a button.
 * A persistent index on Windows. It is in memory there, so every launch starts
   from nothing and only the history loaded since is searchable.
-* Highlighting the matched terms within a result row.
+* Highlighting the matched terms within a result row — on the desktop. The
+  Android page does (below).
+
+## On Android
+
+`ui/RoomSearchScreen.kt`, second round of 22 December 2026, compiled and not
+yet seen. The page was a list of plain text that could not be tapped. Now:
+the keyboard's search key searches and the field has the cursor as the page
+opens; "Searching…" shows while it does; a result names its sender by
+display name (from the room's member list, the localpart for somebody who
+has left); every word of the term is marked in the body; "No messages found
+for …" is told apart from "nothing searched yet" and from a failure; and a
+result opens the room at its message through `CommuneState.jumpToEvent()`.
+
+That jump is both halves of `focus_on_event()` above: the live timeline
+when it holds the message, and otherwise a timeline focused on it, which the
+facade exports as `open_focused_timeline()` with pagination both ways. It
+used to be the first half alone, with forty pages of history pulled in to
+look for the message and a toast when that was not enough.
+`doc/android-room-screen.md`, "Going to a message", has the mechanism.

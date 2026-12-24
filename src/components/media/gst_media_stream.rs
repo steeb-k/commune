@@ -18,7 +18,7 @@
 
 use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
 
-use super::video_player_renderer::VideoPlayerRenderer;
+use super::{video_player::release_player, video_player_renderer::VideoPlayerRenderer};
 
 /// Convert a `GStreamer` time, in nanoseconds, to the microseconds that
 /// [`gtk::MediaStream`] counts in.
@@ -39,7 +39,9 @@ mod imp {
         /// The renderer that the player draws with.
         renderer: VideoPlayerRenderer,
         /// The player driving the stream.
-        player: OnceCell<gst_play::Play>,
+        ///
+        /// It is gone once the stream is disposed.
+        player: RefCell<Option<gst_play::Play>>,
         /// The paintable that the player renders into.
         paintable: OnceCell<gdk::Paintable>,
         /// The watch on the player's message bus.
@@ -58,8 +60,9 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            let bus_guard = self
-                .player()
+            let player = gst_play::Play::new(Some(self.renderer.clone()));
+
+            let bus_guard = player
                 .message_bus()
                 .add_watch_local(clone!(
                     #[weak(rename_to = imp)]
@@ -76,6 +79,7 @@ mod imp {
                 ))
                 .expect("adding message bus watch succeeds");
             self.bus_guard.replace(Some(bus_guard));
+            self.player.replace(Some(player));
 
             // The sink hands out a single paintable for the lifetime of the
             // player, so what it paints changes under us rather than the
@@ -94,9 +98,13 @@ mod imp {
         }
 
         fn dispose(&self) {
-            self.player().stop();
-            self.player().message_bus().set_flushing(true);
             self.bus_guard.take();
+
+            // Not dropped here: that joins the player's thread, and on the
+            // main thread that can wait forever.
+            if let Some(player) = self.player.take() {
+                release_player(player);
+            }
         }
     }
 
@@ -120,12 +128,18 @@ mod imp {
 
     impl MediaStreamImpl for GstMediaStream {
         fn play(&self) -> bool {
-            self.player().play();
+            let Some(player) = self.player() else {
+                return false;
+            };
+
+            player.play();
             true
         }
 
         fn pause(&self) {
-            self.player().pause();
+            if let Some(player) = self.player() {
+                player.pause();
+            }
         }
 
         fn seek(&self, timestamp: i64) {
@@ -135,22 +149,27 @@ mod imp {
                 return;
             };
 
-            self.player().seek(gst::ClockTime::from_useconds(timestamp));
+            if let Some(player) = self.player() {
+                player.seek(gst::ClockTime::from_useconds(timestamp));
+            }
         }
 
         fn update_audio(&self, muted: bool, volume: f64) {
-            self.player().set_mute(muted);
+            let Some(player) = self.player() else {
+                return;
+            };
+
+            player.set_mute(muted);
             // `GtkMediaStream` volume is what the user hears, `GstPlay` volume
             // is a linear factor.
-            self.player().set_volume(volume * volume * volume);
+            player.set_volume(volume * volume * volume);
         }
     }
 
     impl GstMediaStream {
-        /// The player driving this stream.
-        fn player(&self) -> &gst_play::Play {
-            self.player
-                .get_or_init(|| gst_play::Play::new(Some(self.renderer.clone())))
+        /// The player driving this stream, if the stream was not disposed.
+        fn player(&self) -> Option<gst_play::Play> {
+            self.player.borrow().clone()
         }
 
         /// The paintable that the player renders into.
@@ -160,7 +179,11 @@ mod imp {
 
         /// Set the file to play.
         pub(super) fn set_file(&self, file: &gio::File) {
-            self.player().set_uri(Some(file.uri().as_ref()));
+            let Some(player) = self.player() else {
+                return;
+            };
+
+            player.set_uri(Some(file.uri().as_ref()));
 
             // Preroll, which is what makes the stream prepared, and what
             // `GtkMediaFile` does the moment it is given a file. Callers count
@@ -171,7 +194,7 @@ mod imp {
             //
             // The video path never hit this because `GtkVideo` autoplays, which
             // starts the pipeline itself.
-            self.player().pause();
+            player.pause();
         }
 
         /// Tell the stream what it is playing, if it does not know yet.
@@ -188,7 +211,7 @@ mod imp {
                 return;
             }
 
-            let Some(media_info) = self.player().media_info() else {
+            let Some(media_info) = self.player().and_then(|player| player.media_info()) else {
                 obj.stream_prepared(true, true, false, 0);
                 return;
             };
@@ -242,7 +265,9 @@ mod imp {
                     }
 
                     if obj.is_loop() {
-                        self.player().seek(gst::ClockTime::ZERO);
+                        if let Some(player) = self.player() {
+                            player.seek(gst::ClockTime::ZERO);
+                        }
                     } else {
                         obj.stream_ended();
                     }

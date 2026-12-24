@@ -1,4 +1,6 @@
 use adw::subclass::prelude::*;
+use commune_core::session::SendFailureReason;
+use gettextrs::gettext;
 use gtk::{glib, glib::clone, prelude::*};
 
 use crate::session::MessageState;
@@ -25,6 +27,8 @@ mod imp {
         state: Cell<MessageState>,
         #[template_child]
         stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        pub(super) error_image: TemplateChild<gtk::Image>,
     }
 
     #[glib::object_subclass]
@@ -131,5 +135,23 @@ impl MessageStateStack {
     /// Create a new `MessageStateStack`.
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    /// Set why the message was not sent, for the tooltip of the error icon.
+    pub(super) fn set_failure_reason(&self, reason: Option<SendFailureReason>) {
+        let text = match reason {
+            Some(SendFailureReason::NotAllowed) => {
+                gettext("Not sent: you do not have permission to send this here")
+            }
+            Some(SendFailureReason::TooLarge) => gettext("Not sent: it is too large"),
+            Some(SendFailureReason::Untrusted) => {
+                gettext("Not sent: this room has sessions that are not verified")
+            }
+            Some(SendFailureReason::MissingFile) => {
+                gettext("Not sent: the file is no longer available")
+            }
+            Some(SendFailureReason::Other) | None => gettext("Message Cannot Be Sent"),
+        };
+        self.imp().error_image.set_tooltip_text(Some(&text));
     }
 }

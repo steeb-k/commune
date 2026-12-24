@@ -1,4 +1,5 @@
 use adw::{prelude::*, subclass::prelude::*};
+use commune_core::session::Poll;
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use matrix_sdk::EncryptionState;
@@ -8,7 +9,10 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     OwnedEventId, OwnedTransactionId,
-    events::room::message::{FormattedBody, MessageType},
+    events::{
+        MessageLikeEventType,
+        room::message::{FormattedBody, MessageType},
+    },
 };
 use tracing::{error, warn};
 use url::Url;
@@ -20,6 +24,7 @@ use super::{
     caption::MessageCaption,
     file::MessageFile,
     info::{MessageInfo, MessageInfoIcon},
+    poll::MessagePoll,
     reply::MessageReply,
     text::MessageText,
     url_preview::MessageUrlPreview,
@@ -32,7 +37,7 @@ use crate::{
     session::{Event, Member, Room},
     session_view::room_history::message_toolbar::MessageEventSource,
     spawn,
-    utils::matrix::{MediaMessage, MessageCacheKey, previewable_url},
+    utils::matrix::{MediaMessage, MessageCacheKey, poll_summary, previewable_url},
 };
 
 /// The setting that says whether a link should be previewed.
@@ -86,9 +91,74 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for MessageContent {}
+    impl ObjectImpl for MessageContent {
+        fn constructed(&self) {
+            self.parent_constructed();
 
-    impl WidgetImpl for MessageContent {}
+            // `AdwBin` comes with a layout manager, and a widget that has
+            // one is never asked to measure itself.
+            self.obj().set_layout_manager(None::<gtk::LayoutManager>);
+        }
+    }
+
+    impl WidgetImpl for MessageContent {
+        /// Measure the content, saying the truth about how low it can be.
+        ///
+        /// A bubble is not stretched over the line, and for a widget that is
+        /// not stretched GTK asks how wide it would be at the height it was
+        /// given, after checking that height against the least the widget
+        /// says it can ever be. A `GtkGrid` answers that last question with
+        /// its height at its *narrowest*, where every label is one word
+        /// wide: a reply, or a message of several blocks, said it needed
+        /// over a thousand pixels, was given the eighty it does need, and
+        /// GTK warned on every allocation of every such row. What it can
+        /// least be is its height at its widest, so that is the answer
+        /// here, and the width for a height below what the child claims is
+        /// the width without one.
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let Some(child) = self.obj().child().filter(WidgetExt::should_layout) else {
+                return (0, 0, -1, -1);
+            };
+
+            let unbounded = child.measure(gtk::Orientation::Vertical, -1);
+
+            if orientation == gtk::Orientation::Horizontal {
+                let for_size = if for_size < unbounded.0 { -1 } else { for_size };
+                let (min, nat, ..) = child.measure(orientation, for_size);
+                return (min, nat, -1, -1);
+            }
+
+            if for_size >= 0 {
+                return child.measure(orientation, for_size);
+            }
+
+            let (_, nat_width, ..) = child.measure(gtk::Orientation::Horizontal, -1);
+            let widest = child.measure(orientation, nat_width);
+
+            if widest.0 < unbounded.0 {
+                widest
+            } else {
+                unbounded
+            }
+        }
+
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            // What the layout manager used to say for it: without this a
+            // widget is taken to have one size, and a message that wraps is
+            // given the height of one that does not.
+            self.obj()
+                .child()
+                .map_or(gtk::SizeRequestMode::ConstantSize, |child| {
+                    child.request_mode()
+                })
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = self.obj().child().filter(WidgetExt::should_layout) {
+                child.allocate(width, height, baseline, None);
+            }
+        }
+    }
     impl BinImpl for MessageContent {}
 
     impl MessageContent {
@@ -214,8 +284,11 @@ impl MessageContent {
                         && replied_to_sender.can_notify_room();
 
                     let reply = MessageReply::new();
+                    // The core has no header for a poll; see
+                    // `Event::can_show_header()`.
                     reply.set_show_related_content_header(
-                        replied_to_event.content.can_show_header(),
+                        replied_to_event.content.can_show_header()
+                            || replied_to_event.content.as_poll().is_some(),
                     );
                     reply.set_related_content_sender(replied_to_sender.upcast_ref());
                     reply.related_content().build_content(
@@ -226,14 +299,21 @@ impl MessageContent {
                         None,
                         event.reply_to_id(),
                     );
-                    reply.content().build_content(
-                        event.content(),
-                        ContentFormat::Natural,
-                        &event.sender(),
-                        detect_at_room,
-                        event.transaction_id(),
-                        event.event_id(),
-                    );
+                    reply.set_related_event_id(event.reply_to_id());
+                    if event.is_poll() {
+                        reply
+                            .content()
+                            .build_poll_content(event, ContentFormat::Natural);
+                    } else {
+                        reply.content().build_content(
+                            event.content(),
+                            ContentFormat::Natural,
+                            &event.sender(),
+                            detect_at_room,
+                            event.transaction_id(),
+                            event.event_id(),
+                        );
+                    }
                     self.set_child(Some(&reply));
 
                     self.imp().update_visual_media_widget();
@@ -244,14 +324,18 @@ impl MessageContent {
             }
         }
 
-        self.build_content(
-            event.content(),
-            format,
-            &event.sender(),
-            detect_at_room,
-            event.transaction_id(),
-            event.event_id(),
-        );
+        if event.is_poll() {
+            self.build_poll_content(event, format);
+        } else {
+            self.build_content(
+                event.content(),
+                format,
+                &event.sender(),
+                detect_at_room,
+                event.transaction_id(),
+                event.event_id(),
+            );
+        }
 
         self.imp().update_visual_media_widget();
     }
@@ -335,6 +419,26 @@ trait MessageContentContainer: ChildPropertyExt {
                     let child = self.child_or_default::<MessageInfo>();
                     child.set_info(MessageInfoIcon::Info, &gettext("This message was removed."));
                 }
+                // A poll gets here when it is quoted: the poll of a row is
+                // built by `build_poll_content()`, from its event. The
+                // unstable form carries its question; of the stable form the
+                // SDK keeps nothing but the type.
+                MsgLikeKind::Poll(state) => {
+                    let child = self.child_or_default::<MessageText>();
+                    child.with_markup(
+                        None,
+                        poll_summary(Some(&Poll::from_state(&state, None).question)),
+                        &room,
+                        format,
+                        false,
+                    );
+                }
+                MsgLikeKind::Other(other)
+                    if *other.event_type() == MessageLikeEventType::PollStart =>
+                {
+                    let child = self.child_or_default::<MessageText>();
+                    child.with_markup(None, poll_summary(None), &room, format, false);
+                }
                 msg_like_kind => {
                     warn!("Unsupported message-like event content: {msg_like_kind:?}");
                     let child = self.child_or_default::<MessageInfo>();
@@ -347,6 +451,25 @@ trait MessageContentContainer: ChildPropertyExt {
                 child.set_info(MessageInfoIcon::Warning, &gettext("Unsupported event"));
             }
         }
+    }
+
+    /// Build the content widget of the poll that the given event is as a child
+    /// of this widget.
+    ///
+    /// A poll is drawn from its event rather than from the event's content,
+    /// because the count of a stable poll is the timeline's and not the
+    /// item's. Where there is only room for a line, it is its question.
+    fn build_poll_content(&self, event: &Event, format: ContentFormat) {
+        if format == ContentFormat::Natural {
+            let child = self.child_or_default::<MessagePoll>();
+            child.set_event(event);
+            return;
+        }
+
+        let poll = event.poll();
+        let summary = poll_summary(poll.as_ref().map(|poll| poll.question.as_str()));
+        let child = self.child_or_default::<MessageText>();
+        child.with_markup(None, summary, &event.room(), format, false);
     }
 
     /// Build the content widget of the given message as a child of this widget.
@@ -554,6 +677,9 @@ fn could_not_decrypt_message(encrypted_message: &EncryptedMessage) -> String {
             "The sender did not share the key with this device, because it is not verified.",
         ),
         UtdCause::WithheldBySender => gettext("The sender did not share the key with this device."),
+        UtdCause::Malformed => gettext(
+            "This message cannot be decrypted, what was sent is not a valid encrypted message.",
+        ),
         UtdCause::Unknown => gettext(
             "Could not decrypt this message, decryption will be retried once the keys are available.",
         ),

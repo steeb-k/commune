@@ -97,6 +97,19 @@ thing only a screenshot catches.
 `OverlappingAvatars` is the one that could not have it anyway: it crops its
 children, so a badge in the corner would be cut in half.
 
+## On Android
+
+The Kotlin application reads `user_presence()` and nothing else: there is no
+badge on timeline avatars and no setting beyond the one that publishes our
+own. The member list (`ui/MembersScreen.kt`) is the one place a badge is
+drawn, and since 22 December 2026 it is drawn consistently: a dot on the
+avatar's corner for every joined member when sync has delivered a presence
+for at least one of them — hollow where it is unknown, which keeps
+"Unknown is not Offline" true on screen — and for nobody when it has
+delivered none, which is what a homeserver with presence turned off looks
+like from here. The member profile sheet names the presence in words when it
+is known and says nothing when it is not.
+
 ## Files
 
 | File | What |

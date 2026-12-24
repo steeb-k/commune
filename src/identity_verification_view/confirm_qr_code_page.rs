@@ -128,7 +128,7 @@ impl ConfirmQrCodePage {
             imp.question
                 .set_label(&gettext("Does the other session show a confirmation?"));
         } else {
-            let name = verification.user().display_name();
+            let name = glib::markup_escape_text(&verification.user().display_name());
             imp.question.set_markup(&gettext_f(
                 // Translators: Do NOT translate the content between '{' and '}', this is a
                 // variable name.

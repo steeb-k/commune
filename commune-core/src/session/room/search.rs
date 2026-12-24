@@ -41,8 +41,10 @@ use crate::{
 pub const RESULTS_PAGE_SIZE: usize = 20;
 /// The maximum number of results requested from the local search index.
 ///
-/// The index returns results ordered by relevance, so all of them must be
-/// fetched before they can be presented ordered by recency.
+/// Since matrix-sdk 0.20 the index returns results newest first, so a search
+/// that hits this limit is missing the oldest matches, not arbitrary ones. All
+/// of them are still fetched at once, because the application pages them
+/// itself.
 const LOCAL_MAX_RESULTS: usize = 500;
 
 /// Characters with a special meaning for the query parser of the local search
@@ -442,7 +444,7 @@ impl RoomSearch {
                 .await
                 .map_err(|error| error.to_string())?;
 
-            if results.len() == LOCAL_MAX_RESULTS {
+            if results.events.len() == LOCAL_MAX_RESULTS {
                 debug!(
                     "Reached the maximum number of local search results, some messages \
                      matching the search are not presented"
@@ -451,8 +453,8 @@ impl RoomSearch {
 
             // The index only stores event IDs, so the events themselves must be
             // loaded from the local store.
-            let mut events = Vec::with_capacity(results.len());
-            for (_score, event_id) in results {
+            let mut events = Vec::with_capacity(results.events.len());
+            for (_timestamp, event_id) in results.events {
                 match matrix_room.load_or_fetch_event(&event_id, None).await {
                     Ok(event) => events.push(event),
                     Err(error) => {
@@ -484,8 +486,10 @@ impl RoomSearch {
             }
         };
 
-        // The index sorts results by relevance, but a conversation is read by
-        // recency, so present the most recent matches first.
+        // A conversation is read by recency, so present the most recent
+        // matches first. The index sorts that way too since matrix-sdk 0.20,
+        // by the timestamp it stored; this sort is what keeps the order the
+        // events' own `origin_server_ts` whatever the index does.
         let mut message_events = events
             .iter()
             .filter_map(|event| original_message_event_from_raw(event.raw()))
@@ -592,6 +596,7 @@ impl RoomSearch {
 
         let (room_cache, _drop_handles) = client
             .event_cache()
+            .ok_or_else(|| "the event cache is disabled".to_owned())?
             .room(room_id)
             .await
             .map_err(|error| error.to_string())?;

@@ -303,11 +303,13 @@ mod imp {
                 avatar.set_size(24);
                 avatar.set_data(Some(room.avatar_data().clone()));
 
-                let row = adw::ActionRow::builder()
-                    .activatable(true)
-                    .use_markup(false)
-                    .title(room.display_name())
-                    .build();
+                // One after the other and in this order: handed to the
+                // builder together, the title was set while the row still
+                // read it as markup, and a room called "Files & Audio" was
+                // a warning in the log.
+                let row = adw::ActionRow::builder().activatable(true).build();
+                row.set_use_markup(false);
+                row.set_title(&room.display_name());
                 row.add_prefix(&avatar);
 
                 self.mutual_rooms_list.append(&row);

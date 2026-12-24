@@ -48,8 +48,15 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var state: CommuneState
 
+    /// Whether the notification prompt is up right now: two callers can
+    /// ask in the same moment, and the system refuses a second request
+    /// outright while the first is on screen.
+    private var notificationPromptUp = false
+
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            notificationPromptUp = false
+        }
 
     private val qrScanner =
         registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
@@ -66,6 +73,16 @@ class MainActivity : ComponentActivity() {
             if (uris.isNotEmpty()) state.queueAttachmentsFromUris(uris)
         }
 
+    // The system photo picker: pictures and videos, several at once, with
+    // no storage permission — it hands over only what was picked. On a
+    // device without one the contract falls back to the document picker
+    // by itself. What comes back goes onto the same preview page as a
+    // picked file.
+    private val visualMediaPicker =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+            if (uris.isNotEmpty()) state.queueAttachmentsFromUris(uris)
+        }
+
     /// The file the camera app was last asked to fill, until it answers.
     /// `TakePicture` reports only whether a picture was taken, not where,
     /// so the activity has to remember the URI it handed over; it is also
@@ -75,12 +92,25 @@ class MainActivity : ComponentActivity() {
 
     /// The composer's "Take Photo". A shot that came back goes through
     /// `queueAttachmentsFromUris` exactly as a picked file does, so it
-    /// lands in the same "Send File?" preview and nothing is sent until
+    /// lands in the same attachment preview page and nothing is sent until
     /// that is confirmed. A cancelled shot leaves behind the empty file the
     /// camera was given, and that is removed here rather than left to sit
     /// in the cache.
     private val photoTaker =
         registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+            val uri = cameraUri ?: return@registerForActivityResult
+            cameraUri = null
+            if (taken) {
+                state.queueAttachmentsFromUris(listOf(uri))
+            } else {
+                cameraFile(uri)?.delete()
+            }
+        }
+
+    /// The composer's "Record Video": the camera app again, asked for a
+    /// video, which it writes where `takePhoto()` has photos written.
+    private val videoTaker =
+        registerForActivityResult(ActivityResultContracts.CaptureVideo()) { taken ->
             val uri = cameraUri ?: return@registerForActivityResult
             cameraUri = null
             if (taken) {
@@ -105,11 +135,21 @@ class MainActivity : ComponentActivity() {
     /// itself: CAMERA is declared in the manifest for calls and the QR
     /// scanner, and an application that declares it and has not been
     /// granted it is refused IMAGE_CAPTURE with a SecurityException.
-    private fun takePhoto() {
+    private fun takePhoto() = capture(video = false)
+
+    private fun recordVideo() = capture(video = true)
+
+    private fun capture(video: Boolean) {
         val ensure = state.ensureCameraPermission ?: return
         ensure { granted ->
             if (!granted) {
-                state.toast("Taking a photo needs the camera permission")
+                state.toast(
+                    if (video) {
+                        "Recording a video needs the camera permission"
+                    } else {
+                        "Taking a photo needs the camera permission"
+                    }
+                )
                 return@ensure
             }
             val dir = cameraDir()
@@ -121,16 +161,22 @@ class MainActivity : ComponentActivity() {
             dir.mkdirs()
             val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
                 .format(java.util.Date())
-            val file = java.io.File(dir, "IMG_$stamp.jpg")
+            val file = java.io.File(dir, if (video) "VID_$stamp.mp4" else "IMG_$stamp.jpg")
             val uri = androidx.core.content.FileProvider
                 .getUriForFile(this, "$packageName.updates", file)
             cameraUri = uri
             try {
-                photoTaker.launch(uri)
+                if (video) videoTaker.launch(uri) else photoTaker.launch(uri)
             } catch (_: android.content.ActivityNotFoundException) {
                 cameraUri = null
                 file.delete()
-                state.toast("There is no camera app to take a photo with")
+                state.toast(
+                    if (video) {
+                        "There is no camera app to record a video with"
+                    } else {
+                        "There is no camera app to take a photo with"
+                    }
+                )
             }
         }
     }
@@ -138,6 +184,16 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         cameraUri?.let { outState.putString("camera_uri", it.toString()) }
+        // Where the application is, for a process the system ends while
+        // it is in the background: the rebuilt window opens the room it
+        // was in, and the thread, instead of the room list.
+        if (::state.isInitialized) {
+            state.currentPlace()?.let { (account, roomId, threadRoot) ->
+                outState.putString("place_account", account)
+                outState.putString("place_room", roomId)
+                outState.putString("place_thread", threadRoot)
+            }
+        }
     }
 
     private val avatarPicker =
@@ -183,7 +239,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra("room_id")?.let { state.openRoomById(it) }
+        intent.getStringExtra("room_id")?.let {
+            state.openRoomById(it, intent.getStringExtra("account"), intent.getStringExtra("thread_root"))
+        }
         handleRedirect(intent)
         handleMatrixLink(intent)
         handleShare(intent)
@@ -210,7 +268,9 @@ class MainActivity : ComponentActivity() {
         val text = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
         if (uris.isEmpty() && text.isNullOrBlank()) return
         val target = intent.getStringExtra(android.content.Intent.EXTRA_SHORTCUT_ID)
-        // Handled once: the intent stays on the activity across rotations.
+        // Handled once: the intent stays on the activity for as long as
+        // this instance lives. That covers this process only — a relaunch
+        // gets the system's untouched copy, which `onCreate` turns away.
         intent.action = null
         state.receiveShare(uris, text, target)
     }
@@ -271,6 +331,8 @@ class MainActivity : ComponentActivity() {
         if (::state.isInitialized) {
             state.pickAttachment = null
             state.takePhoto = null
+            state.pickVisualMedia = null
+            state.recordVideo = null
             state.pickAvatar = null
             state.pickRoomAvatar = null
             state.pickImagePackFile = null
@@ -278,6 +340,7 @@ class MainActivity : ComponentActivity() {
             state.ensureMicPermission = null
             state.ensureLocationPermission = null
             state.ensureCameraPermission = null
+            state.ensureNotificationPermission = null
             state.scanQrCode = null
         }
     }
@@ -290,6 +353,14 @@ class MainActivity : ComponentActivity() {
         state = (application as CommuneApplication).state
         state.pickAttachment = { attachmentPicker.launch(arrayOf("*/*")) }
         state.takePhoto = { takePhoto() }
+        state.pickVisualMedia = {
+            visualMediaPicker.launch(
+                androidx.activity.result.PickVisualMediaRequest(
+                    ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                )
+            )
+        }
+        state.recordVideo = { recordVideo() }
         savedInstanceState?.getString("camera_uri")?.let {
             cameraUri = android.net.Uri.parse(it)
         }
@@ -340,17 +411,65 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        // The notification permission is asked for when notifications are
+        // being set up — a delivery method chosen on the notifications
+        // page — and not here. It used to be the very first thing a new
+        // installation showed, over the welcome page, before the person
+        // had been told what the application is or logged in to anything
+        // that could notify them.
+        state.ensureNotificationPermission = {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationPromptUp &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPromptUp = true
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
         if (PushManager.mode(this) != PushManager.MODE_UNIFIEDPUSH) {
             SyncService.start(this)
         }
-        intent?.getStringExtra("room_id")?.let { state.openRoomById(it) }
-        handleRedirect(intent)
-        handleMatrixLink(intent)
-        handleShare(intent)
-        handleCallAction(intent)
+        // The launch intent is acted on by the launch it came with and by
+        // no other. Android keeps the intent an activity was started with
+        // in its own record of the task, outside this process, and hands
+        // that same intent back whenever it builds the activity again:
+        // after the process was killed in the background, after the window
+        // alone was destroyed, and when a finished task is reopened from
+        // Recents. An app that was cold-started by a share therefore got
+        // the share again on every such relaunch — the same photo in the
+        // attachment preview each morning, for as long as the task
+        // lived — and Cancel could not stop it, because nothing done to the
+        // intent in here (`handleShare` clearing its action, `setIntent`)
+        // reaches the system's copy. The same held for a notification's
+        // room, a Matrix link, a login redirect and a call button. A saved
+        // state means this is a rebuild of a window that has already had
+        // its intent; the history flag means the system replayed the
+        // task's first intent from Recents. `onNewIntent` needs no such
+        // guard: what arrives there is never kept for a relaunch.
+        val replayed = savedInstanceState != null ||
+            ((intent?.flags ?: 0) and
+                android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        // A window rebuilt from saved state in a process that has no room
+        // open is a process that was ended in the background and started
+        // again: back to the room it was showing. A rebuild inside a
+        // living process — a rotation — finds the room still open and
+        // changes nothing.
+        savedInstanceState?.getString("place_room")?.let { roomId ->
+            state.restorePlace(
+                savedInstanceState.getString("place_account"),
+                roomId,
+                savedInstanceState.getString("place_thread"),
+            )
+        }
+        if (!replayed) {
+            intent?.getStringExtra("room_id")?.let {
+                state.openRoomById(it, intent.getStringExtra("account"), intent.getStringExtra("thread_root"))
+            }
+            handleRedirect(intent)
+            handleMatrixLink(intent)
+            handleShare(intent)
+            handleCallAction(intent)
+        }
 
         setContent {
             // Showing over the keyguard is a privilege for one situation:
@@ -366,10 +485,27 @@ class MainActivity : ComponentActivity() {
                 setTurnScreenOn(ringing)
             }
 
+            // An installation that chose its delivery before the prompt
+            // moved has no page left to ask from, so a session with a
+            // delivery method and no permission is asked once per window.
+            // The system stops showing the prompt after two refusals, so
+            // this cannot nag.
+            val deliveryChosen = state.phase == Phase.Session &&
+                state.pushMode != PushManager.MODE_UNSET
+            androidx.compose.runtime.LaunchedEffect(deliveryChosen) {
+                if (deliveryChosen) state.ensureNotificationPermission?.invoke()
+            }
+
             CommuneTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
+                    // The media viewer is black, and so is what shows
+                    // behind the system bars around it.
+                    color = if (state.viewerOpen) {
+                        androidx.compose.ui.graphics.Color.Black
+                    } else {
+                        MaterialTheme.colorScheme.background
+                    },
                 ) {
                     // An automatic check nobody asked for is announced once,
                     // outside Settings, rather than left for somebody to
@@ -387,7 +523,7 @@ class MainActivity : ComponentActivity() {
                         )
                         Updates.dismissAnnouncement()
                         if (result == SnackbarResult.ActionPerformed) {
-                            state.openSettings()
+                            state.openAppSettings()
                         }
                     }
 
@@ -429,9 +565,10 @@ private fun CommuneApp(state: CommuneState) {
             }
             VerificationDialog(state)
             io.github.steeb_k.commune.ui.MatrixLinkDialog(state)
+            io.github.steeb_k.commune.ui.RefusedEditDialog(state)
             io.github.steeb_k.commune.ui.SharePickerDialog(state)
+            io.github.steeb_k.commune.ui.SaveAgainDialog(state)
             val room = state.openRoom
-            val viewerPath = state.viewerImagePath
             // A key produced from the setup screen takes over the
             // screen; one produced from settings shows in settings.
             val recoveryKey = state.recoveryKey?.takeIf { state.setupNeeded }
@@ -442,17 +579,30 @@ private fun CommuneApp(state: CommuneState) {
                 io.github.steeb_k.commune.ui.RecoveryKeyScreen(state, recoveryKey)
             } else if (state.setupNeeded) {
                 io.github.steeb_k.commune.ui.SessionSetupScreen(state)
-            } else if (viewerPath != null) {
+            } else if (state.viewerOpen) {
                 BackHandler { state.closeViewer() }
-                MediaViewerScreen(
-                    viewerPath,
-                    isVideo = state.viewerIsVideo,
-                    pages = state.viewerPages,
-                    initialPage = state.viewerIndex,
-                    onClose = { state.closeViewer() },
-                )
-            } else if (state.pushMode == PushManager.MODE_UNSET) {
+                MediaViewerScreen(state, onClose = { state.closeViewer() })
+            } else if (state.pushBatteryPrompt && state.pushMode != PushManager.MODE_UNSET) {
+                // Once a method is chosen: the battery question, shown once
+                // and again from Settings.
+                BackHandler { state.dismissPushBatteryPrompt() }
+                io.github.steeb_k.commune.ui.PushBatteryPage(state)
+            } else if (state.pushMode == PushManager.MODE_UNSET &&
+                !AppPrefs.pushOnboardingDeferred
+            ) {
+                // First run. Back is "Decide Later", not the way out of
+                // the application.
+                BackHandler { state.deferPushOnboarding() }
                 PushOnboardingScreen(state)
+            } else if (state.pushSettingsOpen) {
+                // The same page from Settings ▸ Notifications ▸ Delivery:
+                // an ordinary page, which goes back to where it came from
+                // without anything having to be chosen.
+                BackHandler { state.closePushSettings() }
+                PushOnboardingScreen(state, onBack = { state.closePushSettings() })
+            } else if (state.appSettingsOpen) {
+                BackHandler { state.closeAppSettings() }
+                io.github.steeb_k.commune.ui.AppSettingsScreen(state)
             } else if (state.exploreOpen) {
                 BackHandler { state.closeExplore() }
                 ExploreScreen(state)
@@ -466,13 +616,20 @@ private fun CommuneApp(state: CommuneState) {
                 BackHandler { state.closeIgnoredUsers() }
                 io.github.steeb_k.commune.ui.IgnoredUsersScreen(state)
             } else if (state.settingsOpen) {
-                BackHandler { state.closeSettings() }
+                BackHandler { state.settingsBack() }
                 SettingsScreen(state)
             } else if (state.openSpace != null) {
-                BackHandler { state.closeSpace() }
+                // To the space this one was opened from, when it is a
+                // subspace, and to the room list otherwise.
+                BackHandler { state.spaceBack() }
                 SpaceScreen(state, state.openSpace!!)
             } else if (room == null) {
                 SidebarScreen(state)
+            } else if (room.category == io.github.steeb_k.commune.core.FfiRoomCategory.INVITED) {
+                // An invitation is a question before it is a room: its own
+                // page, which the room replaces once the invite is accepted.
+                BackHandler { state.closeRoom() }
+                io.github.steeb_k.commune.ui.InviteScreen(state, room)
             } else if (state.membersOpen) {
                 BackHandler { state.closeMembers() }
                 MembersScreen(state, room)
@@ -498,10 +655,16 @@ private fun CommuneApp(state: CommuneState) {
                 BackHandler { state.closePinned() }
                 PinnedScreen(state, room)
             } else if (state.openThreadRoot != null) {
-                BackHandler { state.closeThread() }
+                BackHandler { state.threadBack() }
                 ThreadScreen(state, room)
             } else {
-                BackHandler { state.closeRoom() }
+                // Out of the history around a message first, to where the
+                // room was before it was gone to; then out of the room.
+                // Out of the history around a message first, to where the
+                // room was before it was gone to — or to the search results
+                // it was gone to from; then to the room a link was followed
+                // out of; then out of the room.
+                BackHandler { state.roomBack() }
                 RoomScreen(state, room)
             }
         }

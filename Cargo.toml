@@ -10,11 +10,11 @@ exclude = ["hooks/checks"]
 
 [package]
 name = "commune"
-version = "1.0.0-rc5"
+version = "1.0.0-rc10"
 authors = ["Julian Sparber <julian@sparber.net>"]
 license = "GPL-3.0-or-later"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.96"
 publish = false
 
 [package.metadata.cargo-machete]
@@ -71,7 +71,7 @@ linkify = "0.11"
 mime = "0.3"
 mime_guess = "2"
 pulldown-cmark = "0.13"
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 quick_cache = "0.7"
 regex = "1"
 secular = { version = "1", features = ["bmp", "normalization"] }
@@ -97,9 +97,9 @@ gtk = { version = "0.11", features = ["gnome_49"], package = "gtk4" }
 sourceview = { version = "0.11", package = "sourceview5" }
 
 [dependencies.matrix-sdk]
-# version = "0.18"
+# version = "0.21" (the `matrix-sdk-0.21.0` tag)
 git = "https://github.com/matrix-org/matrix-rust-sdk.git"
-rev = "db02d6ce8e8d91ab5ab1fd726e45d53263f8132c"
+rev = "4ce4c515b1787025136c77560eba33748c002984"
 default-features = false
 features = [
     "automatic-room-key-forwarding",
@@ -114,23 +114,23 @@ features = [
 ]
 
 [dependencies.matrix-sdk-base]
-# version = "0.18"
+# version = "0.21" (the `matrix-sdk-0.21.0` tag)
 git = "https://github.com/matrix-org/matrix-rust-sdk.git"
-rev = "db02d6ce8e8d91ab5ab1fd726e45d53263f8132c"
+rev = "4ce4c515b1787025136c77560eba33748c002984"
 default-features = false
 features = ["e2e-encryption"]
 
 [dependencies.matrix-sdk-ui]
-# version = "0.18"
+# version = "0.21" (the `matrix-sdk-0.21.0` tag)
 git = "https://github.com/matrix-org/matrix-rust-sdk.git"
-rev = "db02d6ce8e8d91ab5ab1fd726e45d53263f8132c"
+rev = "4ce4c515b1787025136c77560eba33748c002984"
 default-features = false
 features = ["experimental-search"]
 
 [dependencies.ruma]
-# version = "0.16"
-git = "https://github.com/ruma/ruma.git"
-rev = "db24422e03aea7c7974230098fe9aeb5481cddc6"
+# The released crate, because that is what the pinned matrix-rust-sdk itself
+# depends on: a git revision here would put a second copy of ruma in the tree.
+version = "0.18.0"
 features = [
     "client-api-c",
     "identity-service-api-c",
@@ -201,7 +201,7 @@ paranoid-android = "0.2"
 # anywhere in the NDK sysroot, so nothing native can link against it and every
 # application wanting SQLite ships its own. Only Android turns this on, so every
 # other platform still links the system library exactly as before.
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 # `rustls` and `rustls-pemfile` left with `src/utils/tls.rs`, which is
 # `commune_core::tls` now — the reason they were here (configuring Android's
 # TLS from the device trust store, because `rustls-platform-verifier` panics
@@ -220,6 +220,7 @@ ashpd = { version = "0.13.9", default-features = false, features = [
 ] }
 glycin = { version = "0.1", package = "libglycin-rebind" }
 glycin-gtk4 = { version = "0.1", package = "libglycin-gtk4-rebind" }
+libc = "0.2"
 
 # macOS-only dependencies.
 [target.'cfg(target_os = "macos")'.dependencies]

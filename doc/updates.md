@@ -35,7 +35,7 @@ changing what it does.
 | Installing, Windows | `src/utils/windows_update.rs` |
 | Installing, macOS | `src/utils/macos_update.rs` |
 | The Kotlin state and the package-installer hand-off | `android-kotlin/app/src/main/java/io/github/steeb_k/commune/Updates.kt` |
-| The Kotlin rows | the About group of `.../ui/SettingsScreen.kt` |
+| The Kotlin rows | the About group of `.../ui/AppSettingsScreen.kt` — the application's Settings page, not Account Settings; see `android-settings.md` |
 | Creating the GitHub release the feed points at | `build-aux/ci/publish-release.sh` |
 | Writing and signing a manifest | `build-aux/ci/publish-feed.sh` |
 | Publishing it | `build-aux/ci/commit-feed.sh` |
@@ -189,7 +189,7 @@ cron, and the run says so in a warning.
 The nightly is not published there. It has the Devel application id and stays
 a GitHub download.
 
-The release still carries the single `.flatpak` bundle too. A bundle has **no
+The release still carries a `.flatpak` bundle per arch too. A bundle has **no
 update path at all**: it carries no remote, so `flatpak update` has nothing to
 check. Fine for handing somebody a build, useless as a channel.
 
@@ -327,8 +327,9 @@ when the step was written.
 pre-commit hook runs, plus `hooks/template-checks` and the tests.
 
 `build.yml` is called by `release.yml` and `nightly.yml` and builds
-everything: the Android APK, the Flatpak bundle, the Windows bundle and MSI in
-MSYS2, and two macOS bundles merged with `lipo` and then signed and notarized.
+everything: the Android APK, the Flatpak bundles for x86_64 and aarch64, the
+Windows bundle and MSI in MSYS2, and two macOS bundles merged with `lipo` and
+then signed and notarized.
 It takes the profile as an input, which is the only thing that differs between
 a release and a nightly.
 
@@ -346,7 +347,7 @@ build with its caches cold:
 | Job | Time | Where it goes |
 | --- | --- | --- |
 | Android | 18 min | 12 the core, 4½ Gradle |
-| Flatpak | 36 min | 4 pulling the container image, 31 the build |
+| Flatpak | 36 min | 4 pulling the container image, 31 the build (x86_64; aarch64 was added later and runs beside it) |
 | Windows | 1 h 12 | 59 compiling, 3 MSYS2 |
 | macOS arm64 | 36 min | 8½ the conda environment, 26 the bundle |
 | **macOS x86_64** | **1 h 26** | 20 the environment, 61 the bundle |
@@ -649,6 +650,18 @@ genuinely does not matter for what is being tested.
 
 ## What has not been seen working
 
+**The nightly failed every week from 15 November to 13 December 2026**, and
+nobody was looking. Two causes, found on 17 December:
+
+* The macOS universal job is refused by Apple's notary service with 403, "A
+  required agreement is missing or has expired". Nothing in this repository
+  can fix that: the account holder accepts the agreement on Apple's developer
+  site. It was accepted on 17 December and the 1.rc7 release notarized.
+* From 13 December both Flatpak jobs fail with "Unable to locate executable
+  file: xvfb-run" — the runtime image, a rolling tag, dropped it. `build.yml`
+  now installs it when it is missing, and both Flatpak jobs of the 1.rc7
+  release passed with it.
+
 Kept honest rather than hopeful. Ticked off as each one actually runs.
 
 **Run, on 12 September 2026.** The gate, the Android APK, the Flatpak bundle,
@@ -723,6 +736,14 @@ time, so the retry has never actually fired. The same day an Android-only
 `nightly.yml` run from the branch, 38827162223, proved that `build.yml` and
 the new `nightly.yml` still run, and that `setup-gradle` accepts the
 wrapper.
+
+**1.rc9 and older never offer 1.rc10.** Their updater compares versions as
+semver does, which reads `rc10` as text and puts it before `rc9`. Found on 24
+December 2026 while 1.rc10 was being prepared. `compare_versions()` reads the
+number as a number from 1.rc10 on, but nothing can change a copy already
+installed: on Windows, macOS and Android, install 1.rc10 from the release page
+once, over the old one, and it updates itself from then on. The Flatpak is not
+affected, because Flatpak does its own updating.
 
 Still unrun or unseen:
 

@@ -671,11 +671,17 @@ impl SessionSecurity {
 
             match reset.auth_type().clone() {
                 CrossSigningResetAuthType::Uiaa(uiaa_info) => match auth {
+                    // `false` is a reset that a concurrent call completed or
+                    // that was cancelled; this one neither cancels nor runs
+                    // two, and either way there is nothing left to report.
                     Some(auth) => reset
-                        .auth(Some(auth))
+                        .auth(auth)
                         .await
+                        .map(|_completed| ())
                         .map_err(|error| BootstrapError::Server(Box::new(error))),
-                    None => Err(BootstrapError::Uiaa(Box::new(uiaa_info))),
+                    None => Err(BootstrapError::Uiaa(Box::new(
+                        uiaa_info.auth_info().clone(),
+                    ))),
                 },
                 CrossSigningResetAuthType::OAuth(_) => Err(BootstrapError::UnsupportedAuth),
             }

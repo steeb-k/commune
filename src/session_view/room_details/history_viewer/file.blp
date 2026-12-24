@@ -6,7 +6,24 @@ template $ContentFileHistoryViewer: Adw.NavigationPage {
 
   Adw.ToolbarView {
     [top]
-    Adw.HeaderBar {}
+    Adw.HeaderBar {
+      [end]
+      Gtk.Button {
+        clicked => $save_all() swapped;
+
+        child: Adw.ButtonContent {
+          icon-name: "save-symbolic";
+          label: _("Save All…");
+        };
+      }
+    }
+
+    [top]
+    $MediaSaveJobs save_jobs {
+      margin-start: 12;
+      margin-end: 12;
+      margin-bottom: 6;
+    }
 
     content: Gtk.Stack stack {
       transition-type: crossfade;

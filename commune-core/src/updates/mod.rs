@@ -637,7 +637,7 @@ fn is_newer(
         ))
     })?;
 
-    Ok(match offered.cmp(&current) {
+    Ok(match compare_versions(&offered, &current) {
         std::cmp::Ordering::Greater => true,
         std::cmp::Ordering::Less => false,
         // The same version, which is every nightly in a series and both
@@ -645,6 +645,27 @@ fn is_newer(
         // distinguishes them.
         std::cmp::Ordering::Equal => release.build > current_build,
     })
+}
+
+/// Order two versions, reading a release candidate's number as a number.
+///
+/// Semver compares a pre-release part such as `rc10` as text, which puts it
+/// before `rc9`.
+fn compare_versions(a: &semver::Version, b: &semver::Version) -> std::cmp::Ordering {
+    let candidate = |version: &semver::Version| {
+        version
+            .pre
+            .as_str()
+            .strip_prefix("rc")
+            .and_then(|number| number.parse::<u64>().ok())
+    };
+
+    match (candidate(a), candidate(b)) {
+        (Some(a_number), Some(b_number)) => {
+            (a.major, a.minor, a.patch, a_number).cmp(&(b.major, b.minor, b.patch, b_number))
+        }
+        _ => a.cmp(b),
+    }
 }
 
 /// Check a manifest against its detached signature.
@@ -957,6 +978,14 @@ mod tests {
         assert!(
             is_newer(&release("1.0.0-rc2", 1), "1.0.0-rc1", 1).expect("both versions are semver")
         );
+    }
+
+    #[test]
+    fn a_tenth_release_candidate_is_newer_than_a_ninth() {
+        assert!(is_newer(&release("1.0.0-rc10", 1), "1.0.0-rc9", 1).expect("semver"));
+        assert!(!is_newer(&release("1.0.0-rc9", 9999), "1.0.0-rc10", 1).expect("semver"));
+        assert!(is_newer(&release("1.0.0", 1), "1.0.0-rc10", 1).expect("semver"));
+        assert!(is_newer(&release("1.0.1-rc1", 1), "1.0.0-rc10", 1).expect("semver"));
     }
 
     #[test]

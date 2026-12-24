@@ -1,6 +1,6 @@
 # What the pinned SDK carries that Commune does not surface
 
-An audit taken on 26 August 2026 of the pinned matrix-rust-sdk (rev
+An audit taken on 26 August 2026 of the matrix-rust-sdk pinned then (rev
 `db02d6c`, `Cargo.toml:88-115`): every public feature surface of
 `matrix-sdk` and `matrix-sdk-ui` was walked and each capability grepped for
 in `src/`. This is the record of what the SDK already implements that this
@@ -10,6 +10,72 @@ and the reason some rounds are cheaper than the ledgers price them.
 Things already planned, excluded on the stance, or done are not repeated
 here; `doc/gap-closing-plan.md` carries those decisions. SDK paths are
 relative to the checkout (`~/.cargo/git/checkouts/matrix-rust-sdk-*/db02d6c`).
+
+## The pin moved on 23 December 2026
+
+To `matrix-sdk-0.21.0` (`4ce4c515`), with ruma at the released 0.18.0. **The
+audit below was not redone**: its line numbers and its checkout path are
+`db02d6c`'s, and a symbol it names may have moved or been renamed. What the
+three releases in between added that this client does not call, read off
+their changelogs and worth a look before the next gap round:
+
+* **Things this tree does by hand that the SDK now has.**
+  `Client::get_mutual_rooms()` (the stable MSC2666 endpoint;
+  `doc/mutual-rooms.md` spells the request out because the old ruma could
+  not), `Client::report_user()` (`doc/reporting.md`),
+  `Client::fetch_presence()` (`doc/presence.md`),
+  `Media::get_media_preview()` (`doc/url-previews.md`),
+  `matrix_sdk_ui::image_packs::available_image_packs()` /
+  `room_image_packs()` and `Account::set_image_pack_enabled_globally()`
+  (`doc/image-packs.md` — the room list service now also asks for every
+  room's `m.room.image_pack` state, which this client's own sync does not
+  use), and `EventCache::run_search_backfill()` for filling the search index
+  (`doc/search.md` sweeps the loaded events at search time instead). None
+  was swapped in: each of ours is seen working, and the swap is a change of
+  behavior to test, not a port.
+* **On the timeline.** `Timeline::retry_send()` / `abort_send()` with
+  `SendTarget`, which retry or abort a pending edit, redaction or reaction
+  and not only the message; `EventTimelineItem::edit_send_state()`,
+  `redaction_send_state()` and `ReactionInfo::send_state`;
+  `redaction_reason()`; `Timeline::edit_revisions()` (an edit history);
+  `Timeline::edit_with_attachment()`; `Timeline::fully_read_event_id()`;
+  `EncryptedMessage::utd_cause()`; reactions on any event, not only on
+  messages (`EventTimelineItem::reactions()` — both applications still show
+  them on messages only).
+* **Storage.** `SqliteStoreConfig::convert_to_incremental_auto_vacuum()` and
+  the `VACUUM INTO` compaction behind `optimize()`;
+  `SqliteStoreBuilder::high_entropy_passphrase()`, which would make opening
+  the stores faster and **migrates them one way** to a key the older builds
+  cannot use; `Client::media_metrics()`; `StoreSizes::search_index`.
+* **Account and session.** `Client::has_encrypted_rooms()` (a milder
+  identity-reset warning), `OAuth::login_with_device_code()`,
+  `Client::total_unread_notifications()` and its observable,
+  `m.invite_permission_config`, message retention (`Room::effective_retention()`,
+  `Client::find_expired_events()`), `ClientBuilder::with_event_cache(false)`
+  for a process that only fetches a notification.
+
+**Two things the release took away, found by running it and in no
+changelog**, both worked around in the core and both to be looked at again
+at the next move:
+
+* **The number of replies under a thread's root.** The summary is the
+  SDK's count of the replies it holds, and the count the homeserver bundles
+  with the root is stripped before the event is cached, so after a restart
+  a thread never opened on the device had no chip at all.
+  `commune-core/src/session/room/thread_counts.rs` asks the homeserver;
+  `doc/threads.md`, "Since `matrix-sdk` 0.20 it is ours after all".
+* **Date dividers at midnight UTC on Android** (and, by reading, on
+  Windows). `matrix-sdk-ui` places its dividers with `jiff` now where it
+  used `chrono`, and turns on `jiff`'s `tz-system` without any of its time
+  zone databases; where the system gives only the zone's name, `jiff` then
+  has nothing to look it up in and answers UTC. Seen on the emulator, set to
+  `America/Phoenix`: no divider between 10:55 PM and 9:12 AM the next
+  morning, and "Wednesday, December 23" a second time above a message of
+  5:56 PM, which is 00:56 UTC. `commune-core/Cargo.toml` depends on `jiff`
+  for its features alone — `tzdb-concatenated` for Android,
+  `tzdb-bundle-platform` for Windows, `tzdb-zoneinfo` — and the dividers
+  were seen in the right places on the emulator with that. Linux and macOS
+  read `/etc/localtime` and were never wrong. Windows was not run.
 
 ## Corrections this audit forced
 

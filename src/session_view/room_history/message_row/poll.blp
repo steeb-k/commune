@@ -1,0 +1,104 @@
+using Gtk 4.0;
+
+template $ContentMessagePoll: Gtk.Box {
+  orientation: vertical;
+  spacing: 6;
+  halign: start;
+  width-request: 300;
+  accessible-role: group;
+
+  accessibility {
+    labelled-by: [
+      question,
+    ];
+  }
+
+  Gtk.Box {
+    spacing: 8;
+
+    Gtk.Image {
+      icon-name: "view-list-bullet-symbolic";
+      valign: start;
+      margin-top: 2;
+      tooltip-text: _("Poll");
+
+      accessibility {
+        label: _("Poll");
+      }
+
+      styles [
+        "dimmed",
+      ]
+    }
+
+    Gtk.Label question {
+      hexpand: true;
+      wrap: true;
+      wrap-mode: word_char;
+      xalign: 0;
+      max-width-chars: 40;
+
+      styles [
+        "heading",
+      ]
+    }
+  }
+
+  Gtk.Box {
+    spacing: 6;
+
+    Gtk.Label hint {
+      xalign: 0;
+
+      styles [
+        "caption",
+        "dimmed",
+      ]
+    }
+
+    Gtk.Label edited {
+      visible: false;
+      xalign: 0;
+      // Translators: This is shown on a poll whose question or answers were
+      // changed after it was sent.
+      label: _("(edited)");
+
+      styles [
+        "caption",
+        "dimmed",
+      ]
+    }
+  }
+
+  Gtk.Box answers {
+    orientation: vertical;
+    spacing: 2;
+  }
+
+  // The line under the answers. It is a button for as long as there are
+  // voters to name, and looks and behaves like a label otherwise.
+  Gtk.Button footer_button {
+    halign: start;
+    // A press that took the focus would scroll a row that is partly out
+    // of view, moving the line from under the pointer before the press
+    // ends, and the first press would open nothing.
+    focus-on-click: false;
+    clicked => $show_voters() swapped;
+
+    styles [
+      "flat",
+    ]
+
+    child: Gtk.Label footer {
+      xalign: 0;
+      wrap: true;
+      wrap-mode: word_char;
+      max-width-chars: 40;
+
+      styles [
+        "caption",
+        "dimmed",
+      ]
+    };
+  }
+}

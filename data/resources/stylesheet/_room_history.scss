@@ -222,6 +222,30 @@ message-sender {
     @extend %nested-effect;
   }
 
+  // A table in a message. The lines are drawn from the text color, so
+  // they read in either bubble and in both color schemes.
+  .message-table {
+    $table_line: color-mix(in srgb, currentColor 25%, transparent);
+
+    border-top: 1px solid $table_line;
+    border-left: 1px solid $table_line;
+
+    .cell {
+      padding: 3px 8px;
+      border-bottom: 1px solid $table_line;
+      border-right: 1px solid $table_line;
+
+      &.header {
+        font-weight: 700;
+        background-color: color-mix(in srgb, currentColor 8%, transparent);
+      }
+    }
+  }
+
+  .table-caption {
+    font-style: italic;
+  }
+
   expander-widget > box > {
     title {
       border-spacing: 6px;

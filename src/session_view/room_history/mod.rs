@@ -77,6 +77,17 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long an event stays highlighted after the live timeline was scrolled
 /// to it.
 const HIGHLIGHT_SECONDS: u32 = 3;
+/// The margin under the button that scrolls to the bottom of the history, as
+/// the template sets it.
+const SCROLL_BTN_MARGIN: i32 = 24;
+/// The least height to count for that button, for when it has yet to be
+/// shown and so measures nothing.
+const SCROLL_BTN_MIN_HEIGHT: i32 = 34;
+/// How often, and how many times, to try again to move a row out from under
+/// that button when there was nothing below the row to scroll to.
+const SCROLL_BTN_NUDGE_INTERVAL: Duration = Duration::from_millis(250);
+/// See [`SCROLL_BTN_NUDGE_INTERVAL`].
+const SCROLL_BTN_NUDGE_TRIES: u8 = 12;
 /// How long to wait for an event to turn up in a loading live timeline before
 /// giving up and building a timeline focused on it.
 const HIGHLIGHT_WAIT_SECONDS: u32 = 2;
@@ -200,6 +211,9 @@ mod imp {
         highlight_timeout: RefCell<Option<glib::SourceId>>,
         /// The timeout that ends the highlight.
         unhighlight_timeout: RefCell<Option<glib::SourceId>>,
+        /// The source that keeps trying to move the row that was scrolled to
+        /// out from under the scroll button.
+        scroll_btn_nudge_source: RefCell<Option<glib::SourceId>>,
         /// The `GroupingListModel` used in the list view.
         grouping_model: OnceCell<GroupingListModel>,
         scroll_timeout: RefCell<Option<glib::SourceId>>,
@@ -278,6 +292,22 @@ mod imp {
                     };
 
                     obj.imp().scroll_to_event(&event_key);
+                },
+            );
+
+            klass.install_action(
+                "room-history.focus-on-event",
+                Some(&String::static_variant_type()),
+                |obj, _, v| {
+                    let Some(event_id) = v
+                        .and_then(String::from_variant)
+                        .and_then(|s| EventId::parse(s).ok())
+                    else {
+                        error!("Could not parse event ID to show");
+                        return;
+                    };
+
+                    obj.imp().show_event_from_row(event_id);
                 },
             );
 
@@ -979,6 +1009,10 @@ mod imp {
             if let Some(timeline) = timeline {
                 let room = timeline.room();
 
+                // The number under a thread's root is the homeserver's,
+                // asked for when the room is opened.
+                room.core().thread_counts().keep_fresh();
+
                 // Keep a strong reference to the members list before changing the model, so all
                 // events use the same list.
                 let room_members = room.get_or_create_members();
@@ -1178,8 +1212,9 @@ mod imp {
             } else {
                 self.set_is_auto_scrolling(false);
                 // The bottom of a focused timeline is not the newest message, so never
-                // stick to it.
-                self.set_sticky(is_at_bottom && !self.is_focused());
+                // stick to it. Nor while an event is being shown: see
+                // `can_stick_to_bottom()`.
+                self.set_sticky(is_at_bottom && self.can_stick_to_bottom());
                 self.update_scroll_btn();
 
                 // Remove the typing row if the user scrolls up.
@@ -1199,13 +1234,28 @@ mod imp {
                 return;
             }
 
-            if self.is_sticky.get() {
+            if self.is_sticky.get() && self.can_stick_to_bottom() {
                 self.scroll_down();
             } else {
                 self.update_scroll_btn();
             }
 
             self.load_more_events_if_needed();
+        }
+
+        /// Whether the history may follow its bottom at all right now.
+        ///
+        /// Not in a timeline focused on an event, whose bottom is not the
+        /// present. And not while an event of the live timeline is being
+        /// shown: the history is scrolled to that event from where it was,
+        /// which is usually the bottom, and it was sticking there. Closing
+        /// the search or the list of pinned messages to show the event maps
+        /// the list again, which changes the adjustment, which a history
+        /// that sticks answers by scrolling back down -- after the scroll to
+        /// the event, so that the click on a search result closed the search
+        /// and went nowhere.
+        fn can_stick_to_bottom(&self) -> bool {
+            !self.is_focused() && self.highlighted_event_id.borrow().is_none()
         }
 
         /// Set whether the room history should stick to the newest message in
@@ -1247,8 +1297,21 @@ mod imp {
                     #[weak(rename_to = imp)]
                     self,
                     move || {
-                        imp.listview
-                            .scroll_to(n_items - 1, gtk::ListScrollFlags::FOCUS, None);
+                        if !imp.is_auto_scrolling.get() {
+                            // Something else took the history elsewhere in
+                            // the meantime: an event to show.
+                            return;
+                        }
+
+                        // Counted again: the room may have been changed
+                        // for one with fewer items since this was queued,
+                        // and GTK logs a critical for a row that is not
+                        // there.
+                        let n_items = imp.grouping_model().n_items();
+                        if n_items > 0 {
+                            imp.listview
+                                .scroll_to(n_items - 1, gtk::ListScrollFlags::FOCUS, None);
+                        }
                     }
                 ));
             }
@@ -1260,7 +1323,7 @@ mod imp {
                 .listview
                 .vadjustment()
                 .expect("GtkListView has a vadjustment");
-            (adj.value() + adj.page_size() - adj.upper()).abs() < 0.0001
+            is_scrolled_to_bottom(adj.value(), adj.page_size(), adj.upper())
         }
 
         /// Update the visibility of the scroll button.
@@ -1448,10 +1511,13 @@ mod imp {
         /// The event the timeline is pointed at, whether by a focused
         /// timeline or by a highlight on the live one.
         fn target_event_id(&self) -> Option<OwnedEventId> {
-            self.timeline
-                .obj()
-                .and_then(|timeline| timeline.focused_event_id())
-                .or_else(|| self.highlighted_event_id.borrow().clone())
+            // The highlight first: in a timeline focused on one event, a row
+            // can still point at another.
+            self.highlighted_event_id.borrow().clone().or_else(|| {
+                self.timeline
+                    .obj()
+                    .and_then(|timeline| timeline.focused_event_id())
+            })
         }
 
         /// Whether the given event is the one the timeline is pointed at.
@@ -1543,6 +1609,11 @@ mod imp {
             self.highlighted_event_id.replace(Some(event_id));
             self.highlight_scroll_done.set(false);
 
+            // The history goes to the event now, not to its bottom: see
+            // `can_stick_to_bottom()`.
+            self.set_is_auto_scrolling(false);
+            self.set_sticky(false);
+
             if wait {
                 let source_id = glib::timeout_add_seconds_local_once(
                     HIGHLIGHT_WAIT_SECONDS,
@@ -1561,6 +1632,27 @@ mod imp {
             self.update_target_event_rows();
         }
 
+        /// Show the event with the given ID, for a row of the history that
+        /// points at it: the quote of a reply.
+        ///
+        /// A thread and a timeline focused on an event are not the room's
+        /// live timeline, and what a row of theirs points at is usually
+        /// beside it: when the timeline on screen holds the event it is
+        /// shown there, rather than by leaving for the live timeline.
+        /// Everything else is [`RoomHistory::focus_on_event()`], which is
+        /// what a link to an event does.
+        fn show_event_from_row(&self, event_id: OwnedEventId) {
+            if let Some(timeline) = self.timeline.obj().filter(|timeline| {
+                (timeline.is_thread() || timeline.is_focused())
+                    && timeline.has_event(&TimelineEventItemId::EventId(event_id.clone()))
+            }) {
+                self.highlight_event(&timeline, event_id, false);
+                return;
+            }
+
+            self.obj().focus_on_event(event_id);
+        }
+
         /// Stop highlighting an event, after a moment of it being highlighted.
         fn arm_unhighlight(&self) {
             if let Some(source_id) = self.unhighlight_timeout.take() {
@@ -1576,6 +1668,7 @@ mod imp {
                         imp.unhighlight_timeout.take();
                         imp.highlighted_event_id.take();
                         imp.update_target_event_rows();
+                        imp.restore_sticky();
                     }
                 ),
             );
@@ -1612,7 +1705,18 @@ mod imp {
 
             if self.highlighted_event_id.take().is_some() {
                 self.update_target_event_rows();
+                self.restore_sticky();
             }
+        }
+
+        /// Stick to the bottom of the history again if that is where it is,
+        /// once the event that was being shown is not anymore.
+        ///
+        /// While it was, nothing stuck; and nothing says so again until the
+        /// next scroll, so an event shown at the very bottom would leave
+        /// the history not following new messages.
+        fn restore_sticky(&self) {
+            self.set_sticky(self.is_at_bottom() && self.can_stick_to_bottom());
         }
 
         /// Update the room menu for the current state.
@@ -1825,6 +1929,115 @@ mod imp {
 
             self.listview
                 .scroll_to(index, gtk::ListScrollFlags::FOCUS, None);
+            self.clear_scroll_btn_after_scroll();
+        }
+
+        /// Keep the row that was just scrolled to clear of the button that
+        /// lies over the bottom of the history.
+        ///
+        /// `GtkListView` scrolls no further than it has to, so a row that was
+        /// below the view lands flush with its bottom edge -- under _Back to
+        /// Latest_, which is drawn over exactly that corner whenever there is
+        /// somewhere to go back to. The list view has no way to ask for a
+        /// margin, so the row is nudged up once it has been placed: the first
+        /// frame after the scroll does the layout, the second can measure it.
+        ///
+        /// A timeline that was just focused on the event often has nothing
+        /// under it yet, and so nowhere to scroll to; what comes after the
+        /// event is loaded a moment later. So the nudge is tried again for a
+        /// little while, for as long as the row is still sitting in that
+        /// corner.
+        fn clear_scroll_btn_after_scroll(&self) {
+            if let Some(source_id) = self.scroll_btn_nudge_source.take() {
+                source_id.remove();
+            }
+
+            let frames = Cell::new(0_u8);
+            self.listview.add_tick_callback(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move |_, _| {
+                    if frames.get() == 0 {
+                        frames.set(1);
+                        return glib::ControlFlow::Continue;
+                    }
+
+                    if imp.nudge_focused_row_above_scroll_btn() {
+                        imp.retry_scroll_btn_nudge();
+                    }
+
+                    glib::ControlFlow::Break
+                }
+            ));
+        }
+
+        /// Try the nudge again every so often, until it has nothing left to do
+        /// or has been tried enough.
+        fn retry_scroll_btn_nudge(&self) {
+            let tries = Cell::new(0_u8);
+            let source_id = glib::timeout_add_local(
+                SCROLL_BTN_NUDGE_INTERVAL,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[upgrade_or]
+                    glib::ControlFlow::Break,
+                    move || {
+                        tries.set(tries.get() + 1);
+
+                        if imp.nudge_focused_row_above_scroll_btn()
+                            && tries.get() < SCROLL_BTN_NUDGE_TRIES
+                        {
+                            return glib::ControlFlow::Continue;
+                        }
+
+                        imp.scroll_btn_nudge_source.take();
+                        glib::ControlFlow::Break
+                    }
+                ),
+            );
+            self.scroll_btn_nudge_source.replace(Some(source_id));
+        }
+
+        /// Scroll down by as much as it takes for the focused row to end above
+        /// the scroll button, without pushing its top out of the view.
+        ///
+        /// Returns whether the row is still under the button afterwards,
+        /// which is to say that there was not enough below it to scroll to.
+        fn nudge_focused_row_above_scroll_btn(&self) -> bool {
+            let Some(row) = self.listview.focus_child() else {
+                return false;
+            };
+            let Some(bounds) = row.compute_bounds(&*self.scrolled_window) else {
+                return false;
+            };
+
+            // The button, its margin under it, and as much again over it.
+            let clearance = self.scroll_btn_revealer.height().max(SCROLL_BTN_MIN_HEIGHT)
+                + 2 * SCROLL_BTN_MARGIN;
+            let height = self.scrolled_window.height() as f32;
+            let bottom = bounds.y() + bounds.height();
+
+            if bottom > height + 1.0 {
+                // The row is not where the scroll put it anymore: somebody
+                // scrolled, and it is theirs to place now.
+                return false;
+            }
+
+            let overlap = bottom - (height - clearance as f32);
+            let shift = f64::from(overlap.min(bounds.y()));
+
+            if shift <= 0.0 {
+                return false;
+            }
+
+            let adj = self.scrolled_window.vadjustment();
+            let room = (adj.upper() - adj.page_size() - adj.value()).max(0.0);
+            adj.set_value(adj.value() + shift.min(room));
+
+            room < shift
         }
 
         /// The ancestor window of the room history.
@@ -2245,6 +2458,14 @@ mod imp {
             dialog.present(Some(&*self.obj()));
         }
 
+        /// Try the messages of this room that failed to send again.
+        #[template_callback]
+        async fn retry_failed_sends(&self) {
+            if let Some(room) = self.room() {
+                room.core().retry_failed_sends().await;
+            }
+        }
+
         /// View the list of pending knock requests.
         ///
         /// Viewing them is reviewing them: every request the banner counted
@@ -2328,6 +2549,14 @@ impl RoomHistory {
     /// Building one for an event that was already on screen is what clicking
     /// the notification for a brand new message used to do, and it left the
     /// room silently frozen at the moment it was opened.
+    /// Put the keyboard focus in the composer.
+    ///
+    /// Returns `false` when the composer cannot take it, which is the case
+    /// while the room's permissions are not known yet.
+    pub(crate) fn focus_composer(&self) -> bool {
+        self.imp().message_toolbar.grab_focus()
+    }
+
     pub(crate) fn focus_on_event(&self, event_id: OwnedEventId) {
         let imp = self.imp();
         let Some(room) = imp.room() else {
@@ -2446,4 +2675,44 @@ fn is_openable_admin_contact(admin_contact: impl AsRef<str>) -> bool {
         scheme.to_ascii_lowercase().as_str(),
         "mailto" | "http" | "https" | "tel" | "sms" | "xmpp" | "matrix"
     )
+}
+
+/// How far from its end a history can be and still be at the bottom, in
+/// pixels.
+///
+/// `GtkListView` keeps its position as a fraction of its height and turns it
+/// back into whole pixels every time it is allocated, which can lose one right
+/// after we scrolled to the very end. This is less than any scroll that
+/// somebody would notice, so a view that was moved up on purpose is past it.
+const BOTTOM_TOLERANCE: f64 = 2.0;
+
+/// Whether a scrolled view with the given adjustment values presents the end of
+/// its content.
+fn is_scrolled_to_bottom(value: f64, page_size: f64, upper: f64) -> bool {
+    upper - (value + page_size) <= BOTTOM_TOLERANCE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_scrolled_to_bottom;
+
+    #[test]
+    fn a_rounded_position_is_at_the_bottom() {
+        assert!(is_scrolled_to_bottom(1170.0, 830.0, 2000.0));
+        // One pixel short, which is what a list view can settle on.
+        assert!(is_scrolled_to_bottom(1169.0, 830.0, 2000.0));
+        // Content that does not fill the view.
+        assert!(is_scrolled_to_bottom(0.0, 830.0, 830.0));
+        assert!(is_scrolled_to_bottom(0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_view_that_was_scrolled_up_is_not_at_the_bottom() {
+        assert!(!is_scrolled_to_bottom(1167.0, 830.0, 2000.0));
+        // One line of text.
+        assert!(!is_scrolled_to_bottom(1150.0, 830.0, 2000.0));
+        assert!(!is_scrolled_to_bottom(0.0, 830.0, 2000.0));
+        // A message arrived below what is on screen.
+        assert!(!is_scrolled_to_bottom(1170.0, 830.0, 2040.0));
+    }
 }

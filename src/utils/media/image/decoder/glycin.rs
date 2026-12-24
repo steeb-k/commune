@@ -63,6 +63,14 @@ impl Image {
     ///
     /// For an animated image this cycles through the frames, looping back to
     /// the first one after the last.
+    ///
+    /// This must not be called, and [`Image::width()`] and
+    /// [`Image::height()`] must not be used, while a frame request on the same
+    /// image is in flight. glycin holds a lock on the image for the length of
+    /// a request and panics on a second use ("Image may not be used from two
+    /// threads at the same time", which it says whatever thread the second use
+    /// comes from), inside a C function that cannot unwind, so the process
+    /// aborts. The wrapper in the parent module is what keeps to this.
     pub(crate) async fn next_frame(&self) -> Result<Frame, Error> {
         self.0.next_frame_future().await.map(Frame).map_err(Error)
     }

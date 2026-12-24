@@ -16,9 +16,19 @@ use crate::{
 };
 
 /// Play the given file in the given video widget.
+///
+/// Not with `gtk_video_set_file()`, which leaks. On a `GtkVideo` that is
+/// already realized it realizes the stream it makes, and then
+/// `gtk_video_set_media_stream()` realizes it a second time; each takes a
+/// reference to the stream and only one is ever given back. The stream, its
+/// `GstPlay`, that player's thread and every decoded frame its pipeline was
+/// holding then live until the application quits: one thread and 150 to
+/// 200 MB for every video opened in a viewer that had shown one before.
+/// Read in GTK 4.24.1 and measured on 22 December 2026. A stream of our own
+/// making goes through the second path alone, which is balanced.
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
 fn set_video_file(video: &gtk::Video, file: &gio::File) {
-    video.set_file(Some(file));
+    video.set_media_stream(Some(&gtk::MediaFile::for_file(file)));
 }
 
 /// Play the given file in the given video widget.
@@ -34,18 +44,20 @@ fn set_video_file(video: &gtk::Video, file: &gio::File) {
 /// Stop the given video widget and drop what it was playing.
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
 fn clear_video(video: &gtk::Video) {
-    video.set_file(None::<&gio::File>);
+    video.set_media_stream(None::<&gtk::MediaStream>);
 }
 
 /// Stop the given video widget and drop what it was playing.
 ///
 /// The last reference is let go of on an idle rather than here, because here
-/// deadlocks. Detaching the stream tears down the paintable the video sink
-/// owns, and this thread holds the sink's lock while it does; dropping the
-/// stream in the middle of that disposes `GstPlay`, whose dispose joins its
-/// own thread -- and that thread is inside `gst_play_sink_change_state`
-/// waiting for the very lock this one is holding. Neither ever moves again.
-/// Measured on Android; see `doc/android.md`.
+/// deadlocks, and the stream in its turn hands its player to a thread of its
+/// own to be dropped: see `release_player()` in `video_player.rs`, which is
+/// the other half of this. Detaching the stream tears down the paintable the
+/// video sink owns, and this thread holds the sink's lock while it does;
+/// dropping the stream in the middle of that disposes `GstPlay`, whose dispose
+/// joins its own thread -- and that thread is inside
+/// `gst_play_sink_change_state` waiting for the very lock this one is holding.
+/// Neither ever moves again. Measured on Android; see `doc/android.md`.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "android"))]
 fn clear_video(video: &gtk::Video) {
     let stream = video.media_stream();
@@ -111,7 +123,7 @@ mod imp {
         #[template_child]
         viewer: TemplateChild<adw::Bin>,
         #[template_child]
-        fallback: TemplateChild<adw::StatusPage>,
+        pub(super) fallback: TemplateChild<adw::StatusPage>,
         /// Whether to play the media content automatically.
         #[property(get, construct_only)]
         autoplay: Cell<bool>,
@@ -346,6 +358,17 @@ impl MediaContentViewer {
         glib::Object::builder()
             .property("autoplay", autoplay)
             .build()
+    }
+
+    /// Tell the viewer that it is drawn over a dark background whatever the
+    /// color scheme is, as it is in the media viewer.
+    ///
+    /// The fallback page is text and an icon in the color of the theme: dark,
+    /// in the light scheme, and so a blank black page for a media that could
+    /// not be fetched. `osd` is the style libadwaita has for content over
+    /// something dark.
+    pub(crate) fn set_on_dark_background(&self) {
+        self.imp().fallback.add_css_class("osd");
     }
 
     /// Clear the viewer.

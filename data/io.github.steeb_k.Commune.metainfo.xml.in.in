@@ -73,6 +73,165 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc10" type="development" date="2026-12-24">
+      <description>
+        <p>
+          The tenth release candidate is the result of using both applications heavily for
+          several days and fixing what that found. It was run on an Android emulator and on a
+          hidden desktop against a test server, not on a phone. It also moves to a new version
+          of the Matrix library: the first start converts the data kept on the device and can
+          take longer than usual, and an older version of Commune cannot be expected to read
+          that data afterward.
+        </p>
+        <ul>
+          <li>
+            Polls: create them, vote, end them, and see who voted, in rooms and in threads.
+          </li>
+          <li>
+            Tables in a message are drawn as tables.
+          </li>
+          <li>
+            A picture, video or file you save carries the date of its message instead of the
+            date it was downloaded.
+          </li>
+          <li>
+            Going to an old message, from a reply, a link, a search or the pinned list, opens
+            the history around it however far back it is.
+          </li>
+          <li>
+            New private rooms start with end-to-end encryption on.
+          </li>
+          <li>
+            When the server refuses a message, a reaction or an edit, the application says so
+            and why, and a refused reaction or edit no longer holds up the rest of the room.
+          </li>
+          <li>
+            On the desktop, attachments can carry a caption.
+          </li>
+          <li>
+            On the desktop, pasting a long text no longer freezes the window, and neither does
+            leaving a room while its video is loading.
+          </li>
+          <li>
+            On the desktop, moving between rooms with pictures, videos, GIFs or locations uses
+            far less memory and no longer crashes.
+          </li>
+          <li>
+            On Android, every signed-in account notifies, and a notification can be replied to
+            or marked as read without opening the application.
+          </li>
+          <li>
+            On Android, notifications for thread replies and invitations arrive, open the right
+            place, and do not come back once read.
+          </li>
+          <li>
+            On Android, the room list, invitations, room details, members, settings and the
+            picture viewer were rebuilt, and large pictures and videos open at once and show
+            their progress.
+          </li>
+          <li>
+            On Android, a thread can be sent everything a room can: attachments, voice messages,
+            stickers, GIFs and locations.
+          </li>
+          <li>
+            On Windows, macOS and Android, the ninth candidate does not offer this one as an
+            update: install it from the release page once, over the old one.
+          </li>
+        </ul>
+      </description>
+    </release>
+    <release version="1~rc9" type="development" date="2026-12-17">
+      <description>
+        <p>
+          The ninth release candidate is about what saving a room saves. The desktop changes
+          were run against a test room; the Android checkbox was built and not run.
+        </p>
+        <ul>
+          <li>
+            Saving everything in a room now leaves out what you sent yourself, as the saving of
+            new media always did. A checkbox in the dialog includes it.
+          </li>
+          <li>
+            On the desktop, the Media page has a Select button: pick several pictures and
+            videos, then save just those.
+          </li>
+          <li>
+            On the desktop, the Save All button says what it is rather than being only an icon.
+          </li>
+        </ul>
+      </description>
+    </release>
+    <release version="1~rc8" type="development" date="2026-12-17">
+      <description>
+        <p>
+          The eighth release candidate follows the seventh by a few hours, for the Android room.
+          The scrolling was run on an emulator; the flicker that was reported was not reproduced
+          there.
+        </p>
+        <ul>
+          <li>
+            On Android, going back from a picture returns to where the room was, instead of
+            jumping to the bottom, and no longer sets the screen flickering.
+          </li>
+          <li>
+            On Android, a room always opens at the newest message, including from a notification.
+          </li>
+        </ul>
+      </description>
+    </release>
+    <release version="1~rc7" type="development" date="2026-12-17">
+      <description>
+        <p>
+          The seventh release candidate is about keeping what people send you. The saving was
+          run on an Android emulator and on the desktop against a room of 801 pictures, through
+          a homeserver outage and the app being killed part way; the fix for the repeated share
+          prompt was not run on a device.
+        </p>
+        <ul>
+          <li>
+            Media can be saved to a folder you choose, in the settings, rather than only to
+            Downloads.
+          </li>
+          <li>
+            Everything a room has ever held — its pictures and videos, its files or its audio —
+            can be saved in one go from the room's media pages. The save runs in the background,
+            waits out a dropped connection, carries on after the app is closed and opened again,
+            can be paused, and never saves a file twice.
+          </li>
+          <li>
+            New pictures and videos can be saved as they arrive, for every room or room by
+            room. On Android this can be kept to Wi-Fi.
+          </li>
+          <li>
+            On Android, a picture shared into the app once is no longer offered for sending
+            again each time the app is reopened after a while.
+          </li>
+          <li>
+            Security updates to curve25519-dalek, serde_json and url (RUSTSEC-2026-0620, -0649,
+            -0650, -0659 and -0592).
+          </li>
+        </ul>
+      </description>
+    </release>
+    <release version="1~rc6" type="development" date="2026-11-01">
+      <description>
+        <p>
+          The sixth release candidate is about where Commune can run. The Flatpak is now built
+          for aarch64 as well as x86_64, so it installs on a phone running a mobile Linux such as
+          Droidian, from apps.kznjk.com like any other machine.
+        </p>
+        <ul>
+          <li>
+            On the desktop, Esc closes the room search before it closes the room.
+          </li>
+          <li>
+            Security update to the certificate verifier (rustls-webpki 0.103.16 for
+            RUSTSEC-2026-0382), with tokio, ctutils, pulldown-cmark and zstd-sys moved to the
+            releases that close their own advisories.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc5" type="development" date="2026-10-15">
       <description>
         <p>

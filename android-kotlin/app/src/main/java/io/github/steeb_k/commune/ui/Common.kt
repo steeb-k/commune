@@ -389,3 +389,45 @@ fun SaveProgressBar(state: CommuneState) {
         }
     }
 }
+
+/// The time of day the way the system is set to show it: twelve hours or
+/// twenty-four. The timeline wrote "22:19" whatever the setting while the
+/// room list and the viewer followed the locale's habit, "10:16 PM", so one
+/// screen away from each other the same minute was written two ways.
+/// `is24Hour` is read from the system when a window starts and whenever
+/// the setting is changed, and is state: everything drawn with a time of
+/// day is drawn again when it changes. It used to be a plain field, read
+/// when a row was composed, so a change showed only on rows composed
+/// afterwards — in practice after the process was started again.
+internal object Clock {
+    var is24Hour: Boolean by androidx.compose.runtime.mutableStateOf(true)
+        private set
+
+    /// The time zone the phone is in, by its ID: state for the same
+    /// reason.
+    private var zone: String by androidx.compose.runtime.mutableStateOf(
+        java.util.TimeZone.getDefault().id,
+    )
+
+    fun refresh(context: android.content.Context) {
+        val now = android.text.format.DateFormat.is24HourFormat(context)
+        if (now != is24Hour) is24Hour = now
+        val zoneNow = java.util.TimeZone.getDefault().id
+        if (zoneNow != zone) zone = zoneNow
+    }
+
+    /// The pattern for a time of day, for composing into a longer one.
+    val pattern: String get() = if (is24Hour) "HH:mm" else "h:mm a"
+
+    /// The time, or the day, by the given pattern, where the phone is now.
+    fun format(pattern: String, millis: Long): String =
+        java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault())
+            .apply { timeZone = java.util.TimeZone.getTimeZone(zone) }
+            .format(java.util.Date(millis))
+
+    fun time(millis: Long): String = format(pattern, millis)
+
+    /// A date pattern followed by the time of day.
+    fun dated(datePattern: String, millis: Long): String =
+        format("$datePattern, $pattern", millis)
+}

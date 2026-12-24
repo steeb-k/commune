@@ -16,6 +16,7 @@ use crate::{
     prelude::*,
     session::{Event, Membership, MessageState, Room},
     spawn, spawn_tokio, toast,
+    utils::matrix::poll_error_message,
 };
 
 /// Trait to help a row that presents an `Event` to provide the proper actions.
@@ -85,7 +86,11 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     .build(),
             ]);
 
-            if room.is_joined() {
+            // Nobody reports what they said themselves: the report goes to
+            // the homeserver's administrators about the sender.
+            let is_from_own_user = event.sender_id() == *room.own_member().user_id();
+
+            if room.is_joined() && !is_from_own_user {
                 action_group.add_action_entries([
                     // Report the event.
                     gio::ActionEntry::builder("report")
@@ -267,11 +272,18 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         //
         // A threaded reply names its root; a root carries a summary of its
         // thread and is its own root.
-        let thread_root = event
-            .thread_root()
-            .or_else(|| event.thread_summary().and_then(|_| event.event_id()));
+        let thread_root = event.thread_root().or_else(|| {
+            (event.thread_replies() > 0)
+                .then(|| event.event_id())
+                .flatten()
+        });
         let is_in_thread = thread_root.is_some();
-        if let Some(thread_root) = thread_root {
+        // Inside a thread's own view there is no thread to go to, and none to
+        // start: the row would open the view it is in. The root needs this
+        // said for it, because a timeline focused on a thread does not keep
+        // the root's summary.
+        let is_thread_view = event.timeline().thread_root().is_some();
+        if let Some(thread_root) = thread_root.filter(|_| !is_thread_view) {
             action_group.add_action_entries([gio::ActionEntry::builder("view-thread")
                 .activate(clone!(
                     #[weak(rename_to = imp)]
@@ -299,6 +311,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         // view's composer scopes the send, so starting a thread is just
         // opening the view on the future root.
         if !is_in_thread
+            && !is_thread_view
             && event.can_be_replied_to()
             && let Some(event_id) = event.event_id()
         {
@@ -342,7 +355,61 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 .build()]);
         }
 
+        self.add_poll_actions(action_group, room, event);
         self.add_message_actions(action_group, room, event);
+    }
+
+    /// Add actions to the given action group for the given event, if it
+    /// is a poll.
+    ///
+    /// A poll is content like any other, so it has everything a message-like
+    /// event has; these are its own. It cannot be edited here, and what its
+    /// text is, is its question.
+    fn add_poll_actions(&self, action_group: &gio::SimpleActionGroup, room: &Room, event: &Event)
+    where
+        Self: glib::clone::Downgrade,
+        Self::Type: IsA<gtk::Widget>,
+        Self::Weak: 'static,
+        <Self::Weak as glib::clone::Upgrade>::Strong: Deref,
+        <<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target: EventActionsGroup,
+        <<<Self::Weak as glib::clone::Upgrade>::Strong as Deref>::Target as ObjectSubclass>::Type:
+            IsA<gtk::Widget>,
+    {
+        let Some(poll) = event.poll() else {
+            return;
+        };
+
+        // Copy the question.
+        action_group.add_action_entries([gio::ActionEntry::builder("copy-text")
+            .activate(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _| {
+                    imp.copy_text();
+                }
+            ))
+            .build()]);
+
+        // End the poll: its author may, and whoever may remove other
+        // people's messages. The core checks the same against the power
+        // levels before it sends anything.
+        let is_from_own_user = event.sender_id() == *room.own_member().user_id();
+        if !poll.is_ended
+            && event.event_id().is_some()
+            && (is_from_own_user || room.permissions().can_redact_other())
+        {
+            action_group.add_action_entries([gio::ActionEntry::builder("end-poll")
+                .activate(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _, _| {
+                        spawn!(async move {
+                            imp.end_poll().await;
+                        });
+                    }
+                ))
+                .build()]);
+        }
     }
 
     /// Add actions to the given action group for the given event, if it
@@ -582,6 +649,15 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             error!("Could not copy text of timeline item that is not an event");
             return;
         };
+        let obj = self.obj();
+
+        // The text of a poll is its question.
+        if let Some(poll) = event.poll() {
+            obj.clipboard().set_text(&poll.question);
+            toast!(obj, gettext("Text copied to clipboard"));
+            return;
+        }
+
         let Some(message) = event.message() else {
             error!("Could not copy text of event that is not a message");
             return;
@@ -607,9 +683,46 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             }
         };
 
-        let obj = self.obj();
         obj.clipboard().set_text(&text);
         toast!(obj, gettext("Text copied to clipboard"));
+    }
+
+    /// End the poll of this row, after asking: it cannot be taken back.
+    async fn end_poll(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not end poll of timeline item that is not an event");
+            return;
+        };
+        let Some(event_id) = event.event_id() else {
+            error!("Poll to end does not have an event ID");
+            return;
+        };
+        let obj = self.obj();
+
+        let confirm_dialog = adw::AlertDialog::builder()
+            .default_response("cancel")
+            .heading(gettext("End Poll?"))
+            .body(gettext(
+                "Nobody will be able to vote after this, and the results will be final.",
+            ))
+            .build();
+        confirm_dialog.add_responses(&[
+            ("cancel", &gettext("Cancel")),
+            ("end", &gettext("End Poll")),
+        ]);
+        confirm_dialog.set_response_appearance("end", adw::ResponseAppearance::Destructive);
+
+        if confirm_dialog.choose_future(Some(&*obj)).await != "end" {
+            return;
+        }
+
+        if let Err(error) = event.timeline().end_poll(event_id).await {
+            error!("Could not end poll: {error}");
+            toast!(obj, poll_error_message(&error));
+        }
     }
 
     /// Edit the message of this row.

@@ -188,9 +188,36 @@ impl UserFacingError for ClientSetupError {
 /// same passphrase as the databases so that message bodies are not readable at
 /// rest. The search index can always be rebuilt from the event cache, which is
 /// why the cache directory is the right place for it.
-#[cfg(not(target_os = "windows"))]
-fn search_index_store(cache_path: &Path, passphrase: &str) -> SearchIndexStoreKind {
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
+fn search_index_store(
+    _data_path: &Path,
+    cache_path: &Path,
+    passphrase: &str,
+) -> SearchIndexStoreKind {
     SearchIndexStoreKind::EncryptedDirectory(cache_path.join("search_index"), passphrase.to_owned())
+}
+
+/// Where the message search index for a session should live.
+///
+/// On Android it is with the session's data and not in the cache. The
+/// system empties an application's cache directory when storage runs low,
+/// and does it while the application is running. The databases there
+/// survive that until the next start, being open files; the index does
+/// not, because every batch of events takes a lock by creating a file in
+/// a directory that is no longer there. Each batch then failed with
+/// `Failed to acquire Lockfile: IoError(NotFound)` and nothing was indexed
+/// until the process was restarted.
+///
+/// An index left in the cache by an earlier build is removed: nothing would
+/// read it again.
+#[cfg(target_os = "android")]
+fn search_index_store(
+    data_path: &Path,
+    cache_path: &Path,
+    passphrase: &str,
+) -> SearchIndexStoreKind {
+    let _ = std::fs::remove_dir_all(cache_path.join("search_index"));
+    SearchIndexStoreKind::EncryptedDirectory(data_path.join("search_index"), passphrase.to_owned())
 }
 
 /// Where the message search index for a session should live.
@@ -210,7 +237,11 @@ fn search_index_store(cache_path: &Path, passphrase: &str) -> SearchIndexStoreKi
 /// This should go away if the SDK ever names those directories with something
 /// that is legal on every platform.
 #[cfg(target_os = "windows")]
-fn search_index_store(_cache_path: &Path, _passphrase: &str) -> SearchIndexStoreKind {
+fn search_index_store(
+    _data_path: &Path,
+    _cache_path: &Path,
+    _passphrase: &str,
+) -> SearchIndexStoreKind {
     SearchIndexStoreKind::InMemory
 }
 
@@ -252,7 +283,7 @@ pub async fn client_with_stored_session(
     };
 
     // Worked out before the builder takes ownership of `cache_path`.
-    let search_index_store = search_index_store(&cache_path, &passphrase);
+    let search_index_store = search_index_store(&data_path, &cache_path, &passphrase);
 
     let mut client_builder = Client::builder()
         // Otherwise the SDK builds its own client with the TLS backend that

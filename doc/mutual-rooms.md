@@ -7,7 +7,7 @@ started as MSC2666 and became stable in spec v1.19. Built in round 6 of
 
 ## The request is spelled out by hand
 
-The pinned ruma (`db24422`) only knows the unstable MSC2666 path, and its
+The ruma pinned then (`db24422`) only knew the unstable MSC2666 path, and its
 `#[request]`/`#[response]` proc-macros panic when expanded outside ruma's own
 tree ("Failed to parse Cargo.toml"), so defining the stable endpoint the
 polite way is off the table at this pin. Hand-implementing `OutgoingRequest`
@@ -26,6 +26,20 @@ than that is not going to read the whole list anyway.
 
 When ruma's pin gains the stable endpoint, delete this file and use it.
 
+**It has, and the file stays — looked at on 23 December 2026**, when the pins
+moved to `matrix-sdk-0.21.0` and ruma 0.18.0. ruma now has
+`membership::get_mutual_rooms::v1` and the SDK has
+`Client::get_mutual_rooms()`. But the SDK sends that request only to a
+homeserver that advertises Matrix 1.19 or the
+`uk.half-shot.msc2666.query_mutual_rooms.stable` feature, and answers with an
+error to anything else without asking; it never tries the unstable path. The
+code here asks and takes the 404, so it also works against a homeserver that
+only has the unstable name or advertises nothing. Swapping it in would lose
+the section on those servers to save sixty lines. (The file is the core's
+`commune-core/src/matrix/mutual_rooms.rs` now; its one change for the new SDK
+is `http_client().raw()`, since `Client::http_client()` hands out the SDK's
+own wrapper.)
+
 ## The section
 
 `src/components/user_page.rs`/`.blp` gain a "Shared Rooms" box between the
@@ -38,6 +52,22 @@ the local store has not caught up with — each as an `ActionRow` with the
 room's avatar; activating one selects the room and closes the profile
 window. The rows and the room list are kept in index order rather than
 stashing IDs on the row widgets.
+
+The row's title is the room's name and is not markup. It is set after
+`use-markup` is turned off, in two calls: handed to the row's builder
+together, the title was applied first and a room called "Files & Audio" was
+a warning in the log (`doc/guardrails.md`, "A name is not markup").
+
+## On Android
+
+Built 22 December 2026; `android-rooms.md` has the round. The facade's
+`mutual_rooms(user_id)` calls the same `fetch_mutual_rooms` and keeps only
+the rooms `room_list().get()` resolves, returning `None` where the
+application's page draws nothing. The member profile sheet
+(`MemberProfileSheet` in `ui/MembersScreen.kt`) draws a Shared Rooms group
+between the Message button and the actions when the answer has rooms in it,
+never for our own user, and a row opens its room. The answer is read once
+per opening of the sheet; a failure and an empty list both draw nothing.
 
 ## Rebase guide
 

@@ -615,7 +615,7 @@
   <header class="masthead">
     <div class="eyebrow">
       <span>Commune 1.0.0-rc4</span>
-      <span>main @ 3430fe3d</span>
+      <span>main @ 744daf15</span>
       <span>10 clients</span>
       <span>Peers checked 23 August 2026</span>
       <span>Commune column 6 September 2026</span>
@@ -727,14 +727,17 @@
         </p>
       </div>
       <div class="note">
-        <span class="note-tag">7 of 9 peers · MSC3381 — off spec</span>
-        <span class="note-head">Polls</span>
+        <span class="note-tag">7 of 9 peers · MSC3381 — off spec · since 22 December 2026</span>
+        <span class="note-head">Polls <span style="font-weight:400;color:var(--ink-soft)">— built, not yet seen on a real screen</span></span>
         <p class="note-body">
-          The one off-spec row worth reading twice. Polls have never been standardised — eight
+          The one off-spec row worth reading twice. Polls have never been standardized — eight
           years of Matrix and they are still a proposal — and yet every client here except Nheko and Fractal
-          ships them, including the conservative KDE one. <strong>A poll sent into a room Commune
-          is in renders as nothing at all.</strong> Skipping it is defensible; not knowing it is
-          missing is not.
+          ships them, including the conservative KDE one. Until 22 December 2026 a poll sent into
+          a room Commune is in rendered as nothing at all. The shared core now counts both wire
+          forms, and both applications draw, vote in, end and create them, in a room and in a
+          thread — Android first, the desktop the same day — and since 23 December list who voted
+          for each answer. Editing a poll is not built, and the desktop has only been looked at in the hidden test rig
+          (<code>doc/polls.md</code>).
         </p>
       </div>
       <div class="note">
@@ -870,7 +873,7 @@
         <li>NeoChat source tree — <code>src/messagecontent</code>, <code>src/timeline</code>, README (KDE/neochat, master)</li>
         <li>Cinny release notes v4.10–v4.12 and <code>src/app/features</code> (cinnyapp/cinny, dev)</li>
         <li>Element X feature-status issues in element-hq/element-meta and element-x-android</li>
-        <li>Commune: this tree at <code>3430fe3d</code>, plus the ledgers under <code>doc/</code></li>
+        <li>Commune: this tree at <code>744daf15</code>, plus the ledgers under <code>doc/</code></li>
       </ul>
     </div>
   </section>
@@ -927,8 +930,8 @@
 
     { f: "Polls", g: "Messaging", kind: "msc", tag: "MSC3381",
       note: "Never standardised; shipped almost everywhere regardless.",
-      c: { commune:0, fractal:0, ew:1, ex:1, ec:1, sc:1, fc:1, nh:0, nc:1, ci:1 },
-      cn: { commune:"The SDK parses m.poll.start; our own timeline filter is an allow-list that drops it, so a poll renders as nothing.",
+      c: { commune:1, fractal:0, ew:1, ex:1, ec:1, sc:1, fc:1, nh:0, nc:1, ci:1 },
+      cn: { commune:"Since 22 December 2026: the shared core counts both the unstable and the stable form, and both applications draw a poll, vote in it, end it and create one, in a room and in a thread. Since 23 December both list who voted for each answer, wherever the counts may be seen (not yet seen on a screen). Editing a poll is not built. Android was seen on the emulator; the desktop only in the hidden test rig.",
             nc:"Shipped as an unstable feature." } },
 
     { f: "Voice messages", g: "Messaging", kind: "msc", tag: "MSC3245",

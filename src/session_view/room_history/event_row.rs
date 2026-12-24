@@ -91,6 +91,12 @@ mod imp {
                 obj.set_popover(None);
                 return;
             };
+            // What can be done to a poll changes with the poll -- it ends, or
+            // a stable one gets counted -- and nothing the actions are
+            // rebuilt on says so.
+            if event.is_poll() {
+                self.update_actions();
+            }
             if self.action_group.borrow().is_none() {
                 // There are no possible actions.
                 obj.set_popover(None);

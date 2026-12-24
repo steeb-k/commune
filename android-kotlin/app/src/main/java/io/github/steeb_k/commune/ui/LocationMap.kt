@@ -75,6 +75,71 @@ internal fun parseGeoUri(uri: String): Pair<Double, Double>? {
     return latitude to longitude
 }
 
+/// One tile, from the cache or from the tile server. Null when it could
+/// not be fetched.
+private fun fetchTile(column: Int, row: Int): Bitmap? {
+    val scale = 1 shl ZOOM
+    if (row < 0 || row >= scale) return null
+    // The map wraps around the date line; it does not wrap over a pole.
+    val key = "$ZOOM/${((column % scale) + scale) % scale}/$row"
+    tiles.get(key)?.let { return it }
+    return try {
+        val connection = URL("https://tile.openstreetmap.org/$key.png")
+            .openConnection() as java.net.HttpURLConnection
+        // The tile policy asks that every client identify itself.
+        connection.setRequestProperty(
+            "User-Agent",
+            "Commune/1.0 (Matrix client; +https://github.com/steeb-k/commune)",
+        )
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 10_000
+        connection.inputStream.use { BitmapFactory.decodeStream(it) }
+    } catch (_: Exception) {
+        // No tile is a bubble without a picture, not a broken one.
+        null
+    }?.also { tiles.put(key, it) }
+}
+
+/// Which tiles a [TILE]-pixel square centered on the point covers, and
+/// where each goes in it: the column, the row, and the offset of the
+/// tile's corner from the square's, in pixels. One tile when the point is
+/// at the very middle of its tile, four otherwise.
+internal fun tilesAround(tileX: Double, tileY: Double): List<TilePlace> {
+    val left = floor(tileX * TILE).toInt() - TILE / 2
+    val top = floor(tileY * TILE).toInt() - TILE / 2
+    val places = ArrayList<TilePlace>(4)
+    for (row in Math.floorDiv(top, TILE)..Math.floorDiv(top + TILE - 1, TILE)) {
+        for (column in Math.floorDiv(left, TILE)..Math.floorDiv(left + TILE - 1, TILE)) {
+            places += TilePlace(column, row, column * TILE - left, row * TILE - top)
+        }
+    }
+    return places
+}
+
+internal data class TilePlace(val column: Int, val row: Int, val x: Int, val y: Int)
+
+/// A picture of the map with the point at its center, or null when not
+/// one tile of it could be fetched.
+///
+/// The bubble used to show the one tile the point falls in, with the pin
+/// wherever in that tile the point happened to be: at an edge as often as
+/// not, and for a point near the bottom of its tile the pin, which is
+/// drawn upwards from its point, was mostly outside the picture. The
+/// picture is now cut out of the tiles around the point — up to four — so
+/// that the point is the middle of it.
+private fun centeredMap(tileX: Double, tileY: Double): Bitmap? {
+    val picture = Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(picture)
+    canvas.drawColor(android.graphics.Color.rgb(0xE8, 0xE4, 0xDC))
+    var drawn = 0
+    for (place in tilesAround(tileX, tileY)) {
+        val tile = fetchTile(place.column, place.row) ?: continue
+        canvas.drawBitmap(tile, place.x.toFloat(), place.y.toFloat(), null)
+        drawn++
+    }
+    return picture.takeIf { drawn > 0 }
+}
+
 @Composable
 fun LocationMap(geoUri: String, modifier: Modifier = Modifier) {
     val point = remember(geoUri) { parseGeoUri(geoUri) }
@@ -84,33 +149,10 @@ fun LocationMap(geoUri: String, modifier: Modifier = Modifier) {
     }
     val (latitude, longitude) = point
     val (tileX, tileY) = remember(geoUri) { tileOf(latitude, longitude) }
-    val column = floor(tileX).toInt()
-    val row = floor(tileY).toInt()
 
     var bitmap by remember(geoUri) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(geoUri) {
-        val key = "$ZOOM/$column/$row"
-        tiles.get(key)?.let {
-            bitmap = it
-            return@LaunchedEffect
-        }
-        bitmap = withContext(Dispatchers.IO) {
-            try {
-                val connection = URL("https://tile.openstreetmap.org/$key.png")
-                    .openConnection() as java.net.HttpURLConnection
-                // The tile policy asks that every client identify itself.
-                connection.setRequestProperty(
-                    "User-Agent",
-                    "Commune/1.0 (Matrix client; +https://github.com/steeb-k/commune)",
-                )
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 10_000
-                connection.inputStream.use { BitmapFactory.decodeStream(it) }
-            } catch (_: Exception) {
-                // No tile is a bubble without a picture, not a broken one.
-                null
-            }
-        }?.also { tiles.put(key, it) }
+        bitmap = withContext(Dispatchers.IO) { centeredMap(tileX, tileY) }
     }
 
     BoxWithConstraints(
@@ -128,20 +170,18 @@ fun LocationMap(geoUri: String, modifier: Modifier = Modifier) {
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize(),
                 )
-                // The pin goes where in the tile the point actually falls.
-                val fractionX = (tileX - column).toFloat()
-                val fractionY = (tileY - row).toFloat()
+                // The point is the middle of the picture, and the pin's
+                // point — the bottom of its drawing — goes on it.
                 Icon(
                     Icons.Filled.Place,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    // The same red under either theme: the map is drawn
+                    // light whatever the theme is, and the dark theme's
+                    // error color is a pale pink that is lost on it.
+                    tint = androidx.compose.ui.graphics.Color(0xFFD32F2F),
                     modifier = Modifier
-                        .size(32.dp)
-                        // Place the pin's point, not its corner, on the spot.
-                        .offset(
-                            x = side * fractionX - 16.dp,
-                            y = side * fractionY - 32.dp,
-                        ),
+                        .size(36.dp)
+                        .offset(x = side / 2 - 18.dp, y = side / 2 - 34.dp),
                 )
             } else {
                 Text(
@@ -153,6 +193,19 @@ fun LocationMap(geoUri: String, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/// A `geo:` URI as a person reads a place: the two coordinates to five
+/// places, which is about a meter, and how far off they may be when the
+/// URI says. Null when it is not a location.
+internal fun describeGeoUri(uri: String): String? {
+    val (latitude, longitude) = parseGeoUri(uri) ?: return null
+    val place = String.format(java.util.Locale.US, "%.5f, %.5f", latitude, longitude)
+    val accuracy = uri.substringAfter(';', "").split(';')
+        .firstOrNull { it.startsWith("u=") }
+        ?.removePrefix("u=")?.toDoubleOrNull()
+        ?: return place
+    return "$place · accurate to ${Math.round(accuracy)} m"
 }
 
 /// The tile a point falls in, at [ZOOM]. Exposed for the tests.

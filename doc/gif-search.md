@@ -112,6 +112,27 @@ error but an empty key, and an empty key is a build where the GIF tab is
 simply absent. The Kotlin side asks `gifSearchAvailable()` over the FFI for
 the same answer `klipy::is_available()` gives the desktop.
 
+### The Android picker opens where it was left
+
+`ui/GifPickerSheet.kt`, second round of 22 December 2026. The composer's
+button opened the picker on the Stickers tab every time, which for an
+account with no packs is an empty tab. It now opens on the tab it was last
+on (`picker_tab` in the `app` preferences), and an account that has never
+chosen gets the stickers when it has any and the GIFs when it has none.
+With no key in the build there is no GIF tab and no tab row.
+
+Opened from a thread's composer (third round of 22 December 2026), a GIF
+goes through `send_thread_gif()`: the same download, upload and share report
+as `send_gif()`, sent through the thread's timeline, where the SDK gives a
+sticker event the thread relation. **Never seen**: the debug build has no
+key and so no GIF tab. The sticker half of the same path was seen.
+
+A search says what it is doing: a ring while the first page loads and under
+the grid while the next one does, "No GIFs found" with the term when nothing
+matched, and "The search did not work" when the request failed —
+`fetchGifPage()` used to swallow the exception and leave the prompt up. The
+keyboard's search key searches.
+
 ### Nothing is requested until the user searches
 
 Opening the GIF tab shows a prompt, not a page of results. Loading trending

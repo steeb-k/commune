@@ -21,15 +21,23 @@ mod aliases;
 mod category;
 mod composer;
 mod join_rule;
-mod media_history;
+mod latest_message;
+pub mod media_history;
 mod member;
 mod permissions;
+mod poll;
+mod refused_sends;
 mod search;
 mod server_acl;
 mod spaces;
 
-pub use self::spaces::{add_room_to_space, parent_spaces, remove_room_from_space};
+pub use self::{
+    refused_sends::{RefusedAction, RefusedSend, SendFailureReason},
+    spaces::{add_room_to_space, parent_spaces, remove_room_from_space},
+};
+mod thread_counts;
 mod thread_list;
+mod thread_receipts;
 mod timeline;
 mod upgrade;
 
@@ -48,7 +56,7 @@ use matrix_sdk::{
     Result as MatrixResult, RoomDisplayName as SdkRoomDisplayName, RoomInfo, RoomState,
     deserialized_responses::{AmbiguityChange, RawSyncOrStrippedState},
     room::Room as MatrixRoom,
-    send_queue::RoomSendQueueUpdate,
+    send_queue::{LocalEcho, LocalEchoContent, RoomSendQueueUpdate},
 };
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId,
@@ -63,6 +71,7 @@ use ruma::{
     },
     events::{
         AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+        receipt::ReceiptThread,
         room::{
             avatar::ImageInfo as AvatarImageInfo,
             guest_access::GuestAccess,
@@ -86,20 +95,29 @@ pub use self::{
     category::{RoomCategory, RoomHighlight, TargetRoomCategory},
     composer::{ComposerChunk, compose_message, emoticon_plain},
     join_rule::{JoinRule, JoinRuleState, JoinRuleValue, compute_join_rule},
+    latest_message::LatestMessage,
     media_history::{MediaHistoryError, MediaHistoryEvent, MediaHistoryKind, MediaHistoryPage},
     member::{Member, MemberList, MemberRole, Membership},
     permissions::{
         POWER_LEVEL_MAX, Permissions, PermissionsError, PermissionsState, PowerLevelsMatrix,
     },
+    poll::{
+        MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, NewPoll, Poll, PollAnswer, PollDefinition, PollError,
+        PollForm, PollKind, PollVote, StablePollContent, StablePollEvent, StablePolls,
+        aggregate_stable_polls, poll_preview, poll_question, polls_in_timelines,
+        set_polls_in_timelines, tally, toggle_poll_selection,
+    },
     search::{RoomSearch, SearchError, SearchResult},
     server_acl::{AclProblem, ServerAclError, acls_are_equal, check_acl, unrestricted_acl},
+    thread_counts::{ThreadCountMap, ThreadCounts},
     thread_list::{ContentPreview, ThreadList, ThreadListError},
     timeline::{
-        MAX_BATCH_SIZE, MediaMeasure, ReceiptPosition, Timeline, TimelineError, TimelineFocusKind,
-        check_upload_size,
+        DuplicateGuard, MAX_BATCH_SIZE, MediaMeasure, ReceiptPosition, Timeline, TimelineError,
+        TimelineFocusKind, caption_content, check_upload_size, superseded_positions,
     },
     upgrade::{UpgradeInfo, cmp_room_versions},
 };
+use self::{latest_message::LatestMessageDetails, thread_receipts::thread_receipt_target};
 use super::NotificationsRoomSetting;
 use crate::{
     RUNTIME, UserFacingError,
@@ -392,7 +410,10 @@ struct RoomInner {
     ///
     /// Until it has, the notification-count approximation stands in.
     read_state_reported: AtomicBool,
-    /// The task watching the send queue for recoverable errors.
+    /// Whether a message that failed to send is holding back the ones
+    /// queued after it.
+    is_send_queue_blocked: SharedObservable<bool>,
+    /// The task watching the send queue for errors.
     send_queue_handle: Mutex<Option<AbortHandle>>,
     /// The task re-reading the category when the ignored users change.
     ignored_users_handle: Mutex<Option<AbortHandle>>,
@@ -418,6 +439,11 @@ struct RoomInner {
     room_info_handle: Mutex<Option<AbortHandle>>,
     /// The live timeline of this room.
     live_timeline: std::sync::OnceLock<Timeline>,
+    /// How many replies the homeserver counts in each thread.
+    thread_counts: ThreadCounts,
+    /// What was looked up about the newest message. See
+    /// [`Room::latest_message()`].
+    latest_message_details: Mutex<LatestMessageDetails>,
     /// The member list of this room, built on first use.
     member_list: std::sync::OnceLock<MemberList>,
     /// The users currently typing in this room, our own user excluded.
@@ -455,6 +481,8 @@ impl Room {
             aliases: RoomAliases::new(matrix_room.clone()),
             join_rule: JoinRule::new(matrix_room.clone(), session.downgrade()),
             permissions: Permissions::new(matrix_room.clone()),
+            thread_counts: ThreadCounts::new(matrix_room.clone()),
+            latest_message_details: Mutex::default(),
             matrix_room,
             session: session.downgrade(),
             name: SharedObservable::new(None),
@@ -487,6 +515,7 @@ impl Room {
             active_server_notice: SharedObservable::new(None),
             server_notice_pinned_ids: Mutex::new(Vec::new()),
             read_state_reported: AtomicBool::new(false),
+            is_send_queue_blocked: SharedObservable::new(false),
             send_queue_handle: Mutex::new(None),
             ignored_users_handle: Mutex::new(None),
             history_visibility: SharedObservable::new(HistoryVisibilityValue::default()),
@@ -1003,6 +1032,16 @@ impl Room {
         timeline
     }
 
+    /// How many replies the homeserver counts in each thread of this room,
+    /// for the summary under a thread's root.
+    ///
+    /// Empty until [`ThreadCounts::keep_fresh()`] is called, which whoever
+    /// shows the room does when it is opened.
+    #[must_use]
+    pub fn thread_counts(&self) -> &ThreadCounts {
+        &self.inner.thread_counts
+    }
+
     /// The list of threads of this room.
     ///
     /// A fresh list each call; the caller keeps it as long as the threads
@@ -1051,7 +1090,39 @@ impl Room {
         &self,
         from: Option<&str>,
     ) -> Result<MediaHistoryPage, MediaHistoryError> {
-        media_history::load_page(&self.inner.matrix_room, self.is_encrypted(), from).await
+        media_history::load_page(&self.inner.matrix_room, self.is_encrypted(), from, None).await
+    }
+
+    /// One page of the media history as [`Self::media_history_page`]
+    /// gives it, asking the homeserver for `limit` events at a time.
+    ///
+    /// For listing everything a room holds rather than drawing it: a
+    /// viewer's page is sized for a screen, and walking a long room at
+    /// that size is five times the requests it needs to be.
+    pub async fn media_history_page_sized(
+        &self,
+        from: Option<&str>,
+        limit: u32,
+    ) -> Result<MediaHistoryPage, MediaHistoryError> {
+        media_history::load_page(
+            &self.inner.matrix_room,
+            self.is_encrypted(),
+            from,
+            Some(limit),
+        )
+        .await
+    }
+
+    /// The media of this room sent at or after the given time, newest
+    /// first.
+    ///
+    /// For saving new media as it arrives: the caller keeps the time it
+    /// last looked and asks for what came after.
+    pub async fn media_history_since(
+        &self,
+        since: MilliSecondsSinceUnixEpoch,
+    ) -> Result<Vec<MediaHistoryEvent>, MediaHistoryError> {
+        media_history::load_since(&self.inner.matrix_room, self.is_encrypted(), since).await
     }
 
     /// A timeline of the room's pinned events.
@@ -1101,6 +1172,87 @@ impl Room {
         self.live_timeline()
             .send_receipt_resolved(receipt_type, position)
             .await;
+    }
+
+    /// Say that the given thread was read up to the given event, whether or
+    /// not the thread is open.
+    ///
+    /// The receipt goes on the newest event up to there that the homeserver
+    /// takes one on: the event given may have been removed since.
+    pub async fn send_thread_receipt(
+        &self,
+        root: OwnedEventId,
+        up_to: OwnedEventId,
+    ) -> MatrixResult<()> {
+        let receipt_type = self.read_receipt_type();
+        let matrix_room = self.inner.matrix_room.clone();
+
+        spawn_tokio!(async move {
+            let Some(target) = thread_receipt_target(&matrix_room, &root, Some(&up_to)).await
+            else {
+                debug!("Nothing in the thread to send a read receipt on");
+                return Ok(());
+            };
+            matrix_room
+                .send_single_receipt(receipt_type, ReceiptThread::Thread(root), target.event_id)
+                .await
+        })
+        .await
+        .expect("task was not aborted")
+    }
+
+    /// Say that everything in this room was read, its threads included.
+    ///
+    /// A receipt that names no thread counts for all of them up to its
+    /// event. For when that is what the user asked for; looking at the
+    /// room's timeline is not reading its threads.
+    pub async fn send_receipt_for_all_threads(&self) {
+        let receipt_type = self.read_receipt_type();
+        let matrix_room = self.inner.matrix_room.clone();
+
+        let result = spawn_tokio!(async move {
+            let client = matrix_room.client();
+            let Some(event_cache) = client.event_cache() else {
+                return Ok(());
+            };
+            let newest = match event_cache.room(matrix_room.room_id()).await {
+                Ok((room, _drop_handles)) => room.events().await.ok().and_then(|events| {
+                    // The threads' events are among the room's here.
+                    events
+                        .iter()
+                        .rev()
+                        .find_map(|event| event.event_id().map(ToOwned::to_owned))
+                }),
+                Err(cache_error) => {
+                    warn!("Could not read a room's events: {cache_error}");
+                    None
+                }
+            };
+            let Some(newest) = newest else {
+                return Ok(());
+            };
+            matrix_room
+                .send_single_receipt(receipt_type, ReceiptThread::Unthreaded, newest)
+                .await
+        })
+        .await
+        .expect("task was not aborted");
+
+        if let Err(receipt_error) = result {
+            error!("Could not mark the threads of a room as read: {receipt_error}");
+        }
+    }
+
+    /// The type of our read receipts, by the session's setting.
+    fn read_receipt_type(&self) -> ApiReceiptType {
+        if self
+            .session()
+            .is_none_or(|session| session.settings().public_read_receipts_enabled())
+        {
+            ApiReceiptType::Read
+        } else {
+            ApiReceiptType::ReadPrivate
+        }
     }
 
     /// Set the name of this room, or remove it with `None`.
@@ -1313,6 +1465,52 @@ impl Room {
     #[must_use]
     pub fn join_rule(&self) -> &JoinRule {
         &self.inner.join_rule
+    }
+
+    /// Whether a message that failed to send is holding back the ones
+    /// queued after it.
+    #[must_use]
+    pub fn is_send_queue_blocked(&self) -> bool {
+        self.inner.is_send_queue_blocked.get()
+    }
+
+    /// Try the messages of this room that failed to send again.
+    pub async fn retry_failed_sends(&self) {
+        let matrix_room = self.inner.matrix_room.clone();
+
+        spawn_tokio!(async move {
+            let send_queue = matrix_room.send_queue();
+            send_queue.set_enabled(true);
+
+            let echoes = match send_queue.subscribe().await {
+                Ok((echoes, _)) => echoes,
+                Err(error) => {
+                    warn!("Could not read the room send queue: {error}");
+                    return;
+                }
+            };
+
+            for echo in echoes {
+                if let LocalEchoContent::Event {
+                    send_handle,
+                    send_error: Some(_),
+                    ..
+                } = echo.content
+                    && let Err(error) = send_handle.unwedge().await
+                {
+                    warn!("Could not retry a parked request: {error}");
+                }
+            }
+        })
+        .await
+        .expect("task was not aborted");
+    }
+
+    /// Subscribe to whether a message that failed to send is holding back
+    /// the ones queued after it.
+    #[must_use]
+    pub fn subscribe_is_send_queue_blocked(&self) -> Subscriber<bool> {
+        self.inner.is_send_queue_blocked.subscribe()
     }
 
     /// The permissions of our own user in this room.
@@ -2585,6 +2783,10 @@ impl RoomInner {
     /// A recoverable error stops the queue; it is started again after the
     /// delay the homeserver asked for, or a default, unless the session is
     /// offline — then coming back online restarts it.
+    ///
+    /// A request refused for good is parked by the queue, and holds back
+    /// the rest of the room. One that has no row in the timeline is undone
+    /// and reported, see `refused_sends`.
     fn watch_send_queue(self: &Arc<Self>) {
         let matrix_room = self.matrix_room.clone();
         let weak = Arc::downgrade(self);
@@ -2593,7 +2795,13 @@ impl RoomInner {
             .spawn(async move {
                 let send_queue = matrix_room.send_queue();
                 let mut subscriber = match send_queue.subscribe().await {
-                    Ok((_, subscriber)) => BroadcastStream::new(subscriber),
+                    Ok((echoes, subscriber)) => {
+                        // What an earlier run left parked.
+                        if let Some(inner) = weak.upgrade() {
+                            inner.settle_parked_requests(echoes).await;
+                        }
+                        BroadcastStream::new(subscriber)
+                    }
                     Err(subscribe_error) => {
                         warn!("Failed to listen to room send queue: {subscribe_error}");
                         return;
@@ -2601,16 +2809,41 @@ impl RoomInner {
                 };
 
                 while let Some(update) = subscriber.next().await {
-                    let Ok(RoomSendQueueUpdate::SendError {
-                        error,
-                        is_recoverable: true,
-                        ..
-                    }) = update
-                    else {
-                        continue;
-                    };
                     let Some(inner) = weak.upgrade() else {
                         break;
+                    };
+
+                    let error = match update {
+                        Ok(RoomSendQueueUpdate::SendError {
+                            error,
+                            is_recoverable: true,
+                            ..
+                        }) => error,
+                        // Progress says nothing about what is parked.
+                        Ok(
+                            RoomSendQueueUpdate::MediaUpload { .. }
+                            | RoomSendQueueUpdate::NewLocalEvent(_),
+                        ) => continue,
+                        // Including having missed some updates.
+                        Ok(_) | Err(_) => {
+                            let blocked = inner.is_send_queue_blocked.get();
+                            let is_error = matches!(
+                                update,
+                                Ok(RoomSendQueueUpdate::SendError { .. }) | Err(_)
+                            );
+
+                            // Reading the queue costs a trip to the store,
+                            // and an ordinary message changes nothing here.
+                            if blocked || is_error {
+                                match send_queue.subscribe().await {
+                                    Ok((echoes, _)) => inner.settle_parked_requests(echoes).await,
+                                    Err(error) => {
+                                        warn!("Could not read the room send queue: {error}");
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                     };
                     let Some(session) = inner.session.upgrade() else {
                         break;
@@ -2649,6 +2882,51 @@ impl RoomInner {
             .send_queue_handle
             .lock()
             .expect("mutex is not poisoned") = Some(handle);
+    }
+
+    /// Undo the parked requests among the given echoes that nothing on
+    /// screen shows, and note whether one that is shown holds the rest back.
+    async fn settle_parked_requests(&self, echoes: Vec<LocalEcho>) {
+        let mut is_blocked = false;
+
+        for echo in echoes {
+            let is_parked = matches!(
+                echo.content,
+                LocalEchoContent::Event {
+                    send_error: Some(_),
+                    ..
+                }
+            );
+            let Some(request) = refused_sends::hidden_request(echo) else {
+                is_blocked |= is_parked;
+                continue;
+            };
+
+            match request.handle.abort().await {
+                Ok(true) => {
+                    warn!(
+                        "Undid a refused request, {:?}: {:?}",
+                        request.action, request.reason
+                    );
+
+                    if let Some(session) = self.session.upgrade() {
+                        session.report_refused_send(RefusedSend {
+                            room_id: self.matrix_room.room_id().to_owned(),
+                            action: request.action,
+                            reason: request.reason,
+                            text: request.text,
+                        });
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    error!("Could not undo a refused request: {error}");
+                    is_blocked = true;
+                }
+            }
+        }
+
+        self.is_send_queue_blocked.set_if_not_eq(is_blocked);
     }
 
     /// Update the visibility of the history.

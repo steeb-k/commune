@@ -1,6 +1,9 @@
 use std::sync::LazyLock;
 
 use adw::{prelude::*, subclass::prelude::*};
+// The elements a table is made of: only `table` itself is a block, the
+// others are read from inside one.
+use commune_core::matrix::rich_text::SUPPORTED_TABLE_ELEMENTS;
 use gtk::{glib, glib::clone, pango};
 use matrix_sdk::ruma::events::room::message::FormattedBody;
 use ruma::{
@@ -9,6 +12,7 @@ use ruma::{
 };
 
 mod inline_html;
+mod table;
 #[cfg(test)]
 mod tests;
 mod widgets;
@@ -305,6 +309,7 @@ mod imp {
                     detect_at_room,
                     ellipsize,
                     is_preformatted: false,
+                    one_line_tables: self.format.get() != ContentFormat::Natural,
                 },
                 false,
                 &mut sender_name,
@@ -455,6 +460,7 @@ const SUPPORTED_BLOCK_ELEMENTS: &[&str] = &[
     "pre",
     "details",
     "summary",
+    "table",
 ];
 
 /// HTML sanitizer config for HTML messages.
@@ -464,6 +470,7 @@ static HTML_MESSAGE_SANITIZER_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(
             SUPPORTED_INLINE_ELEMENTS
                 .iter()
                 .chain(SUPPORTED_BLOCK_ELEMENTS.iter())
+                .chain(SUPPORTED_TABLE_ELEMENTS.iter())
                 .copied(),
             ListBehavior::Override,
         )

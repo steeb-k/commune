@@ -14,13 +14,17 @@ use ruma::{
     events::{
         AnyMessageLikeEventContent, AnyStrippedStateEvent, AnySyncStateEvent, AnySyncTimelineEvent,
         SyncStateEvent,
-        room::{member::MembershipState, message::MessageType},
+        poll::unstable_start::UnstablePollStartEventContent,
+        room::{
+            member::MembershipState,
+            message::{MessageType, Relation},
+        },
         rtc::notification::CallIntent,
     },
     html::{HtmlSanitizerMode, RemoveReplyFallback},
 };
 
-use crate::matrix::AnySyncOrStrippedTimelineEvent;
+use crate::{matrix::AnySyncOrStrippedTimelineEvent, session::poll_preview};
 
 /// What a notification says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +124,19 @@ impl NotificationBody {
                 Some(body)
             }
             AnyMessageLikeEventContent::Sticker(_) => Some(Self::Sticker),
+            // A poll says "Poll:" and its question, in either form. It is a
+            // text because a variant of its own would be one the
+            // application has to have a sentence for, and it has none yet.
+            AnyMessageLikeEventContent::UnstablePollStart(UnstablePollStartEventContent::New(
+                poll,
+            )) => Some(Self::Text(poll_preview(&poll.poll_start.question.text))),
+            AnyMessageLikeEventContent::PollStart(poll)
+                if !matches!(poll.relates_to, Some(Relation::Replacement(_))) =>
+            {
+                Some(Self::Text(poll_preview(
+                    poll.poll.question.text.find_plain().unwrap_or_default(),
+                )))
+            }
             _ => None,
         }
     }
@@ -230,6 +247,70 @@ mod tests {
             NotificationBody::of(&message("m.video", "cat.mp4"), own),
             Some(NotificationBody::Video)
         );
+    }
+
+    #[test]
+    fn a_poll_says_its_question_in_either_form() {
+        let own = user_id!("@me:example.org");
+        let poll = |event_type: &str, content: serde_json::Value| {
+            sync_event(json!({
+                "type": event_type,
+                "event_id": "$poll",
+                "sender": "@alice:example.org",
+                "origin_server_ts": 1,
+                "content": content,
+            }))
+        };
+
+        let unstable = poll(
+            "org.matrix.msc3381.poll.start",
+            json!({
+                "org.matrix.msc1767.text": "Lunch?\n1. Pizza\n2. Soup",
+                "org.matrix.msc3381.poll.start": {
+                    "kind": "org.matrix.msc3381.poll.disclosed",
+                    "max_selections": 1,
+                    "question": { "org.matrix.msc1767.text": "Lunch?" },
+                    "answers": [
+                        { "id": "a", "org.matrix.msc1767.text": "Pizza" },
+                        { "id": "b", "org.matrix.msc1767.text": "Soup" },
+                    ],
+                },
+            }),
+        );
+        assert_eq!(
+            NotificationBody::of(&unstable, own),
+            Some(NotificationBody::Text("Poll: Lunch?".to_owned()))
+        );
+
+        let stable = poll(
+            "m.poll.start",
+            json!({
+                "m.text": [{ "body": "Lunch?\n1. Pizza\n2. Soup" }],
+                "m.poll": {
+                    "kind": "m.disclosed",
+                    "max_selections": 1,
+                    "question": { "m.text": [{ "body": "Lunch?" }] },
+                    "answers": [
+                        { "m.id": "a", "m.text": [{ "body": "Pizza" }] },
+                        { "m.id": "b", "m.text": [{ "body": "Soup" }] },
+                    ],
+                },
+            }),
+        );
+        assert_eq!(
+            NotificationBody::of(&stable, own),
+            Some(NotificationBody::Text("Poll: Lunch?".to_owned()))
+        );
+
+        // A vote is not something to be told about.
+        let response = poll(
+            "org.matrix.msc3381.poll.response",
+            json!({
+                "org.matrix.msc3381.poll.response": { "answers": ["a"] },
+                "m.relates_to": { "rel_type": "m.reference", "event_id": "$poll" },
+            }),
+        );
+        assert_eq!(NotificationBody::of(&response, own), None);
     }
 
     #[test]

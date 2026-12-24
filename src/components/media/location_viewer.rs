@@ -48,52 +48,7 @@ mod imp {
         fn constructed(&self) {
             self.marker.set_child(Some(&*self.marker_img));
 
-            let style = gio::resources_lookup_data(
-                "/org/gnome/Fractal/mapstyle/osm-liberty/style.json",
-                gio::ResourceLookupFlags::NONE,
-            )
-            .expect("should be able to load map style");
-            let renderer =
-                shumate::VectorRenderer::new("vector-tiles", &String::from_utf8_lossy(&style))
-                    .expect("should be able to read map style");
-            renderer.set_license("© OpenMapTiles © OpenStreetMap");
-            renderer.set_license_uri("https://www.openstreetmap.org/copyright");
-
-            let sprite_sheet = renderer
-                .sprite_sheet()
-                .expect("renderer should have sprite sheet");
-
-            let sprites_texture =
-                gdk::Texture::from_resource("/org/gnome/Fractal/mapstyle/osm-liberty/sprites.png");
-            let sprites_json = gio::resources_lookup_data(
-                "/org/gnome/Fractal/mapstyle/osm-liberty/sprites.json",
-                gio::ResourceLookupFlags::NONE,
-            )
-            .expect("should be able to load map sprite sheet");
-            sprite_sheet
-                .add_page(
-                    &sprites_texture,
-                    &String::from_utf8_lossy(&sprites_json),
-                    1.0,
-                )
-                .expect("should be able to add map sprite sheet page");
-
-            let sprites_2x_texture = gdk::Texture::from_resource(
-                "/org/gnome/Fractal/mapstyle/osm-liberty/sprites@2x.png",
-            );
-            let sprites_2x_json = gio::resources_lookup_data(
-                "/org/gnome/Fractal/mapstyle/osm-liberty/sprites@2x.json",
-                gio::ResourceLookupFlags::NONE,
-            )
-            .expect("should be able to load map 2x sprite sheet");
-            sprite_sheet
-                .add_page(
-                    &sprites_2x_texture,
-                    &String::from_utf8_lossy(&sprites_2x_json),
-                    2.0,
-                )
-                .expect("should be able to add map 2x sprite sheet page");
-
+            let renderer = map_renderer();
             self.map.set_map_source(Some(&renderer));
 
             let viewport = self.map.viewport().expect("map has a viewport");
@@ -151,6 +106,74 @@ mod imp {
                 ))]);
         }
     }
+}
+
+thread_local! {
+    /// The renderer every map in the application draws with.
+    static MAP_RENDERER: std::cell::OnceCell<shumate::VectorRenderer> =
+        const { std::cell::OnceCell::new() };
+}
+
+/// The renderer for the maps, made the first time one is wanted.
+///
+/// There is one, not one for each map. A renderer reads the style and both
+/// sprite sheets and opens libshumate's tile cache, and libshumate 1.7.0 does
+/// not let go of any of it when the map is gone: each location in each room
+/// that was opened left a database connection and several megabytes behind,
+/// for good. Measured in the hidden rig on 23 December 2026, see
+/// `doc/guardrails.md`. A map source is made to be shared, so the cost is
+/// paid once.
+fn map_renderer() -> shumate::VectorRenderer {
+    MAP_RENDERER.with(|renderer| renderer.get_or_init(new_map_renderer).clone())
+}
+
+/// Make the renderer for the maps.
+fn new_map_renderer() -> shumate::VectorRenderer {
+    let style = gio::resources_lookup_data(
+        "/org/gnome/Fractal/mapstyle/osm-liberty/style.json",
+        gio::ResourceLookupFlags::NONE,
+    )
+    .expect("should be able to load map style");
+    let renderer = shumate::VectorRenderer::new("vector-tiles", &String::from_utf8_lossy(&style))
+        .expect("should be able to read map style");
+    renderer.set_license("© OpenMapTiles © OpenStreetMap");
+    renderer.set_license_uri("https://www.openstreetmap.org/copyright");
+
+    let sprite_sheet = renderer
+        .sprite_sheet()
+        .expect("renderer should have sprite sheet");
+
+    let sprites_texture =
+        gdk::Texture::from_resource("/org/gnome/Fractal/mapstyle/osm-liberty/sprites.png");
+    let sprites_json = gio::resources_lookup_data(
+        "/org/gnome/Fractal/mapstyle/osm-liberty/sprites.json",
+        gio::ResourceLookupFlags::NONE,
+    )
+    .expect("should be able to load map sprite sheet");
+    sprite_sheet
+        .add_page(
+            &sprites_texture,
+            &String::from_utf8_lossy(&sprites_json),
+            1.0,
+        )
+        .expect("should be able to add map sprite sheet page");
+
+    let sprites_2x_texture =
+        gdk::Texture::from_resource("/org/gnome/Fractal/mapstyle/osm-liberty/sprites@2x.png");
+    let sprites_2x_json = gio::resources_lookup_data(
+        "/org/gnome/Fractal/mapstyle/osm-liberty/sprites@2x.json",
+        gio::ResourceLookupFlags::NONE,
+    )
+    .expect("should be able to load map 2x sprite sheet");
+    sprite_sheet
+        .add_page(
+            &sprites_2x_texture,
+            &String::from_utf8_lossy(&sprites_2x_json),
+            2.0,
+        )
+        .expect("should be able to add map 2x sprite sheet page");
+
+    renderer
 }
 
 glib::wrapper! {

@@ -1,6 +1,9 @@
 use std::{collections::HashMap, ops::ControlFlow, sync::Arc};
 
-use commune_core::session::{MAX_BATCH_SIZE, Timeline as CoreTimeline, TimelineFocusKind};
+use commune_core::session::{
+    MAX_BATCH_SIZE, NewPoll, Poll, PollError, StablePolls, ThreadCountMap,
+    Timeline as CoreTimeline, TimelineError, TimelineFocusKind,
+};
 use futures_util::StreamExt;
 use gtk::{gio, glib, prelude::*, subclass::prelude::*};
 use matrix_sdk_ui::{
@@ -9,6 +12,7 @@ use matrix_sdk_ui::{
 };
 use ruma::{
     OwnedEventId, UserId, api::client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
+    events::room::message::RoomMessageEventContentWithoutRelation,
 };
 use tokio::task::AbortHandle;
 use tracing::error;
@@ -27,6 +31,7 @@ pub(crate) use self::{
 use super::{ReceiptPosition, Room};
 use crate::{
     core_bridge::ObjectWatcher,
+    prelude::*,
     spawn, spawn_tokio,
     utils::{LoadingState, SingleItemListModel},
 };
@@ -81,6 +86,16 @@ mod imp {
         /// A Hashmap linking a `TimelineEventItemId` to the corresponding
         /// `Event`.
         pub(super) event_map: RefCell<HashMap<TimelineEventItemId, Event>>,
+        /// Whether an event was added under an event ID that another event
+        /// of this timeline already had, since the last time that was
+        /// looked into.
+        maybe_duplicated: Cell<bool>,
+        /// The homeserver's reply counts of the room's threads, as the rows
+        /// of this timeline were last told of them.
+        thread_counts: RefCell<ThreadCountMap>,
+        /// Whether this timeline holds an event twice and hides the older
+        /// copy; see `check_duplicates()`.
+        has_duplicates: Cell<bool>,
         /// The loading state of the timeline.
         #[property(get, builder(LoadingState::default()))]
         state: Cell<LoadingState>,
@@ -132,6 +147,20 @@ mod imp {
         /// The task following the core's timeline.
         watch_handle: RefCell<Option<AbortHandle>>,
         diff_handle: OnceCell<AbortHandle>,
+        /// The stable polls among the items, as the core counted them last.
+        ///
+        /// The SDK aggregates the unstable form of a poll into its item and
+        /// leaves the stable form as separate items; the core folds those
+        /// into polls from the whole list. See `doc/polls.md`.
+        pub(super) stable_polls: RefCell<StablePolls>,
+        /// Whether an item of this timeline was ever an event of a stable
+        /// poll, which is what makes counting them worth a pass.
+        has_stable_polls: Cell<bool>,
+        /// Whether a count of the stable polls is waiting to run.
+        stable_polls_queued: Cell<bool>,
+        /// The number of the latest count of the stable polls that was
+        /// started, so that an older one finishing late is dropped.
+        stable_polls_generation: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -160,8 +189,13 @@ mod imp {
                     // Unparsable events arrive because an invalid
                     // `m.room.policy` is the unset gesture and draws as such;
                     // any other parse failure has nothing to say.
+                    //
+                    // A vote in a stable poll, its end and its edits are
+                    // parts of the poll rather than messages.
                     obj.downcast_ref::<Event>().is_none_or(|event| {
-                        !event.failed_to_parse() || event.is_unparsed_policy_server_change()
+                        (!event.failed_to_parse() || event.is_unparsed_policy_server_change())
+                            && !event.is_stable_poll_part()
+                            && !imp.is_superseded(event)
                     })
                 }
             ));
@@ -209,6 +243,33 @@ mod imp {
             self.core.get().expect("core should be initialized")
         }
 
+        /// The homeserver's reply counts of the room's threads changed:
+        /// tell the rows of the roots whose number is another now, because
+        /// nothing in the SDK's item changed for them.
+        fn thread_counts_changed(&self, counts: &ThreadCountMap) {
+            let previous = self.thread_counts.replace(counts.clone());
+
+            let changed = counts
+                .iter()
+                .filter(|(root, count)| previous.get(*root) != Some(*count))
+                .map(|(root, _)| root)
+                .chain(previous.keys().filter(|root| !counts.contains_key(*root)));
+
+            let events = {
+                let event_map = self.event_map.borrow();
+                changed
+                    .filter_map(|root| {
+                        event_map
+                            .get(&TimelineEventItemId::EventId(root.clone()))
+                            .cloned()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for event in events {
+                event.emit_item_changed();
+            }
+        }
+
         /// Follow the core's timeline: build the SDK timeline through it,
         /// mirror its state and present its items.
         pub(super) async fn init_matrix_timeline(&self) {
@@ -232,6 +293,12 @@ mod imp {
                 .follow(core.subscribe_has_reached_end(), |obj: &T, reached| {
                     obj.imp().set_has_reached_end(reached);
                 })
+                .follow(
+                    self.room().core().thread_counts().subscribe(),
+                    |obj: &T, counts| {
+                        obj.imp().thread_counts_changed(&counts);
+                    },
+                )
                 .spawn();
             self.watch_handle.replace(Some(handle));
 
@@ -559,6 +626,141 @@ mod imp {
             if self.is_empty() != was_empty {
                 self.obj().notify_is_empty();
             }
+
+            if self.has_stable_polls.get() {
+                self.queue_stable_polls_count();
+            }
+
+            if self.maybe_duplicated.take() || self.has_duplicates.get() {
+                self.check_duplicates();
+            }
+        }
+
+        /// Whether the given event is an older copy of an event that this
+        /// timeline holds twice.
+        fn is_superseded(&self, event: &Event) -> bool {
+            if !self.has_duplicates.get() {
+                return false;
+            }
+            let Some(event_id) = event.event_id() else {
+                return false;
+            };
+
+            self.event_map
+                .borrow()
+                .get(&TimelineEventItemId::EventId(event_id))
+                .is_some_and(|current| current != event)
+        }
+
+        /// Look for an event that this timeline holds twice, and hide the
+        /// older copy of it.
+        ///
+        /// The SDK's timeline can hand over the same event two times: at
+        /// the pinned revision, building a live timeline subscribes to the
+        /// room's event cache and only later reads what the cache holds, so
+        /// an event that a sync delivers in between is in what was read and
+        /// in the update that was waiting (fixed upstream in `e3a21fd`,
+        /// which this pin predates; see `doc/guardrails.md`). Both copies
+        /// are items of their own, and everything that happens to the event
+        /// afterwards -- a vote, an edit, the end of a poll -- is applied to
+        /// the newer one alone. So the newer one is the event and the older
+        /// one is hidden.
+        ///
+        /// This runs once a whole list of changes is in, because a change
+        /// that moves an event adds it at its new place before it removes
+        /// it from the old one.
+        fn check_duplicates(&self) {
+            let duplicates = {
+                let event_map = self.event_map.borrow();
+
+                self.sdk_items()
+                    .iter::<glib::Object>()
+                    .filter_map(|item| item.ok().and_downcast::<Event>())
+                    .filter_map(|event| {
+                        let event_id = event.event_id()?;
+                        event_map
+                            .get(&TimelineEventItemId::EventId(event_id.clone()))
+                            .is_some_and(|current| *current != event)
+                            .then_some(event_id)
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            let has_duplicates = !duplicates.is_empty();
+            if has_duplicates {
+                tracing::warn!(
+                    room_id = %self.room().room_id(),
+                    n_items = self.sdk_items().n_items(),
+                    "The timeline holds events twice, hiding the older copies: {duplicates:?}",
+                );
+            }
+
+            if has_duplicates || self.has_duplicates.get() {
+                self.has_duplicates.set(has_duplicates);
+                self.filter.changed(gtk::FilterChange::Different);
+            }
+        }
+
+        /// Count the stable polls of this timeline again, once the changes
+        /// being applied are all in.
+        fn queue_stable_polls_count(&self) {
+            if self.stable_polls_queued.replace(true) {
+                return;
+            }
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    imp.stable_polls_queued.set(false);
+                    imp.count_stable_polls().await;
+                }
+            ));
+        }
+
+        /// Count the stable polls among the items of this timeline, and
+        /// tell the polls whose count changed.
+        async fn count_stable_polls(&self) {
+            let Some(matrix_timeline) = self.matrix_timeline.get().cloned() else {
+                return;
+            };
+            let core = self.core().clone();
+
+            let generation = self.stable_polls_generation.get() + 1;
+            self.stable_polls_generation.set(generation);
+
+            let stable_polls = spawn_tokio!(async move {
+                let items = matrix_timeline.items().await;
+                core.stable_polls(&items).await
+            })
+            .await
+            .expect("task was not aborted");
+
+            if self.stable_polls_generation.get() != generation {
+                // A newer count is on its way.
+                return;
+            }
+
+            let previous = self.stable_polls.replace(stable_polls);
+
+            // Collected first: a handler of the signal reads the polls.
+            let changed = {
+                let current = self.stable_polls.borrow();
+                self.sdk_items()
+                    .iter::<TimelineItem>()
+                    .filter_map(|item| item.ok().and_downcast::<Event>())
+                    .filter(|event| {
+                        event.event_id().is_some_and(|event_id| {
+                            previous.stable_poll(&event_id).map(|(poll, _)| poll)
+                                != current.stable_poll(&event_id).map(|(poll, _)| poll)
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            for event in changed {
+                event.emit_item_changed();
+            }
         }
 
         /// Attempt to minimize the given list of diffs.
@@ -683,22 +885,38 @@ mod imp {
         fn update_items_headers(&self, pos: u32, nb: u32) {
             let sdk_items = self.sdk_items();
 
-            let (mut previous_sender, mut previous_timestamp) = if pos > 0 {
-                sdk_items
-                    .item(pos - 1)
-                    .and_downcast::<Event>()
-                    .filter(Event::can_show_header)
-                    .map(|event| (event.sender_id(), event.origin_server_ts()))
-            } else {
-                None
-            }
-            .unzip();
+            // A part of a stable poll is an item that is never drawn, so
+            // it is neither the row before another nor a row to give a
+            // header to.
+            let is_hidden = |item: &glib::Object| {
+                item.downcast_ref::<Event>()
+                    .is_some_and(Event::is_stable_poll_part)
+            };
+
+            let (mut previous_sender, mut previous_timestamp) = (0..pos)
+                .rev()
+                .find_map(|i| sdk_items.item(i).filter(|item| !is_hidden(item)))
+                .and_downcast::<Event>()
+                .filter(Event::can_show_header)
+                .map(|event| (event.sender_id(), event.origin_server_ts()))
+                .unzip();
 
             // Update the headers of changed events plus the first event after them.
-            for i in pos..=pos + nb {
+            let mut end = pos + nb;
+            let mut i = pos;
+            while i <= end {
                 let Some(current) = self.item_at(i) else {
                     break;
                 };
+                i += 1;
+
+                if is_hidden(current.upcast_ref()) {
+                    // The first event after the batch is the first one drawn.
+                    if i > end {
+                        end += 1;
+                    }
+                    continue;
+                }
                 let Ok(current) = current.downcast::<Event>() else {
                     previous_sender = None;
                     continue;
@@ -847,9 +1065,20 @@ mod imp {
             let item = TimelineItem::new(data, &self.obj());
 
             if let Some(event) = item.downcast_ref::<Event>() {
-                self.event_map
+                let identifier = event.identifier();
+                let is_event_id = matches!(identifier, TimelineEventItemId::EventId(_));
+                let previous = self
+                    .event_map
                     .borrow_mut()
-                    .insert(event.identifier(), event.clone());
+                    .insert(identifier, event.clone());
+
+                if is_event_id && previous.is_some_and(|previous| previous != *event) {
+                    self.maybe_duplicated.set(true);
+                }
+
+                if event.is_stable_poll_event() {
+                    self.has_stable_polls.set(true);
+                }
 
                 // Keep track of the activity of the sender.
                 if event.counts_as_unread()
@@ -1069,6 +1298,73 @@ impl Timeline {
     /// The root event of the thread this timeline shows, if any.
     pub(crate) fn thread_root(&self) -> Option<OwnedEventId> {
         self.imp().thread_root()
+    }
+
+    /// Send the given message, which has no relation of its own, through this
+    /// timeline.
+    ///
+    /// Through the core rather than the SDK's timeline, because of what the
+    /// two do in a thread. Both add the thread relation; the SDK reads the
+    /// thread's root off the newest event's own relation, finds none on a
+    /// sticker, a poll or a removed message, and takes that event for the
+    /// root, which the homeserver refuses. The core writes the root it was
+    /// built with. See `doc/threads.md`.
+    pub(crate) async fn send_message(
+        &self,
+        content: RoomMessageEventContentWithoutRelation,
+    ) -> Result<(), TimelineError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.send_message(content).await })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// The timeline, as the core keeps it.
+    ///
+    /// For what is sent through the core rather than through the SDK's
+    /// timeline: an attachment, whose thread relation the core chooses.
+    pub(crate) fn core(&self) -> CoreTimeline {
+        self.imp().core().clone()
+    }
+
+    /// The poll the given event of this timeline is, counted, if it is one.
+    pub(crate) fn poll_of(&self, event: &Event) -> Option<Poll> {
+        let own_member = self.room().own_member();
+        self.imp()
+            .stable_polls
+            .borrow()
+            .poll_of(&event.item(), Some(own_member.user_id()))
+    }
+
+    /// Send the given poll through this timeline.
+    ///
+    /// In a thread's timeline the poll is sent into the thread.
+    pub(crate) async fn send_poll(&self, poll: NewPoll) -> Result<(), PollError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.send_poll(poll).await })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// Set our own user's vote in the poll that the given event starts: the
+    /// given answers, and none to take the vote back.
+    pub(crate) async fn vote_poll(
+        &self,
+        event_id: OwnedEventId,
+        selections: Vec<String>,
+    ) -> Result<(), PollError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.vote_poll(event_id, selections).await })
+            .await
+            .expect("task was not aborted")
+    }
+
+    /// End the poll that the given event starts.
+    pub(crate) async fn end_poll(&self, event_id: OwnedEventId) -> Result<(), PollError> {
+        let core = self.imp().core().clone();
+        spawn_tokio!(async move { core.end_poll(event_id).await })
+            .await
+            .expect("task was not aborted")
     }
 
     /// Send the given receipt through this timeline.

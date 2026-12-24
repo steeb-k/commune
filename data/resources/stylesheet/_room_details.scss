@@ -26,6 +26,9 @@ visual-media-history-viewer {
 
   listview {
     background: none;
+    // libadwaita gives lists the text color of a view, which is black in the
+    // light style.
+    color: inherit;
     padding: 2px;
 
     > row {
@@ -158,4 +161,13 @@ permissions-member-row {
   background-color: var(--secondary-sidebar-bg-color);
   color: var(--dim-label-color, inherit);
   opacity: 0.85;
+}
+
+// The mark on a media that is picked, in the viewer's selection mode.
+visual-media-history-viewer-item image.media-selected {
+  padding: 4px;
+  -gtk-icon-size: 16px;
+  border-radius: 9999px;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
 }

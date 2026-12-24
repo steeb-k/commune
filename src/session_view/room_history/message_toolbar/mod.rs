@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use adw::{prelude::*, subclass::prelude::*};
+use commune_core::session::{TimelineError, caption_content};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
@@ -9,9 +10,7 @@ use matrix_sdk::{
     attachment::{AttachmentInfo, BaseFileInfo, Thumbnail},
     room::edit::EditedContent,
 };
-use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, TimelineEventItemId, TimelineItemContent,
-};
+use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
 use ruma::{
     OwnedEventId, OwnedRoomId,
     events::{
@@ -30,6 +29,7 @@ mod attachment_dialog;
 mod completion;
 mod composer_parser;
 mod composer_state;
+mod poll_dialog;
 mod sticker_picker;
 mod voice_recorder;
 
@@ -38,6 +38,7 @@ use self::{
     attachment_dialog::{AttachmentDialog, AttachmentResponse},
     completion::CompletionPopover,
     composer_parser::ComposerParser,
+    poll_dialog::PollCreateDialog,
     sticker_picker::StickerPicker,
     voice_recorder::{VoiceRecorder, VoiceRecorderError},
 };
@@ -120,6 +121,10 @@ enum SendOutcome {
     Cancelled,
 }
 
+/// The number of frames the entry must keep the right height for, before we
+/// stop looking at it.
+const ENTRY_SETTLED_FRAMES: u8 = 10;
+
 mod imp {
     use std::{
         cell::{Cell, RefCell},
@@ -138,6 +143,10 @@ mod imp {
         main_stack: TemplateChild<gtk::Stack>,
         #[template_child]
         pub(super) message_entry: TemplateChild<sourceview::View>,
+        /// Whether we are waiting for the entry to pick up its height.
+        is_entry_settling: Cell<bool>,
+        /// The number of frames since the entry had the right height.
+        entry_settled_frames: Cell<u8>,
         #[template_child]
         attach_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -219,6 +228,10 @@ mod imp {
                 },
             );
 
+            klass.install_action("message-toolbar.create-poll", None, |obj, _, _| {
+                obj.imp().create_poll();
+            });
+
             klass.install_property_action("message-toolbar.markdown", "markdown-enabled");
         }
 
@@ -264,6 +277,16 @@ mod imp {
 
             // Tab auto-completion.
             self.completion.set_parent(&*self.message_entry);
+
+            if let Some(adjustment) = self.message_entry.vadjustment() {
+                adjustment.connect_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.settle_entry_height();
+                    }
+                ));
+            }
 
             // Location.
             let location = Location::new();
@@ -444,6 +467,49 @@ mod imp {
             self.update_current_composer_state(old_timeline);
         }
 
+        /// Make sure that the entry scrolls by the height it has.
+        ///
+        /// When a long paste makes the entry grow while it is scrolling to
+        /// the cursor, `GtkTextView` keeps the page size it had as a single
+        /// line, and draws the last two lines at the top of an empty box. It
+        /// only picks up the new height when it is allocated again once that
+        /// scroll is over, so ask for it until it does.
+        fn settle_entry_height(&self) {
+            self.entry_settled_frames.set(0);
+
+            if self.is_entry_settling.replace(true) {
+                return;
+            }
+
+            self.message_entry.add_tick_callback(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move |entry, _| {
+                    let is_settled = entry.vadjustment().is_none_or(|adjustment| {
+                        (adjustment.page_size() - f64::from(entry.height())).abs() < 1.0
+                    });
+
+                    if !is_settled {
+                        imp.entry_settled_frames.set(0);
+                        entry.queue_allocate();
+                        return glib::ControlFlow::Continue;
+                    }
+
+                    let frames = imp.entry_settled_frames.get() + 1;
+                    imp.entry_settled_frames.set(frames);
+
+                    if frames < ENTRY_SETTLED_FRAMES {
+                        glib::ControlFlow::Continue
+                    } else {
+                        imp.is_entry_settling.set(false);
+                        glib::ControlFlow::Break
+                    }
+                }
+            ));
+        }
+
         /// The stack page that should be presented given the current state.
         fn visible_page(&self) -> MessageToolbarPage {
             let Some(room) = self.timeline.upgrade().map(|timeline| timeline.room()) else {
@@ -554,7 +620,7 @@ mod imp {
                     return false;
                 }
 
-                if !iter.forward_cursor_position() {
+                if !iter.forward_char() {
                     // We are at the end and we did not encounter a non-whitespace character, the
                     // buffer is empty.
                     return true;
@@ -725,6 +791,22 @@ mod imp {
                 "message-toolbar.send-location",
                 enable && Location::new().is_available(),
             );
+            self.obj()
+                .action_set_enabled("message-toolbar.create-poll", enable);
+        }
+
+        /// Open the dialog to write a poll and send it through the current
+        /// timeline: into the room, or into the thread that is shown.
+        fn create_poll(&self) {
+            if !self.can_compose_message() || !self.can_send_non_text_messages.get() {
+                return;
+            }
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
+
+            let dialog = PollCreateDialog::new(&timeline);
+            dialog.present(Some(&*self.obj()));
         }
 
         /// Start recording a voice message.
@@ -844,7 +926,7 @@ mod imp {
                 filename: format!("{}.ogg", gettext("Voice message")),
             };
 
-            self.send_attachment(source, mime, AttachmentInfo::Voice(base_info), None)
+            self.send_attachment(source, mime, AttachmentInfo::Voice(base_info), None, None)
                 .await;
         }
 
@@ -1007,12 +1089,11 @@ mod imp {
                 return;
             };
 
-            let matrix_timeline = timeline.matrix_timeline();
-
             // Send event depending on relation.
             match composer_state.related_to() {
                 Some(RelationInfo::Reply(message_event)) => {
                     let event_id = message_event.event_id();
+                    let matrix_timeline = timeline.matrix_timeline();
 
                     let handle =
                         spawn_tokio!(
@@ -1041,12 +1122,9 @@ mod imp {
                     }
                 }
                 _ => {
-                    let handle = spawn_tokio!(async move {
-                        matrix_timeline
-                            .send(content.with_relation(None).into())
-                            .await
-                    });
-                    if let Err(error) = handle.await.unwrap() {
+                    // Through `Timeline::send_message()`, which gets the
+                    // relation right when this is a thread.
+                    if let Err(error) = timeline.send_message(content.into()).await {
                         error!("Could not send message: {error}");
                         toast!(self.obj(), gettext("Could not send message"));
                     }
@@ -1171,10 +1249,7 @@ mod imp {
             // even if they are empty.
             .add_mentions(Mentions::default());
 
-            let matrix_timeline = timeline.matrix_timeline();
-            let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
-
-            if let Err(error) = handle.await.unwrap() {
+            if let Err(error) = timeline.send_message(content.into()).await {
                 error!("Could not send location: {error}");
                 toast!(self.obj(), gettext("Could not send location"));
             }
@@ -1284,37 +1359,42 @@ mod imp {
             toast!(self.obj(), msg);
         }
 
-        /// Send the attachment with the given data.
+        /// Send the attachment with the given data, with the given caption
+        /// if there is one.
+        ///
+        /// Through the core, which asks the homeserver's upload limit before
+        /// it sends -- rather than uploading the whole file to be told no at
+        /// the end -- and which chooses the event an attachment sent into a
+        /// thread replies to; see `doc/threads.md`. The caption goes out as
+        /// the specification writes one: it is the body of the message, and
+        /// the name of the file moves to `filename`.
         async fn send_attachment(
             &self,
             source: AttachmentSource,
             mime: mime::Mime,
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
+            caption: Option<String>,
         ) {
             let Some(timeline) = self.timeline.upgrade() else {
                 return;
             };
 
-            // Ask the homeserver's upload limit before sending, rather than
-            // uploading the whole file to be told no at the end. The answer
-            // is cached after the first ask; when it cannot be had, the
-            // upload proceeds and the server stays the judge.
-            let size = match &source {
-                AttachmentSource::Data { bytes, .. } => u64::try_from(bytes.len()).ok(),
-                AttachmentSource::File(path) => {
-                    std::fs::metadata(path).ok().map(|metadata| metadata.len())
-                }
-            };
-            if let Some(size) = size
-                && let Some(session) = timeline.room().session()
-            {
-                let client = session.client();
-                let handle =
-                    spawn_tokio!(async move { client.load_or_fetch_max_upload_size().await });
-                if let Ok(max_upload_size) = handle.await.expect("task was not aborted")
-                    && size > u64::from(max_upload_size)
-                {
+            // Read as the composer's text is, so that the Markdown switch
+            // means the same thing in both.
+            let caption = caption_content(caption.as_deref(), self.markdown_enabled.get());
+
+            let core = timeline.core();
+            let result = spawn_tokio!(async move {
+                core.send_attachment_with(source, mime, info, thumbnail, caption)
+                    .await
+            })
+            .await
+            .expect("task was not aborted");
+
+            match result {
+                Ok(()) => {}
+                Err(TimelineError::UploadTooLarge { max_bytes }) => {
                     toast!(
                         self.obj(),
                         gettext(
@@ -1322,30 +1402,13 @@ mod imp {
                             // is a variable name.
                             "This file is too large, the homeserver takes up to {max}",
                         ),
-                        max = glib::format_size(u64::from(max_upload_size)).as_str(),
+                        max = glib::format_size(max_bytes).as_str(),
                     );
-                    return;
                 }
-            }
-
-            let config = AttachmentConfig {
-                info: Some(info),
-                thumbnail,
-                ..Default::default()
-            };
-
-            let matrix_timeline = timeline.matrix_timeline();
-
-            let handle = spawn_tokio!(async move {
-                matrix_timeline
-                    .send_attachment(source, mime, config)
-                    .use_send_queue()
-                    .await
-            });
-
-            if let Err(error) = handle.await.unwrap() {
-                error!("Could not send file: {error}");
-                toast!(self.obj(), gettext("Could not send file"));
+                Err(error) => {
+                    error!("Could not send file: {error}");
+                    toast!(self.obj(), gettext("Could not send file"));
+                }
             }
         }
 
@@ -1369,6 +1432,7 @@ mod imp {
             if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
                 return;
             }
+            let caption = dialog.caption();
 
             let bytes = image.save_to_png_bytes();
             let filesize = bytes.len().try_into().ok();
@@ -1383,7 +1447,7 @@ mod imp {
                 bytes: bytes.to_vec(),
                 filename,
             };
-            self.send_attachment(source, mime::IMAGE_PNG, info, thumbnail)
+            self.send_attachment(source, mime::IMAGE_PNG, info, thumbnail, caption)
                 .await;
         }
 
@@ -1534,6 +1598,7 @@ mod imp {
             let file = source_file.as_gfile();
 
             let mut send_all = false;
+            let mut caption = None;
             if ask {
                 let dialog = AttachmentDialog::new(&file_info.filename);
                 dialog.set_file(file.clone(), file_info.mime.type_().as_str().into());
@@ -1544,6 +1609,9 @@ mod imp {
                     AttachmentResponse::SendAll => send_all = true,
                     AttachmentResponse::Send => {}
                 }
+                // The caption is this file's: the ones sent with it without
+                // being asked about have none.
+                caption = dialog.caption();
             }
 
             let size = file_info.size.map(Into::into);
@@ -1569,7 +1637,7 @@ mod imp {
                 _ => (AttachmentInfo::File(BaseFileInfo { size }), None),
             };
 
-            self.send_attachment(source, file_info.mime, info, thumbnail)
+            self.send_attachment(source, file_info.mime, info, thumbnail, caption)
                 .await;
 
             if send_all {

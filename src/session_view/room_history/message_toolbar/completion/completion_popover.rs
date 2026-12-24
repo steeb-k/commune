@@ -336,7 +336,7 @@ mod imp {
                 term_start_char,
                 USER_ID_SIGIL | ROOM_ALIAS_SIGIL | EMOTICON_SIGIL
             ) {
-                term_start.forward_cursor_position();
+                forward_word_char(&mut term_start);
             }
 
             let term = self.view().buffer().text(&term_start, &word_end, true);
@@ -373,10 +373,10 @@ mod imp {
             let mut word_start = cursor;
 
             // Search for the beginning of the word.
-            while word_start.backward_cursor_position() {
+            while backward_word_char(&mut word_start) {
                 let c = word_start.char();
                 if !is_possible_word_char(c) {
-                    word_start.forward_cursor_position();
+                    forward_word_char(&mut word_start);
                     break;
                 }
             }
@@ -399,7 +399,7 @@ mod imp {
 
             let mut ctx = SearchContext::default();
             let mut word_end = word_start;
-            while word_end.forward_cursor_position() {
+            while forward_word_char(&mut word_end) {
                 let c = word_end.char();
                 if ctx.has_id_separator {
                     // The server name of an ID.
@@ -488,7 +488,7 @@ mod imp {
             let mut word_end = word_start;
             let mut len = 0;
 
-            while word_end.forward_cursor_position() {
+            while forward_word_char(&mut word_end) {
                 let c = word_end.char();
 
                 if !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_') {
@@ -824,6 +824,41 @@ enum ServerNameContext {
     Ipv4OrDomain(String),
     #[default]
     Unknown,
+}
+
+/// Move the iterator to the next character that is not a combining mark.
+///
+/// This is `TextIter::forward_cursor_position()` for the needs of the search
+/// for a word, without its cost: see `ComposerParser::next_chunk()`.
+///
+/// Returns `false` if the iterator reached the end of the buffer.
+fn forward_word_char(iter: &mut gtk::TextIter) -> bool {
+    while iter.forward_char() {
+        if !is_combining_mark(iter.char()) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Move the iterator to the previous character that is not a combining mark.
+///
+/// Returns `false` if there is no such character.
+fn backward_word_char(iter: &mut gtk::TextIter) -> bool {
+    while iter.backward_char() {
+        if !is_combining_mark(iter.char()) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Whether the given character is a mark that combines with the one before it.
+fn is_combining_mark(c: char) -> bool {
+    // SAFETY: this only looks up the code point in a static table.
+    unsafe { glib::ffi::g_unichar_ismark(c.into()) != glib::ffi::GFALSE }
 }
 
 /// Whether the given char can be counted as a word char.

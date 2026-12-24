@@ -170,7 +170,7 @@
       Every open issue on Fractal's tracker labelled Bug, Crash, Regression or Performance,
       ranked by severity and grouped by whether it can reach Commune. Enhancements and feature
       requests are excluded — 137 of the 207 open issues — since those are a wish list, not a
-      defect backlog. Commune is Fractal 14.1 plus 760 commits, so the first group is the one
+      defect backlog. Commune is Fractal 14.1 plus 4062 commits, so the first group is the one
       that matters.
     </p>
   </header>
@@ -202,7 +202,7 @@
     <h3>Five worth reading before anything else</h3>
     <ol>
       <li><strong><a href="https://gitlab.gnome.org/World/fractal/-/issues/1738">#1738</a> — constant backwards pagination.</strong> Roughly 1&nbsp;MB/s of disk writes and a stream of history requests for rooms never opened, all while idle. Nineteen comments, still open, and it is in the event cache rather than the UI, so nothing you have written moves it.</li>
-      <li><strong><a href="https://gitlab.gnome.org/World/fractal/-/issues/1761">#1761</a> — a GIF that kills the app.</strong> Reported against 14.1, which is exactly your base. You have rewritten much of that path, so test it rather than assuming it either way.</li>
+      <li><strong><a href="https://gitlab.gnome.org/World/fractal/-/issues/1761">#1761</a> — a GIF that kills the app.</strong> Reported against 14.1, which is exactly your base. Reproduced here in December 2026 and fixed; the row is now under "Probably already fixed here".</li>
       <li><strong><a href="https://gitlab.gnome.org/World/fractal/-/issues/1756">#1756</a> — completion unfocuses the composer.</strong> You extended this code for <code>:shortcode:</code> completion, so you own the consequences of it now.</li>
       <li><strong>The scrolling family — <a href="https://gitlab.gnome.org/World/fractal/-/issues/968">#968</a>, <a href="https://gitlab.gnome.org/World/fractal/-/issues/1715">#1715</a>, <a href="https://gitlab.gnome.org/World/fractal/-/issues/1763">#1763</a>, <a href="https://gitlab.gnome.org/World/fractal/-/issues/1100">#1100</a>.</strong> Four issues across four years describing one thing: the timeline's scroll anchoring is wrong. #968 has been open since 2022 and was still being updated this February. Treat them as one bug.</li>
       <li><strong><a href="https://gitlab.gnome.org/World/fractal/-/issues/1361">#1361</a> and <a href="https://gitlab.gnome.org/World/fractal/-/issues/1746">#1746</a> — the network state machine.</strong> Reports itself offline when it is not, and a captive portal logs the session out entirely. Twenty-four comments on the first, the most on the tracker.</li>
@@ -211,8 +211,8 @@
 
   <section>
     <div class="sec-head">
-      <h2>Reported against a version Commune is built on <span class="tick gone">26</span></h2>
-      <p class="sec-sub">Fractal 13, 14 or 14.1, or verified live in the tree. Commune <em>is</em> 14.1 plus 760 commits, so unless one of those commits happened to touch it, these are yours.</p>
+      <h2>Reported against a version Commune is built on <span class="tick gone">25</span></h2>
+      <p class="sec-sub">Fractal 13, 14 or 14.1, or verified live in the tree. Commune <em>is</em> 14.1 plus 4062 commits, so unless one of those commits happened to touch it, these are yours.</p>
     </div>
     <div class="tscroll">
       <table>
@@ -239,13 +239,6 @@
             <td><span class="feat">Fractal crashes when certain videos are in the room</span><span class="note">Crash when certain videos are in the room. Reported against 13.</span></td>
             <td class="c-when"><span class="dates">2026-01<br><span class="upd">last touched 2026-05</span></span></td>
             <td class="c-act"><span class="cmt">4</span></td>
-          </tr>
-          <tr>
-            <td class="c-id"><a href="https://gitlab.gnome.org/World/fractal/-/work_items/1761">#1761</a></td>
-            <td><span class="sev crit">Critical</span></td>
-            <td><span class="feat">Panic while loading GIFs</span><span class="note">Freeze then exit when re-opening a room containing a particular GIF. Reported against 14.1, which is Commune's base. You have rewritten a lot of this path — decoder API, texture cache, dropped queued requests — so it may already behave differently, but Linux still decodes through glycin.</span></td>
-            <td class="c-when"><span class="dates">2026-08<br><span class="upd">last touched 2026-08</span></span></td>
-            <td class="c-act"><span class="cmt">2</span></td>
           </tr>
           <tr>
             <td class="c-id"><a href="https://gitlab.gnome.org/World/fractal/-/work_items/1697">#1697</a></td>
@@ -415,8 +408,8 @@
 
   <section>
     <div class="sec-head">
-      <h2>Probably already fixed here <span class="tick have">1</span></h2>
-      <p class="sec-sub">Reported upstream, and Commune has a commit that names the same mechanism. Confirm rather than assume.</p>
+      <h2>Probably already fixed here <span class="tick have">2</span></h2>
+      <p class="sec-sub">Reported upstream, and Commune has a commit that names the same mechanism or fixes it outright. Confirm rather than assume.</p>
     </div>
     <div class="tscroll">
       <table>
@@ -436,6 +429,13 @@
             <td><span class="feat">Media gallery scrolls down on its own</span><span class="note">The media gallery scrolls itself down in a loop. Reported 9 August 2026; your <code>26927ed8</code> of 19 August names the same mechanism — the loading row is last, so filling the list drags the view down — and scrolls back to the newest media on the next tick. Worth confirming, but you likely fixed this independently.</span></td>
             <td class="c-when"><span class="dates">2026-08<br><span class="upd">last touched 2026-08</span></span></td>
             <td class="c-act"><span class="cmt">0</span></td>
+          </tr>
+          <tr>
+            <td class="c-id"><a href="https://gitlab.gnome.org/World/fractal/-/work_items/1761">#1761</a></td>
+            <td><span class="sev crit">Critical</span></td>
+            <td><span class="feat">Panic while loading GIFs</span><span class="note">Freeze then exit when re-opening a room containing a GIF. Reproduced on Commune in December 2026 and fixed: one animated picture asked glycin for a second frame while its first request was still in flight, which happens when its animation is stopped and restarted by a room switch. Frame requests now go through one queue per picture (<code>decoder/sequence.rs</code>); the old build aborted on the first room switch in a hidden test session and the new one survived eighty. Not yet seen on a real desktop.</span></td>
+            <td class="c-when"><span class="dates">2026-08<br><span class="upd">last touched 2026-08</span></span></td>
+            <td class="c-act"><span class="cmt">2</span></td>
           </tr>
         </tbody>
       </table>
@@ -789,8 +789,8 @@
   <footer>
     Pulled from the GitLab API for <code>World/fractal</code> on 22 August 2026: 207 open issues,
     of which 70 carry a defect label. Ordered by severity within each group, then by comment count.
-    Commune's base is <code>1e5c1cab</code>, Fractal 14.1, plus 760 commits at
-    <code>3430fe3d</code> — the version column is
+    Commune's base is <code>1e5c1cab</code>, Fractal 14.1, plus 4062 commits at
+    <code>744daf15</code> — the version column is
     what the reporter filed against, not what has been fixed since. The tracker itself has not
     been read again since 22 August 2026; the commit counts are current, the issue list is not.
   </footer>

@@ -503,6 +503,7 @@ fn rebuild_list(
     for (position, server) in (0i32..).zip(servers.iter()) {
         let row: gtk::Widget = if can_change {
             let row = RemovableRow::new();
+            row.set_use_markup(false);
             row.set_title(server);
             row.set_remove_button_tooltip_text(Some(remove_tooltip));
             row.set_remove_button_accessible_label(Some(gettext_f(
@@ -522,6 +523,7 @@ fn rebuild_list(
         } else {
             let row = adw::ActionRow::new();
             row.set_selectable(false);
+            row.set_use_markup(false);
             row.set_title(server);
 
             row.upcast()

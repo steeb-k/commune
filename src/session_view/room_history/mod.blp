@@ -167,6 +167,13 @@ template $ContentRoomHistory: Adw.Bin {
           button-clicked => $contact_server_administrator() swapped;
         }
 
+        Adw.Banner {
+          title: _("A message was not sent, and the ones after it are waiting");
+          revealed: bind template.timeline as <$Timeline>.room as <$Room>.is-send-queue-blocked;
+          button-label: _("Try Again");
+          button-clicked => $retry_failed_sends() swapped;
+        }
+
         Adw.Banner pending_knocks_banner {
           // Translators: This is a verb, as in 'View Room'.
           button-label: _("View");

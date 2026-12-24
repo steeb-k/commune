@@ -1570,3 +1570,1548 @@ from a room with nothing unread and nothing in the shade.
       after the shot the "Send File?" preview shows it; sending puts the
       photo in the room. Rotating the phone inside the camera still brings
       the shot back, and cancelling the camera sends nothing.
+
+---
+
+## Saving media — 17 December 2026 — `doc/media-saving.md`
+
+Needs two accounts in one room, bob sending pictures from the desktop.
+Entries marked `[x]` were seen on the emulator on 17 December 2026, driven by
+`adb` against the local homeserver; none of this has been on a phone.
+
+* [x] **The save folder can be chosen.** Settings ▸ Media ▸ Save Folder
+      (it was under Account Settings when this was seen; it moved on 22
+      December 2026) reads Downloads. Change opens the system folder picker; after
+      choosing a folder the row names it and a Reset button appears. Force-stop
+      and reopen the app: the row still names the folder.
+* [ ] **A single save lands in the folder.** Long-press a picture in a room:
+      the sheet's action reads "Save to" and the folder's name, and the file
+      turns up in that folder. After Reset the same action reads Save to
+      Downloads and the file lands there.
+* [x] **Save everything.** Room Details ▸ Media, with nothing selected: a
+      save glyph sits at the end of the header. It asks first; on Save All a
+      row appears under the header — "Listing the room", then "N of total"
+      with a bar, a pause button and a cancel button — and a notification
+      shows the same. At the end the row reads "Saved N files", a
+      notification says so, and every picture and video of the room is in
+      the folder. Run it again: nothing new is written and the result says
+      how many were already saved. Emulator, 17 December 2026, 801 pictures;
+      not yet on a phone.
+* [x] **It waits out a dead connection.** Mid-run, stop the homeserver (or
+      on a phone, walk out of range): the row says the homeserver cannot be
+      reached and counts down to the next try, and no file is written. Bring
+      it back: the job carries on and finishes with nothing saved twice.
+      Emulator, 17 December 2026, by stopping the homeserver.
+* [x] **It survives being killed.** Mid-run, force-stop the app. Open it
+      again and do not open the room: the notification returns and the count
+      carries on from where it was; the folder ends with every file once.
+      Emulator, 17 December 2026.
+* [x] **Pause and resume.** Pause from the row: the count stops, the ongoing
+      notification is replaced by one that says paused and offers Resume.
+      Resume from the row finishes the job. Emulator, 17 December 2026.
+* [ ] **Pause, Cancel and Resume from the notification.** The same three
+      from the notification's own buttons, with the app in the background.
+* [x] **A file the server no longer has is counted, not waited for.** With a
+      few of the room's media deleted on the server, the job finishes and its
+      result says how many could not be fetched. Emulator, 17 December 2026.
+* [ ] **Save All of large videos keeps memory flat.** Third round of 22
+      December (`doc/media-saving.md`, "Resuming a download, and a save that
+      streams"). In a room with several videos of 50 MB or more, start Save
+      All and watch the process (`dumpsys meminfo`, or the profiler): the
+      native heap does not grow by the size of the files in flight, as it
+      did, and every video in the folder plays. The same in an encrypted
+      room.
+* [ ] **Two rooms queue.** Start Save All in one room, then in another: the
+      second row says nothing is happening yet, the notification says one
+      more room is queued, and it starts when the first ends. Account
+      Settings ▸ Media lists both, each with its room's name.
+* [ ] **Hours, with the screen off.** On the Pixel, a room with thousands of
+      real photos, started and the phone put down: it is still going, or
+      done, when the phone is picked up, and the phone is not hot.
+* [ ] **Only on Wi-Fi holds a job too.** With the switch on, start a job on
+      Wi-Fi and turn Wi-Fi off: the row says it is waiting for Wi-Fi and the
+      count stops; back on Wi-Fi it carries on.
+* [ ] **A selection still saves.** Long-press two cells, press save: the two
+      files land in the folder even if they were saved before.
+* [x] **A room set to Always saves what arrives.** Room Details ▸ Save New
+      Media ▸ Always save; the row reads Always. Bob sends a picture: within
+      a few seconds it is in the folder, with the room open or not. A picture
+      bob sent before the switch is not saved; one alice sends herself is not
+      either. A file or a voice message from bob is not saved.
+* [x] **It catches up.** With the room on Always, force-stop the app, have bob
+      send two pictures, open the app: both land in the folder without the
+      room being opened.
+* [ ] **Every room, and Never.** Turn on Save New Media in Every Room: a
+      room on Default reads "Default (on)" and saves bob's next picture; a
+      room set to Never does not.
+* [ ] **Only on Wi-Fi holds on mobile data.** With Only on Wi-Fi on and the
+      phone on mobile data, bob's picture is not saved; back on Wi-Fi it is
+      saved with the next thing that happens in any room. The emulator's
+      network counts as unmetered and cannot show the first half.
+* [ ] **A folder that went away falls back.** Choose a folder, delete it in
+      the Files app, save a picture: it lands in Downloads, and the Save
+      Folder row turns red and says the folder could not be written to.
+* [ ] **Encrypted rooms.** Repeat "A room set to Always" and "Save
+      everything" in an encrypted room: the saved files open as pictures.
+* [ ] **The push path.** On the Pixel with UnifiedPush and the app asleep,
+      bob sends a picture to an Always room: it is in the folder when the app
+      is next opened at the latest, and possibly before.
+
+## A share is offered once — fix of 17 December 2026
+
+`doc/android-room-screen.md`, "A launch intent is acted on once". A user saw
+the same photo offered in "Send File?" on the first launch of every day.
+Never seen on a device, before or after the fix. Each check starts with
+Commune swiped out of Recents, so that the share is what starts it.
+
+* [ ] **A share does not come back after the process dies.** From the
+      gallery, share a photo to Commune and pick a room: "Send File?" shows
+      it; tap Cancel. Press Home, then `adb shell am kill
+      io.github.steeb_k.commune` (if the sync service keeps it alive, turn
+      on Developer options ▸ Don't keep activities instead and press Home),
+      and open Commune from the launcher and again from Recents: the app
+      opens with no preview and no room picker.
+* [ ] **Nor after back and Recents.** Share a photo the same way, cancel,
+      leave with the back button until the app is gone, then open it from
+      Recents: no preview.
+* [ ] **A new share still works, cold and warm.** With Commune swiped away,
+      share a photo to one of its rooms on the share sheet: the room opens
+      with the preview. With Commune open, share two photos at once from the
+      gallery: the picker, then the preview with a "Send All (2)" button.
+* [ ] **A notification's room is not reopened either.** With Commune swiped
+      away, tap a message notification: its room opens. Go back to the room
+      list, press Home, kill the process as above, and open Commune from the
+      launcher: it does not jump into that room again.
+
+## The room keeps its place — fix of 17 December 2026
+
+`doc/android-room-screen.md`, "The room keeps its place". The first three were
+seen on the emulator on 17 December 2026; the flicker that prompted the change
+was never reproduced there, so only a phone that showed it can say it is gone.
+
+* [x] **A room opens at the newest message.**
+* [x] **Back from a picture at the bottom stays at the bottom.**
+* [x] **Back from a picture further up returns to the same place.** Scroll
+      up, open a picture, go back: the same messages are on screen.
+* [ ] **No flicker.** On the phone that showed it: open the last picture of a
+      room, go back, and the screen is still.
+* [ ] **A notification opens the room at the newest message**, not at the
+      oldest unread one.
+* [ ] **Scrolling back down holds the bottom again.** After scrolling up and
+      back to the end, a new message appears without scrolling. Seen once on
+      the emulator.
+
+## Save All leaves one's own uploads alone — 17 December 2026
+
+`doc/media-saving.md`, "Whose media, and a selection". Seen on
+the emulator on 17 December 2026, after 1.rc9 was tagged: left alone the job
+listed 806 files and not the one picture of one's own, and ticked it listed
+807 and saved that one.
+
+* [x] **The Save Everything dialog has an unticked "Also save what I sent".**
+      Left alone, nothing one sent is saved; ticked, it is.
+
+## Settings, first run and the shell — 22 December 2026 — `doc/android-settings.md`
+
+Built and compiled on 22 December 2026; none of it has been seen on a screen.
+The first group wants a freshly installed app (or cleared data) and the local
+homeserver; the rest want alice logged in.
+
+### First run and login
+
+* [ ] **No permission prompt over the welcome page.** Install fresh and open:
+      Welcome to Commune appears with nothing over it.
+* [ ] **Every login page has a back arrow**, top left, on Choose a Homeserver,
+      Log In (the method page), the password page, Create Account and Reset
+      Password; each goes back one page, as the system Back button does. The
+      welcome page has none.
+* [ ] **The homeserver rows are whole-row targets.** Tapping the words
+      "Another Homeserver" selects it and puts the cursor in the URL field
+      with the keyboard up; tapping the words "matrix.org" selects that and
+      the field goes away.
+* [ ] **The keyboard does not cover Next.** With the keyboard up on the URL
+      field, Next is visible or can be scrolled to.
+* [ ] **Enter on the URL field goes on.** Type `localhost:8008`, press the
+      keyboard's action key (it reads Go) or a hardware Enter: the page
+      moves on as Next would.
+* [ ] **Enter never lands in a password.** On the password page type alice's
+      username and press Enter or Next: the cursor moves to Password. Type
+      the password and press Enter or Done: the login starts, the dots match
+      the number of characters typed, and the login succeeds.
+* [ ] **The password can be shown.** The eye at the end of Password shows the
+      characters and hides them again. The same on Create Account's two
+      password fields.
+* [ ] **The last button says Log In**, not Next.
+* [ ] **A wrong password is a sentence.** Log in as alice with a wrong
+      password: "The username or password is incorrect." in red, and a
+      Details button under it that reveals the homeserver's own text. No
+      `msg=` anywhere.
+* [ ] **An unreachable homeserver is a sentence.** Enter `localhost:9` as the
+      homeserver and press Next: a sentence beginning "Could not reach the
+      homeserver", with Details. Go back a page and forward
+      again: the error is gone.
+* [ ] **Mismatched passwords say so.** On Create Account, type two different
+      passwords: the second field turns red with "The passwords do not match"
+      and Create Account stays disabled.
+
+### The recovery key
+
+Needs an account with no recovery: a fresh user on the local homeserver.
+
+* [ ] **I Saved It ends it.** Log in, set up encryption if asked, press Set Up
+      Recovery: the key page appears. Copy Key changes to Copied (and on
+      Android 13 or later the system's own "copied" chip shows without
+      printing the key). Press I Saved It: the room list appears, and the
+      setup page does not come back.
+* [ ] **The key that was shown is the key that works.** Log in as the same
+      user on a second client and enter that key: it is accepted.
+* [ ] **A new key from settings warns first.** Account Settings ▸ Encryption ▸
+      Account Recovery reads "Recovery is set up" with New Key. Pressing it
+      asks, saying the current key will stop working; Cancel changes nothing.
+      Generate New Key shows a dialog with the new key that closes only on I
+      Saved It — not on a tap outside, not on Back. Afterwards the old key is
+      refused by a second client and the new one accepted.
+
+### Notification delivery
+
+* [ ] **The prompt comes with the choice.** After a first login the
+      Notifications page appears with no system prompt over it. Press Use
+      background sync (or Connect): now the system asks for the notification
+      permission.
+* [ ] **Decide Later.** On a fresh login press Decide Later: the room list
+      appears and no permission was asked for. The system Back button on that
+      page does the same and does not leave the app. Settings ▸ Notifications
+      ▸ Delivery reads "Not chosen yet; background sync is used until it is"
+      with Choose. Force-stop and reopen: the page does not come back.
+* [ ] **Delivery ▸ Change is an ordinary page.** With background sync chosen,
+      Settings ▸ Notifications ▸ Delivery ▸ Change: a page titled Notification
+      Delivery with a back arrow, the background sync card's button reading In
+      Use and disabled. The arrow and the system Back button both return to
+      Settings, and Delivery still reads Background sync.
+* [ ] **Changing from that page works.** With ntfy installed, Connect on that
+      page: when it connects the page closes by itself and Delivery reads
+      Instant push (UnifiedPush). Change ▸ Use background sync: the page
+      closes and Delivery reads Background sync.
+* [ ] **Blocked notifications are said.** Refuse the permission, then open
+      Settings: a row Notifications Are Blocked with Allow, which opens the
+      system's notification page for Commune. With the permission granted the
+      row is absent.
+
+### The two settings pages
+
+* [ ] **Settings is in the primary menu.** The menu button on the room list
+      ends with a rule and Settings. The account sheet (tap your name) has
+      both Account Settings and Settings.
+* [ ] **Settings holds the app's rows.** Appearance ▸ Theme; Notifications ▸
+      Delivery; Media ▸ Save Folder, Save New Media in Every Room, Only on
+      Wi-Fi; About ▸ Version and the update rows; and at the foot a row that
+      opens Account Settings.
+* [ ] **Account Settings holds the account's.** In order: Profile (Display
+      Name, Avatar, Stickers and Emoji), Notifications (the switch, keywords),
+      Privacy (four switches, Ignored Users), Sessions (Manage Sessions, Log
+      Out), Encryption (This Session, Account Recovery, Message Keys, Reset
+      Crypto Identity), Account (Change Password, Email Addresses and Phone Numbers),
+      then a rule and Delete Account in red with Deactivate Account. No Media,
+      no Delivery, no About, no Safety, no Stickers section.
+* [ ] **The bar stays put.** Scroll either page to its end: the back arrow and
+      the title are still at the top, with a faint shadow under them.
+* [ ] **Every action is the accent color.** Change on Change Password and
+      Open on Email Addresses and Phone Numbers are the same color as Edit and Open
+      elsewhere; only Deactivate is red.
+* [ ] **Log Out still asks**, and logs out.
+* [ ] **This Session tells the truth.** For alice with one session, verified:
+      "This Session — Verified" and no Verify button. With a second,
+      unverified login of the same account: "Verify This Session" with Verify,
+      which starts the emoji comparison.
+* [ ] **Stickers and Emoji opens the image packs**, and Back returns to
+      Account Settings.
+* [ ] **The update announcement's View opens Settings**, at whose end About
+      is.
+
+### Theme and system bars
+
+* [ ] **Theme changes at once.** Settings ▸ Appearance ▸ Theme ▸ Dark: the
+      whole app turns dark immediately; Light turns it light; System follows
+      the device. Force-stop and reopen: the choice held, and on Android 12 or
+      later the splash screen is in the chosen theme too.
+* [ ] **The status bar icons can be read.** In Dark the clock and icons are
+      light on the dark bar; in Light they are dark on the light bar. With
+      Theme on System, switch the device's dark theme from the quick settings
+      while Commune is open: the icons follow.
+* [ ] **The navigation bar likewise**, with three-button navigation on.
+
+### The header and the offline bar
+
+* [ ] **No question marks at cold start.** Force-stop and open: until the name
+      arrives the header shows a plain gray circle and a gray bar, never a "?"
+      avatar or a "?" name.
+* [ ] **Offline is said.** On the room list, turn on airplane mode: a slim bar
+      "Offline — waiting for a network connection" appears under the header.
+      Turn it off: the bar goes.
+* [ ] **An unreachable homeserver is said, and differently.** Second round of
+      22 December. With the network up, stop the homeserver (or block it):
+      within the session's own retry time the bar reads "Cannot reach the
+      homeserver — retrying". Start it again: the bar goes on the next sync
+      that succeeds, without leaving the room list.
+* [ ] **Airplane mode wins over it.** With the homeserver stopped and the bar
+      saying so, turn on airplane mode: the bar changes to "Offline — waiting
+      for a network connection". Turn it off: it goes back to "Cannot reach
+      the homeserver — retrying", not to nothing.
+* [ ] **No bar on a healthy cold start.** Force-stop and open with everything
+      up: no bar flashes while the session connects.
+* [ ] **The bar follows the account.** With two accounts, one on a homeserver
+      that is stopped: switching to it shows the bar, switching back removes
+      it, and adding an account does not leave the old account's bar up.
+* [ ] **Coming back from the background** with the homeserver back up clears
+      the bar without a manual refresh.
+
+## The timeline and thread fixes — 22 December 2026
+
+`doc/android-room-screen.md`, "The timeline fixes of 22 December 2026", and
+`doc/threads.md`, "The Android thread view". Built and compiled; none of it
+has been looked at. The seeded room with a 140-reply thread is the one the
+defects were found in.
+
+* [ ] **History does not stall at a run of thread replies.** In the room
+      with the long thread, scroll up past the thread's root: older messages
+      keep arriving until "The conversation starts here".
+* [ ] **A spinner shows at the top while a page loads.** A small disc at the
+      top center of the timeline while older history is on its way, gone
+      when it lands; the messages on screen do not jump when it does.
+* [ ] **Opening a thread shows it.** Tap the "N replies" chip: a loading
+      face for a moment, then the newest replies, at the bottom.
+* [ ] **A long thread loads back to its root.** Scroll up in the 140-reply
+      thread: the spinner shows, older replies arrive, and the root message
+      is the first item at the very top.
+* [ ] **A short thread shows its root at once.** The three-reply seeded
+      thread opens with the root above the replies.
+* [ ] **A reply sent in a thread falls back to the latest event.** Send from
+      the thread view, then read the event's source from another client or
+      the server: `m.relates_to` is `m.thread` with the root,
+      `is_falling_back` is true, and `m.in_reply_to` names the reply that
+      was newest before it, not the root.
+* [ ] **Reply in Thread starts a thread.** Long-press a message with no
+      replies, choose "Reply in Thread": the thread view opens on that
+      message alone. Send; back in the room the message carries a
+      "1 reply" chip.
+* [ ] **View Thread on a root.** The same sheet says "View Thread" on a
+      message that has replies and opens the thread.
+* [ ] **No Reply in Thread in the pinned list.**
+* [ ] **Editing keeps a mention.** Send a message that mentions somebody,
+      edit it: the editor shows the name as `@Name`. Change another word and
+      send: the message still shows the pill, and its source still lists the
+      user in `m.mentions` and links them in the formatted body.
+* [ ] **Removing the mention in an edit removes it.** Delete `@Name` in the
+      editor and send: no pill, and `m.mentions` is empty.
+* [ ] **A reply quote names the sender by display name**, as the header of
+      that sender's own messages does.
+* [ ] **A reply to a message on screen shows the quote**, not
+      "In reply to …".
+* [ ] **State lines use display names throughout.** "Bob Fischer joined this
+      room.", not "bob joined this room.".
+* [ ] **A long display name ellipsizes in the bubble header** and the time
+      stays on one line beside it, for one's own messages and for others'.
+* [ ] **Jump to latest.** Scroll up: a round button with a down arrow
+      appears at the bottom end of the timeline. Tap it: the newest message
+      is on screen and the button is gone. It is not there at the bottom.
+* [ ] **Sending while scrolled up goes to the bottom.** Scroll up, send a
+      message: the view lands on it. The same in a thread.
+* [ ] **Back from a picture while scrolled up still keeps its place**, with
+      the changes above in.
+* [ ] **A date divider in another year shows the year**, and one in this
+      year does not. The same for the dividers of the pinned list.
+* [ ] **A search result from another year shows the year** in its time.
+
+## Notifications while the phone sleeps — 22 December 2026
+
+`doc/android-notifications.md`, "Delivery while the phone sleeps". **None of
+this has been on a device, and the emulator cannot run the push half** — it
+has no UnifiedPush distributor. Every check below wants the Pixel, ntfy as
+the distributor, a second account ("bob") writing from the desktop, and a
+cable for `adb`. `adb logcat -s CommunePush CommuneReply` shows what the
+push path decided. To put the phone to sleep on command: unplug nothing,
+turn the screen off, then
+
+```sh
+adb shell dumpsys battery unplug
+adb shell dumpsys deviceidle force-idle      # deep Doze, now
+adb shell dumpsys deviceidle get deep        # says IDLE
+```
+
+and to undo it, `adb shell dumpsys deviceidle unforce` and `adb shell
+dumpsys battery reset`. `adb shell dumpsys deviceidle whitelist` lists the
+battery-exempt applications; `+io.github.steeb_k.commune` and
+`-io.github.steeb_k.commune` after it add and remove Commune without the
+dialog (a debug build's package ends in `.skeleton`).
+
+* [ ] **The battery page appears once.** Update an installation that is
+      already on UnifiedPush and open it: a page titled "Keep notifications
+      on time", a card for Commune with an Allow button, a card named for
+      ntfy with an "Open ntfy settings" button. Not now closes it, and it
+      does not come back on the next launch.
+* [ ] **Allow works.** On that page tap Allow: the system asks whether
+      Commune may always run in the background; after Allow the card says
+      "Allowed to run in the background." and has no button. The ntfy
+      button opens ntfy's App info; after setting its battery use to
+      Unrestricted and going back, its card says so too and the button at
+      the bottom reads Done.
+* [ ] **The page follows the choice on a fresh setup.** Log in on a phone
+      where nothing is exempt, tap Connect: the battery page is next, before
+      the room list. Choosing "Use background sync" shows it too, with the
+      Commune card alone.
+* [ ] **Asleep and exempt: the real message.** Both applications exempt,
+      Commune swiped out of Recents, screen off, `force-idle`. Bob sends
+      "doze one" in an encrypted room: within a few seconds the phone
+      sounds, and the notification reads "doze one" under bob's name —
+      without touching the phone.
+* [ ] **Asleep and not exempt: a stand-in, at once.** Remove Commune's
+      exemption (ntfy keeps its own), `force-idle`, bob sends "doze two" in
+      an encrypted room: the phone sounds and shows "New message" for that
+      room straight away. Wake the phone and open nothing: within a moment
+      the same notification reads "doze two", with no second sound.
+* [ ] **The same in an unencrypted room** shows bob's words in the stand-in
+      itself, since the payload carries them.
+* [ ] **A filtered message leaves nothing behind.** Set an encrypted room to
+      mentions only, `force-idle` without the exemption, bob sends a message
+      that does not mention you: "New message" appears; after the phone
+      wakes it is gone again by itself. With the exemption, nothing appears
+      at all.
+* [ ] **Slow network, not asleep.** Screen off but not dozing, on a poor
+      connection (or with the homeserver stopped for ten seconds): bob's
+      message is announced as "New message" about six seconds after it was
+      sent, and becomes its words when the connection returns.
+* [ ] **Nothing is announced twice.** After each of the above, open
+      Commune: no second notification for the same message, at launch or at
+      the next sync, and a notification that was swiped away while it still
+      said "New message" does not return as words.
+* [ ] **A new endpoint reaches the homeserver with the app closed.** Note
+      the pushers (`curl -H "Authorization: Bearer $TOKEN"
+      $HS/_matrix/client/v3/pushers`). In ntfy, remove Commune's
+      subscription topic or clear ntfy's storage so that it issues a new
+      endpoint, without opening Commune. Within a minute, or at the latest
+      after Commune is opened once, the pushers list holds the new endpoint
+      as the pushkey and no longer holds the old one, and bob's next message
+      is pushed.
+* [ ] **An ordinary start changes nothing.** Open Commune ten times: the
+      pushers list is the same one pusher each time, and logcat shows no
+      "Could not" line from `CommunePush`.
+* [ ] **ntfy uninstalled.** Uninstall ntfy, open Commune: the "Commune is
+      syncing" notification is back, messages still notify, and the old
+      pusher is gone from the pushers list after the first sync.
+* [ ] **The room on screen is silent.** With a room open, bob writes in it:
+      no notification, no sound, nothing in the shade — by push and by sync.
+* [ ] **Another room, app open: quiet.** With Commune open on the room list
+      or in another room, bob writes: no banner slides down and nothing
+      sounds; the notification is in the shade and the launcher badge
+      counts it. System settings ▸ Notifications ▸ Commune lists "Messages
+      while Commune is open".
+* [ ] **App in the background: loud as before.** Press Home, bob writes:
+      banner and sound.
+* [ ] **No second sound for the same message.** In the background, bob
+      sends one message in an encrypted room. It sounds once. Over the next
+      five minutes, with the phone untouched, it does not sound again and
+      its text does not turn into "1 new message".
+* [ ] **Reply.** On a message notification, Reply is the first button and
+      Mark as read the second. Type "from the shade" and send: the
+      notification goes, bob sees the message, the room is read on the
+      desktop, and no "1 new message" appears on the phone afterwards.
+* [ ] **Reply with the app swiped away** does the same.
+* [ ] **Reply that cannot be sent.** In airplane mode, reply: either it is
+      queued and sent when the network returns, or the notification becomes
+      "Reply to _room_ not sent" with the typed words, and tapping it opens
+      the room. Which of the two happens is not known.
+* [ ] **An invitation has no Reply button**, only Mark as read.
+
+## Media in the room and the viewer — 22 December 2026
+
+`doc/android-room-screen.md`, "Media in the room", and `doc/media-saving.md`,
+"A save that fails says so". Built on 22 December 2026 and compiled; none of
+it has been on a screen. Most of these want a slow link — throttle the
+emulator's network, or use a large file — because what changed is what shows
+while a file is on its way.
+
+### Pictures in the timeline
+
+* [ ] **A picture's frame is there from the first frame and does not move.**
+      Open a room with pictures that have not been fetched (clear the app's
+      cache first): each has a box of the picture's shape at once, with the
+      blurhash in it when the sender sent one and a small spinner when not,
+      and the messages around it do not jump when the picture lands.
+* [ ] **The picture in a bubble is a small copy.** With the cache cleared,
+      scrolling through a room of large photos is quick and `cache/media/`
+      fills with files far smaller than the originals.
+* [ ] **A picture can be tapped before it has arrived.** Tap a frame that is
+      still a blurhash: the viewer opens.
+* [ ] **A tall picture is no taller than before** and is cropped to a frame
+      rather than drawn as a sliver; a small one still fills the bubble's
+      width.
+* [ ] **A picture with no declared size** gets a 200 dp stand-in and settles
+      to its own shape once.
+* [ ] **A GIF moves in the bubble and opens on a tap.** It shows a still
+      first and starts moving when the original lands. Long press on it still
+      opens the action sheet.
+* [ ] **A sticker still draws, and an animated one still moves.**
+* [ ] **A picture with a broken URL** shows a broken-picture glyph, "Could
+      not load the picture" and "Tap to try again"; the tap tries again, and a
+      long press still opens the action sheet.
+* [ ] **A picture just sent** shows in its bubble while it is still sending.
+* [ ] **While selecting messages**, a tap on a picture, a video or a file
+      selects the message and opens nothing.
+
+### Videos and files in the timeline
+
+* [ ] **A video with a thumbnail** shows it in a frame of the video's shape,
+      with the play button over it and its length and size in the bottom
+      corner ("1:23 · 58.0 MB").
+* [ ] **A video without a thumbnail** shows a dark frame — its blurhash when
+      it has one — with the play button and the same corner label, not a
+      "Play video" row.
+* [ ] **A video with no duration or size declared** has no corner label.
+* [ ] **A file shows its size under its name.**
+* [ ] **Tapping a file opens it** in the system's viewer for its type; the
+      glyph is a spinner and the line says "Downloading…" meanwhile; tapping
+      again while it downloads does nothing more.
+* [ ] **A file no app opens** gives a toast saying so, and one that will not
+      download gives a toast saying that.
+* [ ] **The file's save button still saves**, and a long press on the file
+      row opens the action sheet.
+
+### The viewer
+
+* [ ] **Play on a large video opens the viewer at once**: the still (when
+      there is one), a spinner, "Downloading · 58.0 MB" and Cancel.
+* [ ] **The spinner becomes a bar.** Second round of 22 December
+      (`doc/android-room-screen.md`, "The download is streamed"). On a
+      throttled link, a moment after the viewer opens the spinner is replaced
+      by a white bar about 200 dp wide that fills left to right, over
+      "Downloading · 12.3 of 58.0 MB" with the first number climbing. It moves
+      in small steps, not in a few jumps, and reaches the end as the player
+      takes over.
+* [ ] **The bar is honest for an encrypted room.** The same in an encrypted
+      room: the bar fills, the video plays when it lands, and its total is
+      the size on the bubble.
+* [ ] **Memory stays flat.** Watch the process in Android Studio's profiler
+      (or `dumpsys meminfo`) while a 50 MB video downloads: the native heap
+      does not grow by the size of the file, as it did.
+* [ ] **Canceling leaves no partial file on Synapse.** Against a stock
+      Synapse, which serves no ranges: cancel halfway, then look in the
+      application's `cache/media/` (`run-as`): no `….partial-…` file is left,
+      and playing again starts the bar from nothing.
+* [ ] **Killing the app mid-download leaves no broken video.** Force-stop
+      halfway, open again and play: it downloads again — from nothing on
+      Synapse — and plays, rather than failing on half a file.
+* [ ] **A download that failed resumes.** Third round of 22 December
+      (`doc/media-saving.md`, "Resuming a download, and a save that
+      streams"). This needs a homeserver that serves ranges, which Synapse
+      does not: a media repository or proxy in front of it that answers
+      `Range` and says `Accept-Ranges: bytes`. Start a large video on a
+      throttled link, cut the link halfway, and wait for "Could not download
+      the file". Restore the link and tap Try Again: the bar begins about
+      where it stopped, not empty, over "Resuming · 31.0 of 58.0 MB", and the
+      video plays when it lands.
+* [ ] **A canceled download resumes too.** Same homeserver. Cancel halfway,
+      play again: "Resuming" and a bar that begins part full. In
+      `cache/media/` between the two there is one `….partial-resume` file and
+      its `.meta`, and after the video lands neither is left.
+* [ ] **An encrypted video resumes and plays.** The same two in an encrypted
+      room. The bar sits full for a moment at the end while the file is
+      decrypted, then the player takes over.
+* [ ] **A download begun from nothing still says "Downloading"**, never
+      "Resuming", on any homeserver.
+* [ ] **A picture's ring fills.** Opening a large picture on its small copy,
+      the small ring near the bottom fills as a circle instead of spinning,
+      then goes when the picture sharpens.
+* [ ] **A page already on the device shows no bar**: opening a video played
+      before goes straight to the player.
+* [ ] **A file opened from its bubble still opens** (it is fetched the same
+      streamed way, with the bubble's spinner and no bar).
+* [ ] **A stalled download gives up.** Start a download and cut the
+      homeserver off without closing the connection (drop packets): after
+      about a minute the page says "Could not download the file" with Try
+      Again.
+* [ ] **Cancel, back and the arrow all leave**, and nothing pops up later —
+      wait past the time the download would have taken, in the room and
+      after leaving it.
+* [ ] **Canceling stops the download.** After Cancel the traffic stops
+      (watch the throttled link or the homeserver's log), and playing the
+      video again starts from nothing on Synapse.
+* [ ] **The video plays when it lands**, with the bar following the player's
+      controls: both go away after a few seconds and a tap brings both back.
+* [ ] **A connection dropped mid-download** ends in "Could not download the
+      file" with Try Again, and Try Again works once the link is back.
+* [ ] **A video whose file is gone** says "This file is no longer available".
+* [ ] **A picture opens on its small copy** with a small spinner near the
+      bottom, and sharpens in place when the original lands — no black frame
+      between the two, and a zoom made on the small copy is kept.
+* [ ] **Swiping to a neighbor that is not fetched** shows its small copy and
+      the spinner, or "Loading" with its size, never a bare black page.
+* [ ] **A picture that will not come** says so in the viewer with Try Again.
+* [ ] **The bar is up when the viewer opens**: back arrow, file name, "3 of
+      12 · sender · date", save and share. The counter follows the swipes.
+* [ ] **A single tap puts the bar away and a second brings it back**; it does
+      not close the viewer.
+* [ ] **A slow double tap zooms** rather than closing; pinch, drag and the
+      swipe down to dismiss are as they were.
+* [ ] **Save is dim until the file is there**, then saves to the save folder
+      with a toast naming it.
+* [ ] **Share opens the system sheet** with a preview, and the file arrives
+      in the app picked under its own name and type.
+* [ ] **The system bars are dark around the viewer** in the light theme —
+      light glyphs on black, top and bottom — and go back to the theme's on
+      leaving it.
+* [ ] **Rotating during a download** does not start it again.
+* [ ] **Audio from the Audio page** opens the viewer and plays, with the
+      same downloading state first.
+
+### The media grid and saving a selection
+
+* [ ] **The Media grid fills with small copies** and a tap on a cell opens
+      the viewer at once, on the small copy.
+* [ ] **A video cell** opens the viewer in its downloading state, then plays.
+* [ ] **A selection saves after the cache was trimmed.** Open the Media page,
+      let it fill, clear the app's cache from system settings without killing
+      the app, select several and save: every file arrives whole in the save
+      folder and no `.pending-…` file is left in Downloads.
+* [ ] **A selection that partly fails says so.** With the homeserver stopped
+      and the cache cleared, save a selection: the toast reads "Saved 0 files
+      to Downloads. N files could not be saved." and Downloads holds no
+      empty or pending file.
+* [ ] **The room-key export still lands in Downloads.**
+
+## The room list and the pages around a room — 22 December 2026 — `doc/android-rooms.md`
+
+Second fix round of the heavy-use pass. Compiled; nothing below has been
+seen on a screen.
+
+### The room list
+
+* [ ] **A row has two lines**: name and time on the first, the latest
+      message and the unread badge on the second. A room whose latest event
+      cannot be read has an empty second line and is the same height.
+* [ ] **The preview names its sender**: "You: …" for one's own message, the
+      bare text in a direct chat, "localpart: …" in a room.
+* [ ] **The time** is a clock time today, "Yesterday", a weekday within the
+      week and a date before that.
+* [ ] **A long room name ends in an ellipsis** and never pushes the time or
+      the person icon off the row.
+* [ ] **A room with more than 99 notifications reads "99+"**; a highlight's
+      badge is red.
+* [ ] **A direct chat has a small person icon after its name**, under Rooms
+      and under Favorites alike, and an invitation to one has it too.
+* [ ] **A direct chat without a room picture shows the other person's
+      avatar.**
+* [ ] **Two chats with people of the same name** each start their second
+      line with the other person's ID.
+* [ ] **Invitations keep their order** from one sync to the next.
+* [ ] **Long press opens the menu at the right of the row**, not over the
+      names at the left.
+* [ ] **The menu of a joined room** has Mark as Read or Mark as Unread,
+      Notifications…, the moves, Copy Link, Room Details, Report Room… and
+      Leave Room… in red.
+* [ ] **Mark as Unread** puts the dot back; opening the room clears it.
+* [ ] **Notifications…** opens with the room's current level selected and a
+      pick is kept — check it again from Room Details.
+* [ ] **Copy Link** puts a matrix.to link on the clipboard, with a toast.
+* [ ] **Room Details from the menu** opens the details; Back lands in the
+      room and Back again in the list.
+* [ ] **Leave Room… asks first**, and Cancel leaves nothing changed.
+* [ ] **Report Room…** shows the wording about the homeserver's
+      administrator and a reason field, and ends in a toast. Use the local
+      homeserver (`doc/testing.md`).
+* [ ] **An invitation's menu** has Accept Invitation, Copy Link, Report
+      Room… and Decline Invitation, and no Room Details.
+* [ ] **New Room has End-to-end encrypted on** for a private room; turning
+      Public room on replaces the switch with Address, and Create a space
+      hides it. A private room made with the default shows as encrypted.
+
+### An invitation
+
+* [ ] **Opening an invitation shows a page, not an empty room**: avatar,
+      name, "Direct chat" or "Room", the topic, and who invited with their
+      avatar and ID. No Search and no Pinned anywhere.
+* [ ] **Accept** reads "Joining…" and the page becomes the room.
+* [ ] **Decline** returns to the list and the invitation is gone.
+* [ ] **Decline and Ignore User** asks first, then the invitation is gone
+      and the inviter is under Account Settings ▸ Ignored Users.
+* [ ] **Report Room** from the page works as from the list.
+
+### Room Details
+
+* [ ] **The bar stays** while the page scrolls.
+* [ ] **Four buttons under the header**: Invite, Favorite, Copy Link, Share.
+      Invite opens the invite dialog; Favorite turns into Favorited with a
+      filled star and the room moves to Favorites; Share opens the system
+      sheet with the link.
+* [ ] **No room ID under the name.** It is the last row, with Copy.
+* [ ] **Report Room and Leave Room** are at the foot in red; Leave asks, and
+      leaving returns to the room list.
+
+### Members
+
+* [ ] **Administrators, Moderators, Members** headings with counts, names in
+      alphabetical order under each.
+* [ ] **The filter field** narrows by name and by ID, and says so when
+      nobody matches.
+* [ ] **Presence dots sit on the avatar's corner**, one for every joined
+      member — hollow for unknown — or none for anybody on a homeserver with
+      presence off.
+* [ ] **Tapping a member opens a sheet**: avatar, name, ID, role, a Message
+      button. Tapping the ID copies it.
+* [ ] **Message** opens the direct chat with them, creating it when there is
+      none, and the members page is gone behind it.
+* [ ] **Shared Rooms** lists the rooms in common on a homeserver that
+      answers (Synapse with MSC2666 on, or 1.19) and is absent otherwise; a
+      row opens its room.
+* [ ] **As an ordinary member** the sheet has no Moderation heading at all.
+* [ ] **As an administrator, on a default member**: Make Administrator…,
+      Make Moderator, Remove from Room…, Ban from Room… — and no Reset to
+      Default Role.
+* [ ] **As a moderator**: no Make Administrator.
+* [ ] **Make Moderator** changes the label in the open sheet and moves the
+      member under Moderators.
+* [ ] **Remove, Ban, Make Administrator, Ignore and Report each ask
+      first.**
+* [ ] **A banned member** offers Unban and not Ban; an invited one Revoke
+      Invitation….
+* [ ] **One's own row** opens a sheet with no buttons.
+
+### Explore
+
+* [ ] **Rows show the address and the topic**, and "1 member" for a room of
+      one.
+* [ ] **Tapping a joined room's row opens it**; its button reads Open.
+* [ ] **Tapping any other row opens a sheet** with the whole topic and Join.
+* [ ] **Preview appears for a world-readable room** and shows the last
+      messages, newest in view; for a room on another homeserver it says the
+      room cannot be previewed.
+* [ ] **Join from the sheet** reads "Joining…" and lands in the room.
+* [ ] **A join that fails** says so in a toast.
+* [ ] **The keyboard's search key** searches.
+
+### A space
+
+* [ ] **A header** with the space's avatar, name, member count and topic
+      scrolls with the rooms.
+* [ ] **Rooms under a subspace are indented**; the subspace says "Space".
+* [ ] **A joined room opens**; a joined subspace opens as its own page and
+      Back returns to the parent space, then to the list.
+* [ ] **A room not joined opens a sheet** with Join; Join on the row still
+      works.
+* [ ] **The menu** has Copy Link, Report Space… and Leave Space…; leaving
+      asks, then returns to where the space was opened from.
+
+### Share into the application
+
+* [ ] **Share To lists the most recently active room first**, with a search
+      field that narrows it.
+* [ ] **A room where sending is not allowed** (raise `events_default` above
+      one's level) is not in the list.
+* [ ] **Direct chats carry the person icon and the other person's avatar.**
+
+### The room's top bar
+
+* [ ] **A two-person room has one call button**; it opens Voice Call and
+      Video Call, and each places that call.
+* [ ] **A long title ends in an ellipsis** and has visibly more room than
+      before.
+
+## The composer, the action sheet and attachments — 22 December 2026, second round
+
+`doc/android-room-screen.md`, the section of the same name, and the Android
+sections of `doc/threads.md`, `doc/voice-messages.md`, `doc/gif-search.md`,
+`doc/search.md`, `doc/pinned-messages.md`, `doc/message-shields.md` and
+`doc/failed-sends.md`. Compiled; **none of it has been looked at**. Two
+accounts are needed for most of it — one an admin of a room, one not.
+
+### The action sheet
+
+* [ ] **A moderator can remove somebody else's message.** As the room's
+      admin, long-press another member's message: "Remove…" is the last
+      entry, in red. As an ordinary member on somebody else's message it is
+      not there; on one's own it is.
+* [ ] **Remove asks first.** "Remove Message?" with Cancel and Remove. On
+      somebody else's message there is a "Reason (optional)" field, and a
+      reason typed there is in the redaction event's `reason`.
+* [ ] **A removed message leaves "Message removed"** in italics where it
+      was, on both accounts.
+* [ ] **Pin and Unpin are offered only to those who may.** As admin, Pin is
+      there; as an ordinary member in a room with default power levels it is
+      not.
+* [ ] **No Report on one's own messages**, and it is there on others'.
+* [ ] **Copy Text is absent on a picture without a caption**, present on a
+      text message and on a picture with a caption, and copies the caption.
+* [ ] **Every row has an icon, in the order** Reply, Reply in Thread, Edit,
+      Copy Text, Forward…, Select, Save, Pin, Copy Message Link, Properties,
+      Report…, Remove….
+* [ ] **The sheet opens whole.** On an own text message — the longest list —
+      the last entry is visible without dragging. On a small screen or in
+      landscape it scrolls, and a down arrow over a fade shows until the end
+      is reached.
+* [ ] **A long press inside a thread opens the sheet**, without Reply,
+      Reply in Thread or Select. A reaction chosen there appears on the
+      reply. Edit there puts the text in the thread's composer and sends an
+      edit.
+* [ ] **Back out of a thread or the pinned list after a long press: no sheet
+      pops up over the room.**
+* [ ] **A long press in the pinned list opens the sheet** with Unpin and
+      Show in Room and no reactions.
+* [ ] **Removing several selected messages** asks once, with the count, and
+      a moderator can remove other people's that way.
+
+### The composer
+
+* [ ] **Reply raises the keyboard.** Long-press, Reply: the cursor is in the
+      entry and the keyboard is up. The same after a swipe to reply, and
+      after Edit — where the old text is in the entry with the cursor at its
+      end.
+* [ ] **A mention is a pill in the entry.** Type `@bo` and tap the chip:
+      the name, written `@Bob Fischer`, is tinted in the accent color. Send:
+      the message has the pill and `m.mentions`, as before.
+* [ ] **Backspace into a mention removes all of it.** After the chip, one
+      backspace takes the trailing space and the next takes the whole name.
+* [ ] **A name typed by hand that matches a member is tinted too**, and is
+      sent as a mention — as it already was.
+* [ ] **Emoji complete.** `:thum` offers 👍 with a name; tapping it replaces
+      the word. `:tada:` typed whole becomes 🎉. A custom emoticon's
+      shortcode typed whole stays as `:name:` and is still sent as its
+      picture.
+* [ ] **Completion works in the middle of a message**: put the cursor after
+      a word in the middle, type a space and `@bo`, and the chip completes
+      there.
+* [ ] **The attach menu** lists Photos and Videos, Take Photo, Record Video,
+      Attach File, Share Location, each with an icon, and still opens where
+      the button is with the keyboard up.
+* [ ] **Photos and Videos opens the system photo picker**, takes several,
+      and asks for no permission.
+* [ ] **Record Video** opens the camera app in video mode and the clip comes
+      back to the preview page.
+
+### The preview page and uploads
+
+* [ ] **Everything picked is on one page**: four pictures picked show as
+      four cards, each with its name and size and an ✕ that removes it. A
+      video shows its first frame under a play glyph. Removing the last one
+      closes the page.
+* [ ] **Back or ✕ in the corner sends nothing.**
+* [ ] **A caption goes on the first file only.** Send two pictures with a
+      caption: the first has the text under it, the second has none. In the
+      event's source, the first has `body` = the caption and `filename` =
+      the file's name.
+* [ ] **A picture sent without a caption prints nothing under it** — not its
+      file name. The same for one received from the desktop or Element.
+* [ ] **A large upload shows a bar and a percentage** under the bubble, and
+      Cancel removes the bubble and stops the upload. Watch on a slow
+      network; on a fast one it may be over before the first report.
+* [ ] **Cancel on a small upload that has already gone** does nothing bad.
+
+### Delivery state
+
+* [ ] **Offline, a sent message says so.** Airplane mode on, send text: the
+      bubble shows a clock and "Sending…". Back online it goes and the line
+      disappears.
+* [ ] **A failed message says "Not sent" with Retry and Discard.** Retry
+      sends it once the network is back; Discard removes the bubble. The
+      long-press sheet on it has Try Sending Again and Discard.
+* [ ] **Own bubbles show the time and no name**; other people's show the
+      name and then the time.
+
+### Media bubbles
+
+* [ ] **A small image is small.** A 48×48 picture is drawn about 96 dp wide,
+      not the width of the bubble. A photo still fills it.
+* [ ] **A sticker has no gray bubble** and is at most 160 dp wide.
+* [ ] **A location shows the map and Open in Maps and no "geo:" text.**
+* [ ] **A code block has a copy button** in its top corner that copies the
+      code and nothing else. A long press on the block still opens the
+      sheet, and a sideways drag still scrolls the code.
+* [ ] **A file row shows the file's name**, also when the file was sent
+      with a caption, and the caption is under the row.
+
+### Voice messages
+
+* [ ] **The first voice message after the permission prompt is sent.**
+      Clear the app's microphone permission, tap the microphone, grant it:
+      the recording bar appears. Speak, send: the message arrives and plays.
+      This is the one that was lost; see `doc/voice-messages.md` for why the
+      fix is by reasoning.
+* [ ] **Refusing the permission says so** in a toast.
+* [ ] **A tap-and-send under half a second says it was too short.**
+* [ ] **A voice message shows its waveform and length**: bars, and "0:07".
+      Playing it colors the bars as it goes and reads "0:03 / 0:07".
+* [ ] **Element shows the waveform of one sent from here.** The event has
+      `org.matrix.msc1767.audio` with `duration` and a `waveform` of 30 to
+      100 integers, and `org.matrix.msc3245.voice`.
+* [ ] **A voice message from Element or the desktop shows its waveform.**
+* [ ] **An audio file shows its name, a progress line and its length.**
+
+### Stickers and GIFs
+
+* [ ] **With no sticker packs the picker opens on GIFs.** With packs and no
+      earlier choice it opens on Stickers. After switching tabs it reopens
+      on the one last used, also after restarting the app.
+* [ ] **The empty sticker tab reads "No stickers yet"** and says where to
+      make a pack.
+* [ ] **The keyboard's search key searches GIFs**, a ring shows while it
+      does, a search for nonsense says "No GIFs found" with the term, and
+      one made offline says "The search did not work".
+* [ ] **A build without a GIF key has no GIF tab and no tab row.**
+
+### Search and going to a message
+
+* [ ] **The search page opens with the keyboard up**, and its search key
+      searches. "Searching…" shows meanwhile.
+* [ ] **Results name senders by display name** and mark the matched words.
+* [ ] **Tapping a result opens the room at the message**, a third of the way
+      down, tinted for about three seconds, and the room is not stuck to the
+      bottom afterwards. New messages still arrive.
+* [ ] **A result far back** shows "Looking for the message…" over the
+      composer for a moment, then the list is replaced by the history around
+      the message: it sits a third of the way down, tinted, with messages
+      above and below it. Cancel, pressed in time, leaves the room as it
+      was. This has no distance limit any more — try a message thousands
+      back.
+* [ ] **The focused view scrolls both ways.** Scrolling up loads older
+      messages with the spinner at the top; scrolling down loads newer ones
+      with a spinner at the bottom, and the list does not jump as either
+      page lands.
+* [ ] **"Jump to latest" is always in the corner of the focused view**, as a
+      button with those words, and returns to the room at its newest
+      message. Messages that arrived meanwhile are there.
+* [ ] **Back from the focused view returns to the room where it was**
+      before the jump — the system's back and the arrow in the header — and
+      a second back leaves the room.
+* [ ] **Nothing is marked read from the focused view.** With somebody
+      writing in the room while an old message is on screen, the room still
+      counts unread until Jump to latest.
+* [ ] **Sending from the focused view returns to the bottom of the room**,
+      where the message appears — text, a file and a voice message alike.
+* [ ] **Reacting to, editing and removing a message work in the focused
+      view**, and a picture in it opens the right picture.
+* [ ] **A result that is a reply inside a thread** opens that thread's
+      messages in the room screen, the reply tinted. (It used to end in a
+      toast.)
+* [ ] **Tapping a pinned message** does the same jump, and so does Show in
+      Room from its sheet. An old pinned message opens the focused view.
+* [ ] **Tapping the quote of a reply goes to the message quoted**, in the
+      room and in the focused view; in a thread and in the pinned list the
+      quote is not a button.
+* [ ] **A `matrix.to` link to a message in a room we are in** opens the room
+      at that message — tapped in a message, and from another application.
+      With that room already open it goes to the message without the room
+      reloading.
+* [ ] **Leaving the room from the focused view and coming back** opens it at
+      the newest message, not in the focused view.
+
+### Media outside the room's own list
+
+* [ ] **A picture inside a thread shows its own thumbnail and opens its own
+      picture** — not another message's, and not an endless spinner. Check
+      in a thread whose replies were sent long before anything now loaded in
+      the room.
+* [ ] **A video, a file and a voice message inside a thread** play, open and
+      play.
+* [ ] **The same four in the pinned list.**
+* [ ] **Save is offered on a media message in a thread and in the pinned
+      list**, and saves the right file.
+* [ ] **Properties on a threaded reply shows its JSON**, not "The source of
+      the event is not available". Also on a pinned message from long ago.
+* [ ] **Discard on a message that failed to send inside a thread** removes
+      it.
+
+### Shields
+
+* [ ] **One shield for a run.** In an encrypted room with an unverified
+      member, five messages in a row from them carry one shield, on the
+      first. After somebody else speaks, their next message carries one
+      again.
+* [ ] **Tapping the shield opens a dialog** that explains it, and Close
+      closes it.
+
+### The three leftovers
+
+* [ ] **The Matrix Username field does not capitalize** the first letter.
+* [ ] **The keyboard's Done on the recovery-key field submits it.**
+
+## Small fixes of 22 December 2026, after the second round
+
+* [ ] **The offline bar inside a room and a thread.** With the network off,
+      open a room: the bar is under the room's header, and under a thread's.
+* [ ] **Notification titles.** A room with several unread reads "Dev Chat (5
+      unread)", a direct chat "5 unread", and a count over 99 "99+".
+* [ ] **A caption with the keyboard up.** Pick photos, tap the caption
+      field on the preview page: the pictures, the field and Send stay on
+      screen above the keyboard. The page went blank here until 22 December
+      2026, because the keyboard was taken off its height three times.
+* [ ] **The offline bar appearing while a room is open.** Open a room, then
+      turn the network off: the bar comes without leaving the room.
+* [ ] **Going to a reply inside a thread.** Tap a link to, or a search
+      result for, a reply in a long thread: the thread page opens, scrolled
+      to that reply, and the reply is highlighted for a moment. Seen on the
+      emulator on 22 December 2026 from a link, in a thread of 35.
+* [ ] **Logging out of one of two accounts** lands on the other account's
+      room list, and the delivery choice in Settings is unchanged. Seen on
+      the emulator on 22 December 2026.
+* [ ] **The account in use comes back after a restart.** Seen on the
+      emulator on 22 December 2026.
+* [ ] **Adding an account posts nothing for its backlog.** Seen on the
+      emulator on 22 December 2026: the shade was empty before and half a
+      minute after the login, where the first run had posted a count.
+
+## Notifications for every account, 22 December 2026
+
+`doc/android-notifications.md`, "Every account notifies". Needs two accounts
+signed in; the ones below share "Dev Chat", and "Bob Only" is bob's alone.
+Everything marked seen was on the headless emulator, API 36, in
+background-sync mode. **Nothing here has been on a phone, and the push half
+has never met a distributor.**
+
+* [ ] **The account that is not on screen notifies.** With alice on screen
+      and the application in the background, a message to Bob Only raises
+      "For Bob Fischer · Bob Only". Seen on the emulator.
+* [ ] **One room, two accounts, two notifications.** A message to Dev Chat
+      raises "For alice · Dev Chat (N unread)" and "For Bob Fischer · Dev
+      Chat (N unread)", and neither replaces the other. Seen on the
+      emulator, bundled and expanded; in the bundled row the long title
+      leaves little of the message.
+* [ ] **A direct chat's title** is "For alice · 4 unread", or "For alice"
+      with one message. Seen on the emulator for the first only, in the
+      notification dump and not on screen.
+* [ ] **A tap goes to the account.** Tapping bob's notification with alice
+      on screen shows bob's account and the room. Seen on the emulator, the
+      room behind "Verify This Session" because bob's session is unverified.
+* [ ] **A tap that starts the application** lands in the right account too.
+      Seen on the emulator from an intent sent by hand to a stopped
+      application, not from a real notification, which a stopped
+      application on the emulator no longer has.
+* [ ] **Mark as Read is one account's.** On bob's Dev Chat notification it
+      takes bob's down and leaves alice's. Seen on the emulator.
+* [ ] **Reply is sent as the notification's account** and the window does
+      not move: replying from bob's with alice's Dev Chat open shows the
+      message arrive from Bob Fischer. Seen on the emulator.
+* [ ] **The notification replied from comes down.** It stayed in the shade
+      on Android 15 and later until `cancelReplied`. Seen coming down on the
+      emulator, API 36; never tried on anything older.
+* [ ] **Only the room being read is quiet.** With alice reading Dev Chat, a
+      message there raises nothing for alice and a silent notification for
+      bob. Seen on the emulator.
+* [ ] **Enable Notifications for This Account** off for alice takes her
+      notifications down at once and leaves bob's; back on, nothing old
+      returns. Seen on the emulator.
+* [ ] **Logging one account out** takes its notifications out of the shade
+      and "For …" off the other's. Seen on the emulator.
+* [ ] **One account signed in looks as it always did**: "Dev Chat (N
+      unread)", no account anywhere. Seen on the emulator.
+* [ ] **Signing a second account in** puts "For …" on the first one's
+      notifications and announces none of the new one's backlog. Seen on the
+      emulator.
+* [ ] **UnifiedPush with two accounts, on a phone with ntfy.** Each account
+      is pushed for, a room both are in notifies twice, and logging one out
+      stops its pushes only. **Not seen**: the registrations and the routing
+      were run against Synapse with a made-up endpoint and hand-written
+      payloads, and no push has ever travelled.
+* [ ] **Two accounts on two homeservers.** Not seen.
+
+## The thread's composer sends everything — third round of 22 December 2026
+
+`doc/threads.md`, "The Android thread view". Everything marked seen was on
+the headless emulator, API 36, as bob — an unverified session — against the
+throwaway Synapse, and each send was also read back from the homeserver:
+`m.relates_to` with `rel_type: m.thread`, the right root, and a fallback
+reply to the event before it. **Nothing here has been on a phone.**
+
+* [ ] **The thread's composer has every button.** Open a thread: the attach
+      button, the sticker button and the microphone are enabled, and the
+      attach menu lists Photos and Videos, Take Photo, Record Video, Attach
+      File and Share Location. Seen on the emulator.
+* [ ] **A picture, with a caption.** Photos and Videos, pick one, type a
+      caption on the preview page, Send: the picture and its caption appear
+      at the bottom of the thread, not in the room, and the chip under the
+      root counts one more. Tap it: the viewer opens. Seen on the emulator,
+      in "Parity Check" and in the encrypted "Android Made Encrypted".
+* [ ] **A voice message.** Tap the microphone in a thread, record, send: the
+      bubble with its waveform appears in the thread and plays. Seen and
+      played on the emulator in both rooms; the emulator's microphone gives
+      a flat or a full waveform, never a real one.
+* [ ] **Take Photo and Record Video.** From a thread, each comes back to the
+      thread's preview page and is sent into the thread; the thread is still
+      open after the camera. Seen on the emulator with its fake camera.
+* [ ] **Attach File** from a thread lands on the same preview page. Seen on
+      the emulator with a 25 MB video, which is also the upload below.
+* [ ] **Share Location** from a thread: the permission prompt the first
+      time, "Your Location", Send, and a map in the thread. Seen on the
+      emulator with a made-up fix.
+* [ ] **A sticker.** The picker opens over the thread and the sticker picked
+      lands in the thread. Seen on the emulator with a pack seeded for it.
+* [ ] **A GIF** from the picker's GIF tab lands in the thread. **Not seen**:
+      the debug build has no key and no GIF tab.
+* [ ] **Mentions.** Type `@al` in a thread: the chip row offers alice; pick
+      her, and the name is a pill in the entry and in the sent message. Seen
+      on the emulator; the event carried `m.mentions` and the link.
+* [ ] **Emoji and emoticons.** `:thumbs` offers 👍 and 👎; a pack's
+      `:shortcode` offers the emoticon, and the sent message draws the
+      picture inline. Seen on the emulator.
+* [ ] **Upload progress and Cancel in a thread.** On a slow connection a
+      large file shows the bar, "Uploading N%" and Cancel under its bubble;
+      Cancel removes the bubble and nothing arrives. Seen on the emulator
+      through a throttling proxy, canceled at 42%. The percentage runs
+      ahead of the proxy — it counts what was handed to the socket — and
+      sat at 100% for some seconds before a second upload finished.
+* [ ] **"Not sent" in a thread.** With the connection cut, a text, a
+      picture and a voice message sent into a thread each end at "Not sent"
+      with Retry and Discard. Discard removes the bubble; Retry, with the
+      connection back, sends it into the thread. Seen on the emulator for
+      all three (the voice message in the encrypted room), with the proxy
+      killed and restarted. A second text, left at "Sending…" behind the
+      failed one, went out by itself when the connection returned.
+* [ ] **A text after a sticker.** In a thread whose newest message is a
+      sticker, send a text, then a picture: both arrive in the thread. Until
+      this round the text was refused by the homeserver and drawn nowhere.
+      Seen on the emulator, before and after.
+* [ ] **Leaving a thread drops what was begun.** With files on the preview
+      page or a recording running, go back to the room: the room's composer
+      is empty and nothing was sent. Seen on the emulator for a recording.
+      The preview page is a dialog and takes the back key first, so for
+      files this is only the race with the picker, which was not tried.
+* [ ] **Reactions from the pinned list.** Long-press a pinned message: the
+      reaction grid is at the top of the sheet. A tap adds the reaction and
+      the chip appears under the pinned message; More Reactions opens the
+      chooser; a tap on the chip takes it back. Seen on the emulator on a
+      message from 2025 the room had not loaded.
+* [ ] **Share To is sorted by recent activity.** Share into Commune from
+      another application: the picker lists the room last written in first.
+      Seen on the emulator, the order changing after a send.
+* [ ] **Shared text** lands in the chosen room's composer, to be finished
+      and sent. Seen on the emulator from `am start`, cold, with "Verify
+      This Session" coming up over the room before the composer could be
+      used.
+* [ ] **A shared picture** lands on the chosen room's preview page and is
+      sent to the room — to the room even when a thread was open. Seen on
+      the emulator from Commune's own viewer through the system share sheet,
+      both through the picker and through a room named on the sheet. A
+      content URI sent with `am start` could not be read: the shell cannot
+      grant it.
+* [ ] **Sharing from the viewer closes the viewer.** Seen on the emulator;
+      it stayed over the room before.
+* [ ] **A picture sent twice keeps its name.** Send the same gallery picture
+      twice: both are sent under the picture's own name, not "1-name.jpg".
+      Seen on the emulator only as the copy being gone after the send; the
+      names seen were still prefixed, by copies older builds had left.
+
+## Polls — 22 December 2026
+
+`doc/polls.md`. **Not seen: nothing here has been on any screen**, emulator
+or phone. The counting was read from the core by a probe, which is not the
+same as seeing a bubble. The room "Polls" on the throwaway Synapse holds one
+poll for each line below, in both wire forms, and alice and bob are in it;
+"Polls (encrypted)" holds polls made and ended through the core.
+
+* [ ] **A poll is a bubble.** Open "Polls": each poll shows an icon and its
+      question in bold, a row for each answer and a line under them — not a
+      blank, and not "Unsupported event". Others' polls sit on the left with
+      the sender's name, as a text does.
+* [ ] **Counts and bars.** "What should we order for lunch?" shows Pizza 2,
+      Soup 1, Salad 0, a bar behind Pizza twice as wide as the one behind
+      Soup and none behind Salad, and "3 votes" under them.
+* [ ] **Voting.** As alice, tap Salad in the lunch poll: the radio button
+      fills at once, Salad reads 1 and the line reads "4 votes". Tap Soup:
+      the mark moves and Salad goes back to 0. Tap Soup again: the vote is
+      taken back and the line reads "3 votes". After each, the screen does
+      not flicker back to the old state a moment later.
+* [ ] **Several answers.** "Which days work for the meeting?" says "Choose
+      up to 2" and has check boxes. Choose two; a tap on a third changes
+      nothing and a toast says the poll takes up to 2 answers.
+* [ ] **An ended poll.** "Tabs or spaces?" has no radio buttons and no
+      "Choose one", Spaces is bold with the stronger bar, the line reads
+      "Final results · 3 votes", and a tap on an answer does nothing.
+* [ ] **Results kept back.** "Who should lead the next sprint?" shows no
+      counts and no bars, and "Results are shown when the poll ends". Vote:
+      the mark appears and still no count does.
+* [ ] **Results shown at the end.** "Secret ballot" shows its counts, Yes as
+      the winner.
+* [ ] **An edited poll** carries "(edited)" and the answer Green.
+* [ ] **The stable form looks the same.** The four "Stable: …" polls draw as
+      the others do, and there is no row at all for any single vote between
+      them. "Stable: coffee or tea?" is still open, though somebody who may
+      not end it sent an end. A vote in one of them lands and is counted.
+* [ ] **End Poll.** As alice, long-press "Should we ship it on Friday?":
+      the sheet offers _End Poll_; it asks first; after it the poll reads
+      "Final results". Long-press somebody else's open poll as bob, who is
+      no moderator there: no _End Poll_. As alice in a room she moderates,
+      it is offered on other people's polls too.
+* [ ] **The rest of the sheet.** On a poll: the quick reactions react,
+      _Reply_ quotes "Poll: " and the question, _Copy Text_ copies the
+      question, _Pin_ pins it and the pinned list draws the poll, _Remove…_
+      removes it, and there is no _Edit_.
+* [ ] **Making one.** Attach, _Poll_: a page with Question, Answer 1 and
+      Answer 2. _Send_ is disabled until the question and two answers are
+      written. _Add Answer_ adds a row and stops being offered at twenty;
+      the remove buttons are disabled while there are two rows. Send: the
+      page closes and the poll is the newest bubble, on the right, with
+      "No votes yet".
+* [ ] **The two switches.** With _Allow multiple answers_ the poll sent has
+      check boxes and "Choose up to" the number of answers; with _Show
+      results only after the poll ends_ it shows no counts until _End Poll_.
+* [ ] **The keyboard does not cover the page**: with twelve answers the
+      last row and _Add Answer_ can be scrolled into view above it.
+* [ ] **In a thread.** Open "Thread: planning the offsite": the poll in it
+      shows Mountains 2, Sea 1 and can be voted in. Attach, _Poll_ from the
+      thread: the poll lands in the thread and not in the room, and the
+      root's chip counts one more.
+* [ ] **Encrypted.** In "Polls (encrypted)" make a poll, vote in it and end
+      it. Whether alice's and bob's sessions can read the polls already
+      there is not known: they were sent by devices that may not have
+      shared keys with them.
+* [ ] **The room list** reads "Poll: " and the question under a room whose
+      newest event is a poll, and a notification for one reads the same.
+* [ ] **Light theme and dark**: the bar is visible behind an answer in
+      both, in your own bubble and in somebody else's, and the answer's
+      text is readable over it.
+* [ ] **Who voted** (23 December 2026, built and not seen). In "Polls", tap
+      the "N votes" line under a disclosed poll with votes: a sheet rises
+      with the question, the same line, and each answer with its count and
+      under it the people who chose it — avatar, name, user ID. An answer
+      nobody chose has its count and nobody under it. The names match what
+      another client shows for the poll. "Tabs or spaces?", which has
+      ended: the "Final results" line opens the same sheet, the winner in
+      bold. A "Stable: …" poll: the same, with the voters in the order they
+      voted.
+* [ ] **Who voted is kept back with the counts.** The undisclosed poll that
+      is still open: a tap on "Results are shown when the poll ends" does
+      nothing. A poll with "No votes yet": nothing either. After _End Poll_
+      on the undisclosed one, the line opens the sheet with the names.
+* [ ] **The sheet follows the poll.** With the sheet open as alice, vote as
+      bob from somewhere else: bob appears under his answer without the
+      sheet being closed. A long press on the votes line still opens the
+      message's sheet, and in Select mode a tap on it selects the message.
+
+## Fixes from the second heavy-use pass — 23 December 2026
+
+`doc/android-notifications.md` "What a sync says notifies", `doc/threads.md`
+"A thread is read with a receipt of its own", and the sections of 23
+December 2026 in `doc/android-room-screen.md`, `doc/android-rooms.md`,
+`doc/android-settings.md`, `doc/pinned-messages.md` and
+`doc/media-saving.md`. Where a line says "seen on the emulator", that was
+the fixing session's own look on 23 December 2026 — a headless emulator
+against the throwaway Synapse — and not the owner's.
+
+* [ ] **Reading a thread clears it.** A room whose only unread messages are
+      replies in a thread loses its badge when the thread is opened and
+      read to its end, and does not get it back after a restart. Seen on
+      the emulator, with the receipt checked on the server.
+* [ ] **A reply in a thread is announced with its own words** in
+      background-sync mode, while the room's timeline is read and the
+      application is in the background. Seen on the emulator.
+* [ ] **Mark as read on that notification** clears the thread: the badge
+      does not come back. Seen on the emulator, on the server's count.
+* [ ] **Nothing is announced twice after a restart.** Kill the application
+      and open it: the shade gains nothing for messages already announced.
+      Seen on the emulator.
+* [ ] **The account label is the display name** — "For Bob Fischer ·" — in
+      the first seconds after a start too, not "For @bob:example.org ·".
+* [ ] **An invitation is announced**: "Carol Nguyen invited you", with Mark
+      as read and no Reply. Seen on the emulator for two accounts.
+* [ ] **A new account hears what arrives in its first minute** and still
+      nothing of its backlog. Seen on the emulator, fourteen seconds after
+      the login.
+* [ ] **A new account is offered Set Up Recovery**, and not asked for a
+      recovery key it does not have. Seen on the emulator.
+* [ ] **An unverified session with other sessions** reads "None of your
+      other sessions is verified…". Seen on the emulator.
+* [ ] **Sessions calls an unverified session "not verified"**, as Account
+      Settings does. Seen on the emulator.
+* [ ] **A pinned message that was edited** shows the edit and "(edited)" in
+      Pinned Messages. Seen on the emulator.
+* [ ] **Back after the process was killed.** In a room, leave the
+      application, let the system kill it (or kill it), open it: the room,
+      or the thread, is open. Seen on the emulator for a room.
+* [ ] **The location map has the pin at its middle**, in a room and in the
+      dialog before sending, which shows coordinates and "accurate to N m"
+      and no `geo:` text. Seen on the emulator.
+* [ ] **The room list keeps its place** after a room is left, and Account
+      Settings after one of its sub-pages. Seen on the emulator. After Back
+      out of the application and a new launch the list is also still where
+      it was, which may or may not be wanted.
+* [ ] **Back from a room reached by a link** returns to the room the link
+      was in. Seen on the emulator.
+* [ ] **Back from a search result** returns to the results, the query still
+      there and the list where it was; Back again leaves the search. Seen
+      on the emulator.
+* [ ] **Forward To** is ordered by recent activity, has a search field, and
+      puts the user ID under a name that two rooms share. Seen on the
+      emulator.
+* [ ] **The offline bar leaves within a few seconds** of the homeserver
+      being reachable again. Seen on the emulator, about four seconds.
+* [ ] **Save on something already saved** asks "Already Saved", and Save
+      Again writes the second copy. The dialog was seen on the emulator;
+      Save Again was not pressed.
+* [ ] **Room list previews** read "You: …", "carol: …" in a room and no
+      name in a direct chat; a sticker reads "Sticker: …". Seen on the
+      emulator.
+* [ ] **Stickers are not counted** in the viewer's "2 of 5". Not seen.
+* [ ] **Old copies of sent files are swept**: nothing in `cache/outgoing`
+      older than a day after a start. Seen on the emulator with a planted
+      file.
+* [ ] **A long press on a mention pill** opens the message's menu. Seen on
+      the emulator.
+* [ ] **`@carol:example.org` typed by hand** is sent as a mention of carol
+      and drawn as her pill. Seen on the emulator, and on the event.
+* [ ] **Remove from Room closes the profile sheet.** Not seen.
+* [ ] **The account switcher** shows names and pictures. Seen on the
+      emulator.
+* [ ] **On its side**, a room's bubbles use three quarters of the width.
+      Seen on the emulator.
+* [ ] **A failed logout** says "Could not log out — the homeserver did not
+      answer". Not seen.
+* [ ] **24-hour time**: with the system set to 24-hour, the timeline and the
+      room list read 23:40 and not 11:40 PM. Seen on the emulator.
+* [ ] **A long sender name in the room's search results** is cut short and
+      the date stays on one line. Not seen since the fix.
+
+## A thread loads back to its root — 23 December 2026
+
+`doc/threads.md`, "A thread that stopped at its newest few replies". Seen on
+the emulator by the fixing session, against the throwaway Synapse, and not
+by the owner.
+
+* [ ] **A thread that got replies while it was closed is whole after a
+      restart.** Have somebody reply in a thread several times, with an
+      edit or a reaction among the replies, while the thread is not open;
+      kill the application, open it, open the thread: the root is at the
+      top and every reply is under it. Seen on the emulator for two
+      threads, of thirteen and of eleven events.
+* [ ] **A room still loads its older history as it is scrolled back**, to
+      "The conversation starts here", and a timeline opened on a message
+      loads in both directions: the same change is under all three.
+
+## A saved file carries its message's date — 23 December 2026
+
+`doc/media-saving.md`, the section of that name. **Nothing here has been seen
+on a device or an emulator**: it was built and the core's half is under test,
+and whether Android lets a file in Downloads or in a chosen folder be dated
+is exactly the part only a device can say. Use a room with pictures that are
+at least some days old. The date to look at is the one the system's Files
+application shows for the file (list view, or _Info_), and where a gallery
+puts it.
+
+* [ ] **Save from a message's menu, to Downloads.** Long press an old
+      picture ▸ Save. In Files ▸ Downloads the file is dated the day the
+      message was sent, not today.
+* [ ] **Save from the viewer.** Open an old picture, press the save glyph:
+      the same. And an old video.
+* [ ] **A selection from the Media page.** Room Details ▸ Media, long press
+      a few, save: each file has its own message's date.
+* [ ] **Save All.** The same page with nothing selected: the files are
+      spread over the dates of their messages, and a gallery that sorts by
+      date shows them among the old pictures rather than as one block of
+      today's.
+* [ ] **A chosen folder.** Settings ▸ Media ▸ Save Folder ▸ Change to a
+      folder under Pictures, then save an old picture: dated as the message
+      in Files. If it is dated today, the provider refused the descriptor
+      and `adb logcat -s MediaSaver Commune` says so (the core's lines are
+      under `Commune`, the application's under `MediaSaver`).
+* [ ] **New media saved on its own** is dated when it was sent — minutes
+      from now, so the thing to see is that it is not wrong: not in the
+      future, not 1970.
+* [ ] **A file that is not a picture** — a PDF saved from the Files page —
+      is dated as its message.
+* [ ] **Saving still works where the date cannot be set**: the file is
+      there and whole, dated today, and the toast says "Saved".
+* [ ] **Export keys** (Settings ▸ Security) still writes
+      `commune-keys.txt` to Downloads, dated today.
+* [ ] **A save of a room that an earlier build left half done** carries on
+      and finishes; its remaining files are dated today.
+
+## Tables in a message — 23 December 2026
+
+`doc/android-room-screen.md`, "Tables in a message". Built and unit-tested
+only: nobody has seen one drawn.
+
+* [ ] **A small table is a grid.** Two columns, a header row and a body
+      row: each row on its own line, the columns lined up, lines between
+      the cells, the header bold on a faint tint. Not seen.
+* [ ] **Formatting inside a cell.** Bold, inline code, a link and a mention
+      pill in cells look as they do outside a table; the link opens and the
+      pill opens the profile; a long press on either opens the message's
+      menu. Not seen.
+* [ ] **A wide table scrolls sideways inside its bubble**, the bubble no
+      wider than any other, and the timeline still scrolls up and down when
+      the finger starts on the table. Not seen.
+* [ ] **A long cell wraps** at about 220 dp instead of making one very wide
+      column. Not seen.
+* [ ] **A caption** is a line in italics above the grid. Not seen.
+* [ ] **Rows of different lengths** — what a `colspan` table arrives as —
+      are filled up with empty cells, and no text is missing. Not seen.
+* [ ] **A table in a quote, in a list item and in your own bubble** keeps
+      the quote bar or the marker, and its lines are legible on the own
+      bubble's color in both themes. Not seen.
+
+## Fixes from the third pass — 23 December 2026
+
+`~/.cache/commune-android-qa/pass3-report.md` has the findings; each fix is
+in its feature's ledger. Everything marked "seen on the emulator" was seen by
+the thread that made the change (screenshots `f3_*` in the rig's `shots/`),
+on API 36 with the stock storage provider — not by a person, and not on a
+phone.
+
+* [ ] **Back after a tap on a reply's quote** returns to where the room was
+      being read, and a second Back leaves the room. Seen on the emulator:
+      from the newest message (Announcements), from a place scrolled up
+      with the target already loaded, and with the target in a focused
+      timeline (Dev Chat) — the screen after Back was identical to the one
+      before the tap each time.
+* [ ] **Back after a pinned message was gone to** returns to where the room
+      was. Seen on the emulator.
+* [ ] **After a jump, scrolling to the newest message by hand and pressing
+      Back** leaves the room rather than scrolling up again. Not seen.
+* [ ] **A picture saved to a chosen folder under Pictures is dated as its
+      message**, from the message's menu and from the viewer. Seen on the
+      emulator (`Pictures/CommuneP3`). Not seen: a video; a folder under
+      DCIM, Movies, Music, Documents or Download; Save All into a chosen
+      folder; a real phone, where a vendor's storage provider may differ.
+* [ ] **A file that is not media saved to a folder under Pictures** is
+      saved whole and dated today. Seen on the emulator; `adb logcat -s
+      MediaSaver` has one line saying so.
+* [ ] **A folder on a card or in a cloud provider**: the file is saved, and
+      dated or not as that provider allows. Not seen — the emulator has
+      neither.
+* [ ] **A chosen folder that was deleted, or whose access was taken back in
+      the system's settings**: the file goes to Downloads and the Save
+      Folder row turns red. Not seen since the folder is written through
+      MediaStore; a folder that was only deleted is now made again by the
+      save, and that is not seen either.
+* [ ] **A save into Downloads logs no warning about the date.** Seen on the
+      emulator.
+* [ ] **Change the save folder, press Reset, Save All**: "Saved 0 files ·
+      126 already saved", and no `(1)` copies. Seen on the emulator. Not
+      seen: going back to a chosen folder after a spell on Downloads.
+* [ ] **An invitation in a new login's first minute is announced**, and the
+      ones the login found waiting are not. Seen on the emulator: two
+      invitations 17 and 31 seconds after a login were announced and two
+      older ones were not; a message in the same minute was announced.
+* [ ] **An invitation that arrives while the process is dead** is announced
+      when it starts again. Seen on the emulator.
+* [ ] **Tapping the notification of a thread reply opens the thread**, for
+      the account on screen and for another one (after its "Verify This
+      Session" page, which is kept). Seen on the emulator with the process
+      alive. Not seen: the tap starting the process.
+* [ ] **A room notification whose newest message is not a thread reply**
+      still opens the room. Not seen after this change.
+* [ ] **Settings ▸ Account Settings ▸ Back** is Settings; Account Settings
+      from the account switcher ▸ Back is the room list. The first seen on
+      the emulator, the second not.
+* [ ] **Back in the room list's search** closes the search and clears the
+      query, and a query that matches nothing reads "No results". Seen on
+      the emulator.
+* [ ] **Changing the system's 12/24-hour setting** changes the times in the
+      room list and in an open room at once. Seen on the emulator with
+      `settings put system time_12_24`, not through the system's own
+      settings page.
+* [ ] **The viewer opened from Room Details ▸ Media** names the sender by
+      display name ("Dave"). Seen on the emulator. Somebody who has left
+      the room is still named by localpart; not seen.
+* [ ] **The Save Everything and Save New Media dialogs** say "in Settings,
+      under Media". The first seen on the emulator.
+
+## The SDK at 0.21.0 — 23 December 2026
+
+The desktop sheet has the same section. Everything below was looked at on
+the emulator, over the data the previous build had written for two accounts,
+unless it says otherwise; nothing on a phone.
+
+* [ ] **The first start after the update** opens both accounts without
+      asking for anything new: room lists, an encrypted room's old messages
+      decrypted, alice's session still "Verified" with "Recovery is set up"
+      in Account Settings. Seen on the emulator. Not seen on an account of
+      real size.
+* [ ] **Date dividers are at the device's midnight.** A message of the late
+      evening and one of the next morning have a divider between them, and
+      two messages of the same local day have none — also when the second
+      is past midnight UTC. Seen on the emulator in `America/Phoenix`,
+      after it was seen wrong (`doc/sdk-unused.md`). Not seen: a zone
+      change while the application runs.
+* [ ] **The "N replies" line under a thread's root is there after the
+      application was stopped and started**, in a room whose threads were
+      never opened here, and counts a new reply at once. Seen on the
+      emulator: 11, 16, 11 in the thread test room, 16 → 17 on our own reply, → 18 on
+      bob's, and "4 replies" in an encrypted room.
+* [ ] **A thread opens and scrolls back to its root** on a cache the
+      update emptied. Seen on the emulator, the thread of sixteen.
+* [ ] **An event the SDK holds twice is drawn once**, in a room, a thread,
+      the pinned list and a focused view, and logcat has "The timeline of …
+      holds events twice, hiding the older copies". **Not seen**: five
+      restarts with polls, votes and messages arriving as the room opened
+      produced no duplicate to hide. The rule is unit-tested.
+* [ ] **A message is sent and its echo becomes the message**, with the
+      guard in the path: one copy at the end, in a plain and in an
+      encrypted room. Seen on the emulator.
+* [ ] **Retry on a message that failed** also releases the messages that
+      queued up behind it, which wait for it since this SDK. Not seen.
+* [ ] **Polls in both forms** draw, take a vote, end and list who voted,
+      in a plain and in an encrypted room. Seen on the emulator.
+* [ ] **Reactions, an edit and a removal arriving live** change the open
+      room. Seen on the emulator.
+* [ ] **Search in an encrypted room** finds a message from before the
+      update. Seen on the emulator.
+* [ ] **Notifications for both accounts** arrive with the application in
+      the background, labeled "For alice · …" and "For Bob Fischer · …".
+      Seen on the emulator.
+* [ ] **A picture sent to an encrypted room**, and the viewer opening it.
+      Seen on the emulator.
+
+## A refused reaction or edit — 23 December 2026
+
+`doc/failed-sends.md`, "What has no row is undone and reported". **Not seen**
+yet.
+
+* [ ] A reaction the server refuses goes away again with a toast, and a
+      message written after it is sent.
+* [ ] An edit too large to send goes back to the old text, and _Edit Not
+      Saved_ offers _Copy My Text_.
+* [ ] A room left stuck by a refused reaction or edit in an earlier version
+      sends its waiting messages after the update.
+* [ ] A refused message says why after "Not sent", and the line over the
+      composer says that the ones after it are waiting, in the room and in a
+      thread; _Try Again_ sends them in order.
+* [ ] With the connection cut, a message reads "Sending…" or "Waiting to
+      send…", never "Not sent", and goes out when it is back.
+* [ ] In a room where our own member may not write, the composer is replaced
+      by a line that says so, in the room and in a thread, and comes back live
+      when the permission does.
+
+## Fixes from the fourth pass — 23 December 2026
+
+None of this has been seen anywhere yet; the core's half is unit-tested where
+it can be.
+
+* [ ] **The room list shows an edited message in its new words.** Edit the
+      newest message of a room from another client: the row's second line
+      changes and its time does not. Restart: the same. No notification for
+      the edit.
+* [ ] **Removing the newest message** when the one before it was edited shows
+      that one, edited words and all. Pin something after it: no change.
+* [ ] **A poll in its stable form** (`m.poll.start`) as the newest message
+      reads "Poll: " and the question, live and after a restart.
+* [ ] **A room with unread threads keeps its badge.** In a room with unread
+      messages and unread threads, open it and go back: the badge falls to
+      the threads' number and the row stays bold. Restart: the same number.
+      Open each thread: the badge goes.
+* [ ] **A room without unread threads** loses its badge within a moment of
+      being opened, and does not get it back.
+* [ ] **Mark as Read in the row's menu** clears the badge of a room with
+      unread threads, and it stays away after a restart.
+* [ ] **A thread whose newest reply was removed** can be read: open it, and
+      the room's badge falls. No 400 in logcat. On the desktop too, where the
+      receipt can be checked on the server.
+* [ ] **Mark as read on a notification that covered a thread reply and then a
+      message of the room** leaves neither unread. The same with two threads,
+      and with Reply in place of Mark as read.
+* [ ] **A picture, a video, an audio file and a file with a formatted
+      caption** draw it bold, with links, in a room and in a thread. One
+      without a caption draws as before.
+* [ ] **Changing the time zone while a room is open**, and while it is not,
+      moves the day dividers with the times. In the ordinary case there is one
+      divider per day and the list does not jump as messages arrive.
+* [ ] **A notification follows its message.** With two unread messages in a
+      room, edit the newer from another client: the notification says the new
+      words, without a sound. Remove it: "2 new messages" or what the count
+      is. Then a new message: its words, with a sound.

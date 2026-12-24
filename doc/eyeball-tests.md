@@ -1571,3 +1571,430 @@ status pages too.
 * [ ] **The drop target still is.** Drag a file over the room: the "Drop Here
       to Send" page is still accent-tinted, with accent-coloured text, as it
       was.
+
+## Saving media — `doc/media-saving.md` — 17 December 2026
+
+Every entry here was driven once on 17 December 2026 in a headless compositor
+with its own session bus, keyring and data folders, against the local
+homeserver and a room of 801 pictures, and did what it says. That is a
+machine reading the accessibility tree and a screenshot, not a person at a
+desktop, so none of them is struck.
+
+* [ ] **Account Settings has a Media group.** General ▸ Media: a Save Folder
+      row naming the downloads folder with a Choose… button, and a "Save New
+      Media in Every Room" switch that is off.
+* [ ] **Choosing a folder sticks.** Choose…, pick a folder: the row names it,
+      and an undo button appears beside Choose… that goes back to the
+      downloads folder. Both survive a restart.
+* [ ] **Save All on the Media page.** Room details ▸ Media: a save button in
+      the header bar. It asks "Save Everything?" and names the folder; Save
+      All puts a row under the header bar with a progress bar, "N of M", a
+      pause button and a cancel button, and the files appear in the folder.
+* [ ] **The same on Files and on Audio**, each saving only its own kind.
+      Files was pressed in a later headless run and saved the room's two
+      files; Audio never was.
+* [ ] **A finished save says what it did.** "Saved 798 files · 3 could not be
+      fetched" with a Dismiss button, here and in Account Settings.
+* [ ] **A second Save All saves nothing twice.** "Saved 0 files · 798 already
+      saved", and the folder has no `name (1).png`.
+* [ ] **Pause holds and Carry On finishes.** While paused the row reads
+      "Paused · N of M", the count of files in the folder stops moving, and
+      Carry On takes it to the end.
+* [ ] **Closing the app mid-save loses nothing.** Close it (or kill it) part
+      way: at the next start the save carries on without the room being
+      opened, Account Settings ▸ Media shows it, and the folder ends with
+      every file once.
+* [ ] **Save New Media in room details.** A row under Media/Files/Audio with
+      Default, Always and Never. On Always, a picture somebody else sends
+      appears in the folder within half a minute; a file they send and a
+      picture of one's own do not.
+* [ ] **The switch for every room** does the same for every room that is on
+      Default. Driven in a later headless run.
+* [ ] **The connection dropping mid-save.** The row should read that the
+      homeserver cannot be reached and count down to the next try, then
+      carry on. Seen in the engine through the driver, never in the window.
+
+## Saving media: whose, and a selection — 17 December 2026
+
+`doc/media-saving.md`, "Whose media, and a selection".
+
+* [ ] **Save All is a button that says so**, on Media, Files and Audio, with
+      the save icon beside the words.
+* [ ] **Save All leaves one's own uploads alone.** The dialog has an unticked
+      "Also save what I sent"; left alone, nothing one sent is in the folder,
+      and ticked, it is.
+* [ ] **Select on the Media page.** Press Select: a click on a media marks it
+      with a check instead of opening it, and a second click lets go. The
+      save button reads "Save N Selected" and is greyed at none.
+* [ ] **Save N Selected saves those and only those**, shows a "Saving the
+      Selection" row, and turns the selection mode off.
+* [ ] **Leaving the selection mode lets go of everything**: no check is left
+      on any media, and a click opens the viewer again.
+
+## Animated avatars and a GIF shown twice — fix of 22 December 2026
+
+`doc/macos.md`, "One decoder, several handles". On Linux the first two of
+these used to abort the process: the headless rig did it on the first switch
+away from a room showing the avatar, and after the fix went through eighty
+switches with the avatar and two copies of one GIF still moving. That was a
+rig under the Cairo renderer, driven by a script; nobody has watched it on a
+real desktop.
+
+* [ ] **An animated avatar in a busy room.** Give an account a GIF for an
+      avatar and open a room where it has sent several messages and read the
+      last one: the app stays up while scrolling up and down for a minute,
+      and the avatar moves wherever it is drawn — beside each group of
+      messages, in the read receipts, in the member list.
+* [ ] **Leaving and coming back.** With that room open, switch to another
+      room and back several times, quickly: no crash, and the avatar picks up
+      moving rather than sitting on one frame.
+* [ ] **The same GIF twice in one timeline.** Send one animated GIF file
+      twice in a row and re-open the room so both load together: both play,
+      at the same speed as the file does in an image viewer, neither at
+      double speed nor dropping every other frame.
+* [ ] **A GIF in the timeline and in the media viewer.** Click one of them:
+      it plays in the viewer, and the one in the timeline is still playing
+      when the viewer closes.
+
+## New Room starts encrypted
+
+* [ ] **The switch is on when the dialog opens.** New Room, Private: End-to-End
+      Encryption is on before anything is clicked. Seen in the hidden rig on 22
+      December 2026; not on a real desktop.
+
+## Fixes from the desktop pass — 22 December 2026
+
+`doc/guardrails.md`, "From the desktop pass of 22 December 2026", and the
+ledgers it points to. Everything here was seen in the hidden rig, under the
+Cairo renderer and driven by a script; none of it on a real desktop.
+
+* [ ] **Switching rooms with videos on screen.** Media Previews on _Show in
+      all rooms_, a room with several videos and GIFs: switch between it and
+      other rooms as fast as the list allows, for a minute. The window never
+      stops answering. The rig went through 220 switches.
+* [ ] **Opening videos in the viewer does not add up.** Open a video in the
+      viewer and close it, ten times, with a system monitor beside it:
+      memory settles instead of climbing by a couple of hundred megabytes
+      each time, and each video plays with its controls.
+* [ ] **A video that is gone says so.** Click a video whose file the server
+      no longer has: the viewer shows an icon and _Video not Playable_ in
+      light text, not a black page.
+* [ ] **An event link opens in the application.** Click a `matrix.to` link
+      to a message of a room you are in: the room opens on that message,
+      highlighted, and no browser starts. Try one to a message in another
+      room, and one to a reply inside a thread.
+* [ ] **The message one jumps to is not under _Back to Latest_.** From a
+      search result, a pinned message and an event link: the target row sits
+      clear above the button, including when it is the last thing loaded.
+* [ ] **Text and a file into a thread that ends in a sticker.** Open a
+      thread whose newest message is a sticker, send a text and then a file:
+      both appear in the thread, and neither is refused.
+* [ ] **New Room, Space.** Choose _Space_: the heading reads _New Space_,
+      the group _Space Visibility_ and the button _Create Space_; back on
+      _Room_ all three change back.
+* [ ] **The menu of one's own message has no _Report…_**, somebody else's
+      has, and inside a thread no message offers _View Thread_ or _Reply in
+      Thread_.
+* [ ] **Backing out of Add Account.** Log in to a second account and press
+      Back on the verification page: the device is gone from the account's
+      session list as another client shows it.
+
+## Polls on the desktop — `doc/polls.md` — 22 December 2026
+
+Seen in the hidden rig, under the Cairo renderer and driven by a script;
+none of it on a real desktop.
+
+* [ ] **A poll is a poll.** A room with polls from Element: each shows an
+      icon and its question, "Choose one" or "Choose up to N", its answers
+      with a radio or check mark, a count and a bar, and "N votes" under
+      them. Nothing reads "Unsupported event", and a poll that others voted
+      in keeps its sender's avatar and name.
+* [ ] **The bars read well.** Light and dark, the bubble layout on and off,
+      a narrow window: the bar is as wide as the answer's share, the count
+      sits at the row's end, a long answer wraps without pushing the count
+      out, and hovering a row tints it like a flat button.
+* [ ] **Voting.** Click an answer: the mark and the count move at once and
+      stay. Click another in a single-choice poll: the vote moves. Click your
+      own vote: it is taken back. In a "Choose up to 2" poll a third click
+      toasts "This poll takes up to 2 answers". Element shows the same
+      counts.
+* [ ] **Voting with the keyboard.** Tab reaches each answer, Space or Enter
+      votes, and a screen reader says "radio button, Tea, your vote,
+      3 votes".
+* [ ] **A secret poll.** One made with results after the end: no counts and
+      no bars, "Results are shown when the poll ends", your own mark still
+      shows; once ended the counts appear.
+* [ ] **An ended poll.** "Final results · N votes", the winner bold, the
+      other bars paler, nothing reacts to a click, and the cursor does not
+      suggest it would.
+* [ ] **End Poll.** The menu of your own open poll has _End Poll_ in a
+      section of its own; somebody else's has it only where you moderate. It
+      asks "End Poll?" with a red button, and afterwards the entry is gone.
+* [ ] **Making one.** The composer's menu has _Poll_ above _Location_. The
+      dialog: the question has the cursor, Enter in an answer moves on and
+      adds a third, the remove buttons are disabled at two answers, _Add
+      Answer_ at twenty, _Send_ until there is a question and two answers.
+      Sent, the dialog closes and the poll is in the room. The same from
+      inside a thread puts it in the thread.
+* [ ] **Around a poll.** A reply to one quotes "Poll: " and the question, in
+      the bar while writing and in the sent message. _Copy Text_ copies the
+      question. A pinned poll reads "Poll: question" in the pinned list.
+      _Remove_ removes it. A right click on the question opens the message's
+      menu, not a Cut/Copy one.
+* [ ] **A notification for a poll** reads "Poll: " and the question.
+
+## Who voted in a poll, on the desktop — `doc/polls.md` — 23 December 2026
+
+Built and not seen anywhere, the hidden rig included.
+
+* [ ] **The votes line is a button when there are names to show.** Under a
+      disclosed poll with votes, the "3 votes" line highlights under the
+      pointer, has the tooltip _View Votes_ and takes Tab focus. Under a
+      poll with "No votes yet" and under a secret poll that is still open it
+      is a plain line: no highlight, no tooltip, no focus.
+* [ ] **The line is where it was.** It sits under the answers, lined up
+      with the answers' text or near it, not pushed out of the row; a poll
+      does not look taller or wider for it in a way that reads as wrong.
+* [ ] **The popover.** A click on the line: a popover pointing at it, a
+      heading an answer with its count ("Tea · 3 votes"), under each the
+      people who chose it with avatar and name, as in the popover of who
+      sent a reaction. An answer nobody chose has its heading and no rows.
+      With many voters it scrolls rather than growing off the window. The
+      names match what Element shows for the poll.
+* [ ] **A voter opens their profile.** A click on one: the popover closes
+      and the user's profile dialog opens.
+* [ ] **An ended poll**, and a secret one once it has ended: "Final
+      results · N votes" opens the popover with the names.
+* [ ] **Keyboard.** Tab to the line, Enter opens the popover, the rows can
+      be walked with the arrow keys, Escape closes it.
+
+## A reply's quote, a search result at the bottom, and a caption — 22 December 2026
+
+`doc/search.md`, "A jump in place has to switch off the stick to the bottom"
+and "A reply's quote goes to the message it quotes"; `doc/threads.md` for the
+caption. Seen in the hidden rig only.
+
+* [ ] **A click on a reply's quote goes to the quoted message.** One a
+      screen up: the view scrolls and the message is highlighted, with no
+      _Back to Latest_. One from months ago: the room opens around it, with
+      _Back to Latest_. Inside a thread, a quote of another reply in it:
+      highlighted, still in the thread. The pointer is a hand over the
+      quote, and a link inside the quote still opens as a link.
+* [ ] **A search result for a message that is already loaded.** With the
+      room at the bottom, search for a word from a message a few screens up
+      and click the result: the search closes on that message, highlighted —
+      not on the bottom of the room. After Esc or scrolling to the bottom,
+      new messages still keep the view at the bottom.
+* [ ] **A pinned message, the same.** With the room at the bottom, open the
+      pinned list and click one that is loaded: the view lands on it.
+* [ ] **A caption.** Attach a picture, or paste one: the preview has an
+      _Add a caption…_ entry under it; Enter sends. The message shows the
+      picture with the words under it, and Element shows them as its
+      caption with the file's own name kept. The same with a file, and
+      inside a thread. Left empty, the message is as it always was. A voice
+      message has no such entry.
+
+## A saved file carries its message's date — `doc/media-saving.md` — 23 December 2026
+
+Not seen in the application at all, hidden rig included; the core's
+`set_file_time` is under test. The date to look at is the file's
+modification time, in a file manager's list view or with `ls -l`.
+
+* [ ] **Save on a message.** Right-click an old picture ▸ Save, pick a
+      place: the file is dated the day the message was sent. The same for a
+      file and for an audio message.
+* [ ] **Save in the media viewer.** Open an old picture, Save from the
+      viewer's menu: dated as the message. Opened from Room Details ▸ Media
+      as well as from the room.
+* [ ] **Save on a row of the Files page** in Room Details: dated as the
+      message.
+* [ ] **Save All and a selection** from the Media page, into the save
+      folder: each file has its own message's date, and no `.commune-…part`
+      file is left.
+* [ ] **New media saved on its own** is dated when it was sent, not in the
+      future and not 1970.
+* [ ] **In the Flatpak**, a save through the file chooser: dated as the
+      message, or — if the portal refuses — dated now, with the file whole
+      either way.
+
+## Tables in a message — 23 December 2026
+
+`doc/android-room-screen.md`, "Tables in a message". Built and unit-tested
+only: the grid has never been drawn, not even in the hidden rig.
+
+* [ ] **A small table is a grid.** Two columns, a header row and a body
+      row: the columns line up, there is a line around every cell, and the
+      header is bold on a faint tint.
+* [ ] **Formatting inside a cell.** Bold, inline code, a link, a mention
+      pill and a list inside cells look as they do outside a table, and the
+      link and the pill can be clicked.
+* [ ] **A wide table stays inside its message.** Eight columns, or a cell
+      with a long sentence: the cells wrap, nothing is cut off at the
+      bottom of a row, and the bubble is no wider than any other. Narrow
+      the window and the table narrows with it.
+* [ ] **A caption** is a line in italics above the grid.
+* [ ] **Rows of different lengths** are filled up with empty cells, with
+      whole lines, and a table inside a cell is a smaller grid inside it.
+* [ ] **A reply to a table message** quotes one line: the caption, or the
+      first row with ` │ ` between its cells.
+* [ ] **Both layouts and both color schemes**: the lines are visible in a
+      bubble of one's own, in somebody else's, and with bubbles off.
+
+## Fixes from the second desktop pass — 23 December 2026
+
+`doc/guardrails.md` ("From the desktop pass of 23 December 2026"),
+`doc/android-room-screen.md` ("Tables in a message") and `doc/polls.md`.
+Each of these was seen in the hidden rig, on a 1100×900 window that never
+has the focus, driven by pointer clicks; none has been seen on a real
+screen, and the list above under "Tables in a message" was written for the
+grid this replaces — its "narrow the window and the table narrows with it"
+is now "…and scrolls once its columns are a dozen characters wide".
+
+* [ ] **A screen reader survives a room switch.** With Orca running, read a
+      message that has a link in it, switch rooms a few times, and read
+      again: the application is still there. The links of a message are
+      still announced or reachable.
+* [ ] **A wide table scrolls sideways.** Eight columns in a narrow window:
+      no word is broken in the middle, a scrollbar appears under the table,
+      and it moves with the scrollbar, a sideways swipe and Shift with the
+      wheel, while a plain wheel scrolls the room. Nothing below the table
+      is overlapped and no row is cut off.
+* [ ] **The table and a touchpad.** A two-finger vertical scroll that starts
+      over a wide table scrolls the room, kinetic scrolling included.
+* [ ] **A table that fits is as wide as its content**, not as wide as the
+      message, and the column with the long text is the wide one.
+* [ ] **A table inside a quote** has its own left line beside the quote's
+      bar.
+* [ ] **The message quoted above a reply** shows a table as one line — the
+      caption, or `a │ b…` — and the rest of the quoted text whole.
+* [ ] **Who voted, while it is open.** Somebody votes: the open list moves
+      them without closing, and stays scrolled where it was.
+* [ ] **Who voted, one press.** With the poll's row partly above the top of
+      the view, one press on the votes line opens the list; one press on an
+      answer votes.
+* [ ] **A voter's name** is level with the middle of the avatar, and the
+      reaction and read-receipt lists, which have a second line, look as
+      they did.
+* [ ] **A caption with Markdown** arrives formatted, and with the Markdown
+      switch off arrives as typed.
+* [ ] **After Create Room**, typing goes into the new room's composer.
+* [ ] **Names with `&` or `<`**: a shared room, a space in the space picker
+      and under "Member of" in Room Details, somebody typing, and a
+      verification request from a user so named all show the name.
+* [ ] **Bubbles on**, in a room with replies and long messages: every
+      bubble is as wide as its text and as high as it needs, a reply's
+      quote is inside its bubble, a picture's bubble is the picture's size,
+      and nothing is drawn over the row below.
+* [ ] **Two maps at once.** A room with two location messages, and the
+      media viewer opened on one of them: each shows its own place, and
+      zooming one does not move the other.
+* [ ] **An event drawn twice** has not been seen again; if it is, the log
+      has "The timeline holds events twice" and the room shows one copy.
+
+## The SDK at 0.21.0 — `doc/fork.md`, `doc/sdk-unused.md` — 23 December 2026
+
+The pin moved from August's revision to the `matrix-sdk-0.21.0` release, and
+with it the format of what is on disk. Everything below was looked at in the
+hidden rig (`testing/headless/`), on a profile the previous build had
+written, unless it says otherwise; none of it on a real profile.
+
+* [ ] **The first start after the update** opens the existing session
+      without asking for anything: the room list is there, an encrypted room
+      shows its old messages decrypted, and the device is still verified
+      with recovery set up (Account Settings ▸ Encryption). The log has
+      "Recreating the search index" once a room and nothing else new. Seen
+      in the rig, on a profile with 35 rooms. **Not seen on a profile of
+      real size, where the emptied event cache has more to fetch back.**
+* [ ] **An older build after the newer one** is not supported and was not
+      tried: `doc/fork.md`, "Moving the pins migrates the user's data one
+      way".
+* [ ] **The chip under a thread's root is there after a restart**, with the
+      homeserver's number, in a room whose threads were never opened on this
+      device, and goes up by one when a reply arrives — ours, somebody
+      else's, and one sent from another device. Seen in the rig: 11, 18 and
+      11 in the thread test room, 18 becoming 19, and "4 replies" in an encrypted
+      room. Not seen: a room with more than a hundred threads, and a
+      homeserver that has no `/threads`.
+* [ ] **Reactions** are under their messages as before, and one arriving
+      live is added. Seen in the rig.
+* [ ] **A search in an encrypted room** finds a message from before the
+      update and one from after it, and results are newest first. Seen in
+      the rig ("timeline", "update" in P2 Enc Room).
+* [ ] **A message that cannot be decrypted because it is not a valid
+      encrypted message** reads "This message cannot be decrypted, what was
+      sent is not a valid encrypted message." Not seen; nothing on the test
+      server sends one.
+* [ ] **Resetting the crypto identity**, with a password and on a
+      homeserver that uses OAuth, still asks what it asked and finishes.
+      Not seen: the test accounts' identities are not to be reset. Built
+      against the new `CrossSigningResetHandle::auth()` and nothing more.
+* [ ] **Inviting by email** and the identity-server lookups under it
+      (`doc/invite-by-email.md`) still work. Not seen; the requests are
+      built against ruma 0.18's `IdentityServiceToken` and compile.
+* [ ] **Two messages sent while the homeserver refuses the first**: since
+      this SDK the second waits for the first, and Retry or Discard on the
+      first lets it go (`doc/failed-sends.md`). Not seen.
+* [ ] **An event drawn twice** was not seen in five restarts with polls,
+      votes and messages arriving as the room opened; if it is, the log has
+      "The timeline holds events twice" and the room shows one copy.
+
+## A long paragraph in the composer — 23 December 2026
+
+`doc/guardrails.md`, "A long paragraph does not freeze the composer". The
+fix was seen in the hidden rig on 23 December 2026: 70 KB pasted in 3.9 s,
+with the test tool's own 0.7 s in it.
+
+* [ ] After a long paste the box is full of text, down to the cursor, and
+      not two lines at the top of an empty box.
+
+* [ ] Paste 70 KB with no line break: the window answers again at once.
+* [ ] Type in the middle and at the end of a 4000-character paragraph: no
+      stutter.
+* [ ] `@`, `#` and `:` completion still open, filter and insert, including a
+      name with an accent.
+* [ ] A mention between two pieces of text is still sent as a mention, and
+      is still there after leaving the room and coming back.
+
+## A refused reaction or edit — 23 December 2026
+
+`doc/failed-sends.md`, "What has no row is undone and reported". **Not seen**
+yet. In a throwaway room, raise the level for `m.reaction` or for messages
+from another client while the room is open.
+
+* [ ] A reaction the server refuses goes away again, a toast says that you do
+      not have permission to react, and a message written after it is sent.
+* [ ] An edit too large to send goes back to the old text, the toast stays
+      with _Copy Text_, and the button copies the new text.
+* [ ] A room left stuck by a refused reaction or edit in an earlier version
+      sends its waiting messages after the update.
+* [ ] A refused message shows the error icon with the reason in its tooltip,
+      and the banner "A message was not sent, and the ones after it are
+      waiting"; _Try Again_ sends them in order, _Discard_ takes the banner
+      away.
+
+## Fixes from the third desktop pass — 23 December 2026
+
+`doc/guardrails.md`, "From the third desktop pass". **None of these was seen
+in the application.**
+
+* [ ] **The Media grid in an encrypted room.** Open Room Details ▸ Media in an
+      encrypted room with many pictures among its messages, right after
+      starting the application: every row is full but the last one under each
+      heading, and stays so while scrolling down loads more.
+* [ ] **The date headings on the Media page**, "This Week" and the like, are
+      white on the black page in the light style and in the dark one.
+* [ ] **The Files page** of a room with more files than fit opens at the
+      newest file, the first time after opening Room Details. The same for
+      Audio. Scrolling down while the spinner row is there is not undone.
+* [ ] **A thread follows its newest reply.** Restart, open a thread with a
+      captioned picture and a reaction in it, several times over: no
+      scroll-to-bottom button at the bottom, and a reply sent then is on screen.
+* [ ] **A history that was scrolled up stays there** when a message arrives,
+      in a room and in a thread, even after a single notch of the wheel or a
+      short touchpad swipe.
+* [ ] **After New Direct Chat**, typing goes into the new chat's composer.
+* [ ] **Escape in the New Direct Chat search** closes the dialog, with and
+      without text in the entry.
+* [ ] **A sender's name with a screen reader**: a button for somebody who can
+      be mentioned, a disabled one for oneself, and it follows a change of the
+      room's permissions while the room is open.

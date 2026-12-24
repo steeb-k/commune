@@ -1,13 +1,16 @@
 // The media history pages under room details — the GTK history viewers:
 // Media is a grid of thumbnails, Files and Audio are lists. All three
 // walk the room backward as the user scrolls. Long-pressing enters
-// selection mode, where a save button copies the picks into the
-// device's Downloads — an Android-first addition, not in the GTK app.
+// selection mode, where a save button copies the picks into the save
+// folder, and with nothing selected the same button saves the whole
+// page's kind from the whole room as a background job — Android-first
+// additions, not in the GTK app; see doc/media-saving.md.
 package io.github.steeb_k.commune.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +31,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,16 +61,22 @@ import io.github.steeb_k.commune.CommuneState
 import io.github.steeb_k.commune.R
 import io.github.steeb_k.commune.core.FfiHistoryEvent
 import io.github.steeb_k.commune.core.FfiHistoryKind
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
-
-private val WHEN = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
 
 @Composable
 fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
     var selected by remember { mutableStateOf(setOf<String>()) }
+    var saveAllOpen by remember { mutableStateOf(false) }
+    var saveOwnToo by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val folder = state.mediaSaver.folderLabel
+    val roomId = state.openRoom?.roomId
+    val roomJobs = state.saveJobs.jobs.filter { it.roomId == roomId && it.kind == kind }
+    val noun = when (kind) {
+        FfiHistoryKind.MEDIA -> "picture and video"
+        FfiHistoryKind.FILE -> "file"
+        FfiHistoryKind.AUDIO -> "audio file"
+    }
 
     val toggle: (String) -> Unit = { eventId ->
         selected = if (eventId in selected) selected - eventId else selected + eventId
@@ -89,7 +100,19 @@ fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
                         FfiHistoryKind.AUDIO -> "Audio"
                     },
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
                 )
+                if (state.historyEvents.isNotEmpty() && roomJobs.none {
+                        it.phase != io.github.steeb_k.commune.MediaSaveJobs.Phase.DONE
+                    }
+                ) {
+                    IconButton(onClick = { saveAllOpen = true }) {
+                        Icon(
+                            painterResource(R.drawable.ic_save_symbolic),
+                            contentDescription = "Save all to $folder",
+                        )
+                    }
+                }
             } else {
                 IconButton(onClick = { selected = emptySet() }) {
                     Icon(Icons.Filled.Close, contentDescription = "Cancel selection")
@@ -102,24 +125,76 @@ fun HistoryScreen(state: CommuneState, kind: FfiHistoryKind) {
                 IconButton(onClick = {
                     val picks = state.historyEvents.filter { it.eventId in selected }
                     selected = emptySet()
-                    state.downloadHistoryEvents(picks) { saved ->
+                    state.downloadHistoryEvents(picks) { saved, failed ->
+                        val done = if (saved == 1) {
+                            "Saved 1 file to $folder"
+                        } else {
+                            "Saved $saved files to $folder"
+                        }
                         Toast.makeText(
                             context,
-                            if (saved == 1) "Saved 1 file to Downloads"
-                            else "Saved $saved files to Downloads",
-                            Toast.LENGTH_SHORT,
+                            when (failed) {
+                                0 -> done
+                                1 -> "$done. 1 file could not be saved."
+                                else -> "$done. $failed files could not be saved."
+                            },
+                            if (failed == 0) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
                         ).show()
                     }
                 }) {
                     Icon(
                         painterResource(R.drawable.ic_save_symbolic),
-                        contentDescription = "Save to Downloads",
+                        contentDescription = "Save to $folder",
                     )
                 }
             }
         }
 
+        if (saveAllOpen) {
+            AlertDialog(
+                onDismissRequest = { saveAllOpen = false },
+                title = { Text("Save Everything?") },
+                text = {
+                    Column {
+                        Text(
+                            "Every $noun other people have sent to this room is saved to " +
+                                "$folder. Anything already saved there is skipped. It runs in the " +
+                                "background and carries on if the connection drops or the " +
+                                "app is closed; its progress is here, in the notification " +
+                                "and in Settings, under Media, where it can be paused or stopped."
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .clickable { saveOwnToo = !saveOwnToo },
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = saveOwnToo,
+                                onCheckedChange = { saveOwnToo = it },
+                            )
+                            Text("Also save what I sent")
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        saveAllOpen = false
+                        state.openRoom?.let { room ->
+                            state.saveJobs.enqueue(room.roomId, roomName(room), kind, saveOwnToo)
+                        }
+                    }) { Text("Save All") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { saveAllOpen = false }) { Text("Cancel") }
+                },
+            )
+        }
+
         SaveProgressBar(state)
+        for (job in roomJobs) {
+            SaveJobRow(state.saveJobs, job, showRoom = false)
+        }
         when {
             state.historyEvents.isEmpty() && state.historyBusy ->
                 LoadingFace(modifier = Modifier.fillMaxSize())
@@ -144,8 +219,6 @@ private sealed class TimelineEntry {
     class Cell(val event: FfiHistoryEvent, val index: Int) : TimelineEntry()
 }
 
-private val MONTH = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-
 /// The media grid as a timeline: month headers spanning the row, and a
 /// draggable scrubber along the edge that names where in time you are.
 @Composable
@@ -155,7 +228,7 @@ private fun MediaGrid(state: CommuneState, selected: Set<String>, toggle: (Strin
         val flat = mutableListOf<TimelineEntry>()
         var lastMonth: String? = null
         state.historyEvents.forEachIndexed { index, event ->
-            val month = MONTH.format(Date(event.timestamp.toLong()))
+            val month = Clock.format("MMMM yyyy", event.timestamp.toLong())
             if (month != lastMonth) {
                 flat.add(TimelineEntry.Month(month))
                 lastMonth = month
@@ -307,19 +380,12 @@ private fun MediaCell(
     selected: Set<String>,
     toggle: (String) -> Unit,
 ) {
-    // A picture fetches itself; a video shows the still it carries, as the
-    // GTK media history does, and never the video.
-    val path = if (event.isVideo) {
-        state.historyThumbnails[event.eventId]
-    } else {
-        state.historyMedia[event.eventId]
-    }
+    // A cell draws a small picture: a scaled copy of an image, the still a
+    // video carries, as the GTK media history does. Neither the image
+    // itself nor the video is fetched until it is opened.
+    val path = state.historyThumbnails[event.eventId]
     LaunchedEffect(event.eventId) {
-        if (event.isVideo) {
-            state.fetchHistoryThumbnail(event.eventId)
-        } else {
-            state.fetchHistoryMedia(event.eventId)
-        }
+        state.fetchHistoryThumbnail(event.eventId, event.isVideo)
     }
     val isSelected = event.eventId in selected
 
@@ -343,15 +409,12 @@ private fun MediaCell(
                     if (selected.isNotEmpty()) {
                         toggle(event.eventId)
                     } else {
-                        state.fetchHistoryMedia(event.eventId) { mediaPath ->
-                            if (mediaPath == null) {
-                                return@fetchHistoryMedia
-                            }
-                            if (event.isVideo) {
-                                state.openViewer(mediaPath, isVideo = true)
-                            } else {
-                                state.openHistoryImage(event.eventId, mediaPath)
-                            }
+                        // The viewer opens now and shows the fetch, where
+                        // this used to fetch first and open afterwards.
+                        if (event.isVideo) {
+                            state.openHistoryPlayer(event)
+                        } else {
+                            state.openHistoryImage(event.eventId)
                         }
                     }
                 },
@@ -422,12 +485,10 @@ private fun FileRow(
                     if (selected.isNotEmpty()) {
                         toggle(event.eventId)
                     } else {
-                        state.fetchHistoryMedia(event.eventId) { mediaPath ->
-                            // ExoPlayer handles the audio; plain files are
-                            // saved through selection instead.
-                            if (event.kind == FfiHistoryKind.AUDIO) {
-                                mediaPath?.let { state.openViewer(it, isVideo = true) }
-                            }
+                        // ExoPlayer handles the audio; plain files are
+                        // saved through selection instead.
+                        if (event.kind == FfiHistoryKind.AUDIO) {
+                            state.openHistoryPlayer(event)
                         }
                     }
                 },
@@ -449,7 +510,7 @@ private fun FileRow(
             Text(event.body, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
             Text(
                 listOfNotNull(
-                    WHEN.format(Date(event.timestamp.toLong())),
+                    Clock.format("MMM d, yyyy", event.timestamp.toLong()),
                     event.size?.let { formatSize(it.toLong()) },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,

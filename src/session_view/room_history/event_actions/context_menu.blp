@@ -59,6 +59,16 @@ menu event-actions-menu {
 
   section {
     item {
+      // Translators: In this string, 'End' is a verb: this closes a poll, so
+      // that nobody can vote in it anymore.
+      label: _("_End Poll");
+      action: "event.end-poll";
+      hidden-when: "action-missing";
+    }
+  }
+
+  section {
+    item {
       label: _("_Select");
       action: "event.select";
       hidden-when: "action-missing";

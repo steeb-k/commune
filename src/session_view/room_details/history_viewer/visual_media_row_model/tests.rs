@@ -1,6 +1,9 @@
 #![allow(clippy::too_many_lines)] // We do not care if tests are too long.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gtk::{gio, glib, glib::clone, prelude::*};
 
@@ -243,6 +246,45 @@ fn the_loading_item_is_alone_on_the_last_row_of_the_last_section() {
     // Removing the loading item leaves the media alone.
     store.remove(2);
     assert_eq!(shape(&model), [(2, Some(MediaAge::ThisWeek))]);
+}
+
+#[gtk::test]
+fn small_batches_before_the_loading_item_complete_the_partial_row() {
+    let store = gio::ListStore::new::<PlaceholderObject>();
+    let model = media_row_model(&store, 5);
+    store.append(&loading());
+
+    // What the view is told must add up to what the model holds.
+    let n_items = Rc::new(Cell::new(model.n_items()));
+    model.connect_items_changed(clone!(
+        #[strong]
+        n_items,
+        move |model, _, removed, added| {
+            n_items.set(n_items.get() - removed + added);
+            assert_eq!(n_items.get(), model.n_items());
+        }
+    ));
+
+    // This gave rows of 5, 1, 3, 2, 3 and 3 media.
+    for batch in [5, 1, 3, 2, 3, 3] {
+        let items = (0..batch).map(|_| this_week()).collect::<Vec<_>>();
+        store.splice(store.n_items() - 1, 0, &items);
+    }
+
+    let widths = shape(&model)
+        .into_iter()
+        .map(|(n_items, _)| n_items)
+        .collect::<Vec<_>>();
+    assert_eq!(widths, [5, 5, 5, 2, 1]);
+
+    let presented = (0..model.n_items())
+        .filter_map(|position| model.item(position).and_downcast::<VisualMediaRow>())
+        .flat_map(|row| row.items())
+        .collect::<Vec<_>>();
+    let expected = (0..store.n_items())
+        .filter_map(|position| store.item(position))
+        .collect::<Vec<_>>();
+    assert_eq!(presented, expected);
 }
 
 #[gtk::test]

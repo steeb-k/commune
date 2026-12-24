@@ -55,7 +55,11 @@ fun SessionSetupScreen(state: CommuneState) {
         Spacer(Modifier.height(20.dp))
 
         Text(
-            if (unverified) "Verify This Session" else "Set Up Recovery",
+            when {
+                unverified -> "Verify This Session"
+                security.recovery == FfiRecoveryState.INCOMPLETE -> "Finish Recovery"
+                else -> "Set Up Recovery"
+            },
             style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center,
         )
@@ -66,12 +70,27 @@ fun SessionSetupScreen(state: CommuneState) {
                     "This account has no encryption identity yet. Setting one up lets " +
                         "your sessions trust each other and keeps your messages readable."
                 unverified && security.identity == FfiCryptoIdentityState.LAST_MAN_STANDING ->
-                    "This is your only session, so there is nothing to compare against. " +
-                        "Enter your recovery key to unlock your encrypted messages."
+                    // "No other verified session" is all this state says:
+                    // the account may have a dozen sessions signed in, none
+                    // of them verified, and it used to be told that this
+                    // was its only one.
+                    if (security.recovery == FfiRecoveryState.DISABLED) {
+                        "None of your other sessions is verified, so there is nothing to " +
+                            "compare against, and no recovery key has been set up for " +
+                            "this account. Encrypted messages from before this session " +
+                            "stay unreadable here."
+                    } else {
+                        "None of your other sessions is verified, so there is nothing to " +
+                            "compare against. Enter your recovery key to unlock your " +
+                            "encrypted messages."
+                    }
                 unverified ->
                     "Until this session is verified, your encrypted messages stay " +
                         "unreadable here. Verify against another session, or enter your " +
                         "recovery key."
+                security.recovery == FfiRecoveryState.INCOMPLETE ->
+                    "Recovery is set up for this account, but this session is missing " +
+                        "part of it. Enter your recovery key to finish."
                 else ->
                     "Recovery keeps your encrypted messages reachable if you lose this " +
                         "device. Without it, a lost session means lost history."
@@ -89,6 +108,21 @@ fun SessionSetupScreen(state: CommuneState) {
                 label = { Text("Recovery Key") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+                // A key is not prose: nothing is capitalized or corrected,
+                // and the keyboard's own button submits it.
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onDone = {
+                        if (recoveryKey.isNotBlank() && !state.setupBusy && !state.recoveryBusy) {
+                            state.submitRecoveryKey(recoveryKey)
+                        }
+                    },
+                ),
             )
             Spacer(Modifier.height(12.dp))
             Button(
@@ -134,7 +168,20 @@ fun SessionSetupScreen(state: CommuneState) {
                         ) { Text("Use Recovery Key") }
                     }
                 }
+                // No key was ever made, so there is none to enter: only
+                // "Not Now" below is left.
+                unverified && security.recovery == FfiRecoveryState.DISABLED -> {}
                 unverified -> {
+                    Button(
+                        onClick = { showKeyEntry = true },
+                        modifier = Modifier.widthIn(min = 260.dp),
+                    ) { Text("Enter Recovery Key") }
+                }
+                // Recovery that exists and is only incomplete here is
+                // finished with its key. Offering "Set Up Recovery" for
+                // it would make a new key and retire the one the person
+                // already has.
+                security.recovery == FfiRecoveryState.INCOMPLETE -> {
                     Button(
                         onClick = { showKeyEntry = true },
                         modifier = Modifier.widthIn(min = 260.dp),
@@ -198,13 +245,17 @@ fun RecoveryKeyScreen(state: CommuneState, key: String) {
             )
         }
         Spacer(Modifier.height(16.dp))
-        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        // The button says what it did: a copy is otherwise silent before
+        // Android 13, and "did that work?" is the wrong thing to be
+        // wondering about the one key that cannot be shown again.
+        var copied by remember { mutableStateOf(false) }
         OutlinedButton(
             onClick = {
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(key))
+                state.copyRecoveryKey(key)
+                copied = true
             },
             modifier = Modifier.widthIn(min = 260.dp),
-        ) { Text("Copy Key") }
+        ) { Text(if (copied) "Copied" else "Copy Key") }
         Spacer(Modifier.height(12.dp))
         Button(
             onClick = { state.dismissRecoveryKey() },

@@ -1,6 +1,6 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
-use gtk::glib;
+use gtk::{glib, glib::clone};
 use matrix_sdk::{
     Error,
     ruma::{
@@ -24,7 +24,7 @@ use crate::{
     components::{LoadingButton, SubstringEntryRow, ToastableDialog},
     prelude::*,
     session::Session,
-    spawn_tokio, toast,
+    spawn, spawn_tokio, toast,
     utils::TemplateCallbacks,
 };
 
@@ -48,6 +48,8 @@ mod imp {
         content: TemplateChild<gtk::Box>,
         #[template_child]
         kind_space: TemplateChild<gtk::CheckButton>,
+        #[template_child]
+        visibility_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         visibility_private_row: TemplateChild<adw::ActionRow>,
         #[template_child]
@@ -187,6 +189,11 @@ mod imp {
                 gettext("_Create Room")
             });
 
+            self.visibility_group.set_title(&if is_space {
+                gettext("Space Visibility")
+            } else {
+                gettext("Room Visibility")
+            });
             self.visibility_private_row.set_subtitle(&if is_space {
                 gettext("Only invited people can join this space")
             } else {
@@ -287,7 +294,24 @@ mod imp {
                             .get_wait(matrix_room.room_id(), None)
                             .await
                     {
-                        window.session_view().select_room(room);
+                        let session_view = window.session_view();
+                        session_view.select_room(room);
+
+                        // Closing gives the focus back to what had it when
+                        // the dialog opened, which is the button of the
+                        // menu it was opened from: what is typed next would
+                        // open that menu rather than go to the new room.
+                        obj.connect_closed(clone!(
+                            #[weak]
+                            session_view,
+                            move |_| {
+                                glib::idle_add_local_once(move || {
+                                    spawn!(async move {
+                                        session_view.focus_content().await;
+                                    });
+                                });
+                            }
+                        ));
                     }
 
                     obj.close();

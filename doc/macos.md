@@ -791,6 +791,31 @@ subprocess, without the process boundary. The thread exits when the last `Image`
 It reads one frame ahead when it starts, because a GIF container has no cheap frame count and a
 single-frame GIF has to be reported as a still image rather than a one-frame animation.
 
+**One decoder, several handles — fix of 22 December 2026, both backends.** `Loader` and `Image` are
+defined in `decoder/mod.rs` now, around the backend's own; `Frame`, `FrameRequest` and `Error` are
+still the backend's. The reason is a crash on Linux. An `Image` is a handle that is cloned — the
+image queue answers everybody who asked for the same image while it was loading with a clone of one
+result, so the same GIF twice in a timeline can be two `AnimatedImagePaintable`s over one decoder —
+and a paintable that was paused and resumed while a frame request was in flight sent a second one.
+That second case is what an animated avatar does when the rows of a timeline are bound and unbound
+or the room is left and come back to, and it is the one that was caught: glycin's `GlyImage` holds
+a lock for the length of a frame request and panics on any second use ("Image may not be used from
+two threads at the same time", whatever thread it comes from — `gly_image_get_width` included),
+inside a C function that cannot unwind, so the process aborted. The `image` backend did not crash;
+it queued the requests, and two paintables over one decoder each got every other frame.
+
+`decoder/sequence.rs` is the one way to a decoder's frames. It lets one request through at a time,
+and it keeps the newest frame: a handle that asks for its next frame when another handle has
+already moved the decoder on is given that frame instead of a fresh one. So clones of one image
+play the same animation in step, at its own speed, and a paused one resumes where the others are.
+The dimensions are read once at load, so nothing asks glycin for them later. The paintable also
+keeps a flag for a request in flight, so pausing and resuming no longer skips a frame.
+
+What this does not cover: a frame request whose future is dropped half way. glycin goes on holding
+its lock until the cancellation lands, and the next request would find it held. Nothing drops one
+today — the paintable's request runs to completion, and the queue only aborts a load whose `Image`
+nobody has yet.
+
 **Formats not supported on macOS: HEIC, AVIF and JXL.** They surface in the UI as "Image
 format not supported". BMP, GIF, ICO, JPEG, PNG, APNG, TIFF and WebP all work, animated where the
 format allows. SVG came off this list with the Windows port: anything the `image` crate does not

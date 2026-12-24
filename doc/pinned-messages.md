@@ -149,9 +149,63 @@ messages" would sometimes be a lie.
    `PinnedEventsRoom` trait that no longer exists — if the pin moves backwards,
    this is where it breaks.
 
+## On Android
+
+`ui/PinnedScreen.kt`. Second round of 22 December 2026, compiled and not yet
+seen: a tap on a pinned message goes to it in the room
+(`CommuneState.jumpToEvent()`, see `doc/android-room-screen.md`, "Going to a
+message"), and a long press opens the action sheet in its `Pinned` form —
+Copy Text, Forward, Save, Unpin, Copy Message Link, Show in Room,
+Properties, Report, Remove. It used to arm a sheet the screen never drew,
+which then opened over the room on the way back.
+
+The sheet has the reactions too since the third round of the same day, and
+this part was seen on the emulator: `toggle_reaction()` goes through the
+pinned timeline when that is the one holding the event, which for a message
+pinned long ago it is. A reaction from the grid, one from _More Reactions_
+and taking one back by its chip all worked on a message from 2025 that the
+room's timeline had not loaded.
+
+A pinned message is usually old, and both things that are done with one
+used to depend on the room's live timeline having loaded it. Going to it now
+opens a timeline focused on it when the room's has not. A picture, a video
+or a file in the list is fetched through the pinned timeline itself, which
+`set_pinned_listener()` keeps for as long as the list is open
+(`open_pinned`) — it used to be looked up by its unique ID in the room's
+timeline, where that ID is some other message. _Properties_ reads the pinned
+timeline's item. `doc/android-room-screen.md`, "An item belongs to its
+timeline".
+
+_Pin_ and _Unpin_ are offered only where `message_permissions()` says our
+member may send `m.room.pinned_events`. They were offered to everybody.
+
+**An edited message is shown as edited** — since 23 December 2026. The SDK
+loads a pinned event with its edits once, stores the result, and afterwards
+learns of an edit only from a sync that happens while it is running. An edit
+that arrived in a sync it was not there for, or that the room's own timeline
+paginated back to, never reached the pinned list, which showed the words the
+message was first sent with beside a timeline showing the edit.
+`push_pinned_items()` in the facade asks the homeserver once for the
+replacements of every pinned text message that does not already read as
+edited (`latest_edit_of()`: the newest `m.replace` by the message's own
+sender) and lays the answer over the item: body, rich blocks and the
+"(edited)" flag. Text, notices and emotes only; a caption edited on a
+picture is not covered. This is the facade's and the desktop does not have
+it — whether the desktop's pinned list shows the same stale text has not
+been looked at. Seen on the emulator in Dev Chat (`f_011_pinned` before,
+`f_013_pinned_edit` after).
+
 ## Not done
 
 * **No preview of the pinned message in the timeline row.** See above.
+* **A pinned row is the message's plain body, on the desktop.** Three lines
+  of `body` in a label, for every message: no bold, no link, no pill, and so
+  no table either — a pinned message that is a caption, a table and a quoted
+  table reads as whatever its sender's client put in `body`. Raised by the
+  desktop pass of 23 December 2026 for the table and left, because drawing
+  the table there would mean drawing every pinned message from its HTML,
+  which the row has never done; the row is a way to the message, and a click
+  on it shows the table. The Android pinned list does draw the rich blocks.
 * **No reordering.** The spec gives the list an order and the client writes it
   in the order the SDK hands back — appending on pin, removing in place on
   unpin. Nothing drags.

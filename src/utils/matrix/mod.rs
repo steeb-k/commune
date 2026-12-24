@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use commune_core::session::{MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, PollError};
 use gettextrs::gettext;
 use gtk::{glib, prelude::*};
 use ruma::{
@@ -34,6 +35,7 @@ pub(crate) use commune_core::matrix::{
 pub(crate) use self::media_message::*;
 use crate::{
     components::{AvatarImageSafetySetting, Pill},
+    gettext_f, ngettext_f,
     prelude::*,
     session::Room,
 };
@@ -46,6 +48,34 @@ impl UserFacingError for ClientSetupError {
             Self::NoSessionId => gettext("Could not generate unique session ID"),
             Self::NoSessionTokens => gettext("Could not access the session tokens"),
         }
+    }
+}
+
+/// Handle the activation of the link with the given URI in a label of the
+/// given widget, to be connected to `GtkLabel::activate-link`.
+///
+/// A link to a user or to a room inside a message is drawn as a pill, and a
+/// pill opens in the application. A link to an event has no pill, and so do
+/// the links to users and rooms that could not be made into one; left to
+/// `GtkLabel` those go to the system's browser, to a page of `matrix.to` that
+/// offers to open a Matrix client. So any link that is a Matrix URI is handed
+/// to `session.show-matrix-uri`: an event opens its room and goes to the
+/// event, as a search result does.
+///
+/// Anything else, and a Matrix URI where there is no session to show it, is
+/// left to the default handler.
+pub(crate) fn activate_matrix_link(widget: &impl IsA<gtk::Widget>, uri: &str) -> glib::Propagation {
+    let Ok(uri) = MatrixIdUri::parse(uri) else {
+        return glib::Propagation::Proceed;
+    };
+
+    if widget
+        .activate_action("session.show-matrix-uri", Some(&uri.as_variant()))
+        .is_ok()
+    {
+        glib::Propagation::Stop
+    } else {
+        glib::Propagation::Proceed
     }
 }
 
@@ -186,4 +216,66 @@ pub(crate) fn seconds_since_unix_epoch_to_date(secs: i64) -> glib::DateTime {
     glib::DateTime::from_unix_utc(secs)
         .and_then(|date| date.to_local())
         .expect("constructing GDateTime from timestamp should work")
+}
+
+/// The line that stands for a poll where the poll itself is not drawn: a
+/// reply's quote, the list of pinned messages, a notification.
+///
+/// The question is not always known there: of a stable poll that is quoted,
+/// the SDK keeps nothing but its type.
+pub(crate) fn poll_summary(question: Option<&str>) -> String {
+    let Some(question) = question else {
+        // Translators: This stands for a poll whose question is not known
+        // where it is mentioned.
+        return gettext("Poll");
+    };
+
+    gettext_f(
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name. This stands for a poll where only one line of
+        // it can be shown.
+        "Poll: {question}",
+        &[("question", question)],
+    )
+}
+
+/// The sentence to show for the given error of a poll.
+///
+/// The core has the same sentences in English in `PollError`'s
+/// `to_user_facing()`, for an embedder without a catalog.
+pub(crate) fn poll_error_message(error: &PollError) -> String {
+    let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+
+    match error {
+        PollError::NotAPoll => gettext("This is not a poll"),
+        PollError::Ended => gettext("The poll has ended"),
+        PollError::NotAllowed => gettext("Only the poll’s author or a moderator can end it"),
+        PollError::UnknownAnswer => gettext("The poll has no such answer"),
+        PollError::TooManySelections { max } => ngettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
+            "This poll takes one answer",
+            "This poll takes up to {n} answers",
+            count(*max),
+            &[("n", &max.to_string())],
+        ),
+        PollError::NoQuestion => gettext("A poll needs a question"),
+        PollError::TooFewAnswers => ngettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
+            "A poll needs at least {n} answer",
+            "A poll needs at least {n} answers",
+            count(MIN_POLL_ANSWERS as u64),
+            &[("n", &MIN_POLL_ANSWERS.to_string())],
+        ),
+        PollError::TooManyAnswers => ngettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
+            "A poll has at most {n} answer",
+            "A poll has at most {n} answers",
+            count(MAX_POLL_ANSWERS as u64),
+            &[("n", &MAX_POLL_ANSWERS.to_string())],
+        ),
+        PollError::Timeline(_) => gettext("Could not send to the poll"),
+    }
 }

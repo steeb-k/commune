@@ -68,6 +68,7 @@ src/components/image_pack_editor/mod.rs
 src/components/media/audio_player/mod.rs
 src/components/media/content_viewer.rs
 src/components/media/location_viewer.rs
+src/components/media_save_jobs.rs
 src/components/offline_banner.rs
 src/components/pill/at_room.rs
 src/components/power_level_selection/popover.blp
@@ -148,6 +149,7 @@ src/session_view/invite_request.blp
 src/session_view/invite_request.rs
 src/session_view/media_viewer.blp
 src/session_view/media_viewer.rs
+src/session_view/mod.rs
 src/session_view/room_details/addresses_subpage/completion_popover.blp
 src/session_view/room_details/addresses_subpage/mod.blp
 src/session_view/room_details/addresses_subpage/mod.rs
@@ -204,8 +206,11 @@ src/session_view/room_history/message_row/file.rs
 src/session_view/room_history/message_row/location.blp
 src/session_view/room_history/message_row/location.rs
 src/session_view/room_history/message_row/message_state_stack.blp
+src/session_view/room_history/message_row/message_state_stack.rs
 src/session_view/room_history/message_row/mod.blp
 src/session_view/room_history/message_row/mod.rs
+src/session_view/room_history/message_row/poll.blp
+src/session_view/room_history/message_row/poll.rs
 src/session_view/room_history/message_row/reaction/mod.rs
 src/session_view/room_history/message_row/reaction_list.blp
 src/session_view/room_history/message_row/reply.blp
@@ -218,6 +223,8 @@ src/session_view/room_history/message_toolbar/attachment_dialog.rs
 src/session_view/room_history/message_toolbar/completion/completion_popover.rs
 src/session_view/room_history/message_toolbar/mod.blp
 src/session_view/room_history/message_toolbar/mod.rs
+src/session_view/room_history/message_toolbar/poll_dialog.blp
+src/session_view/room_history/message_toolbar/poll_dialog.rs
 src/session_view/room_history/message_toolbar/sticker_picker/gif_page.blp
 src/session_view/room_history/message_toolbar/sticker_picker/mod.blp
 src/session_view/room_history/message_toolbar/sticker_picker/pack_image_button.rs

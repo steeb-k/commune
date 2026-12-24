@@ -269,6 +269,10 @@ mod imp {
         /// by the active server notice.
         #[property(get)]
         server_notice_admin_contact: RefCell<Option<String>>,
+        /// Whether a message that failed to send is holding back the ones
+        /// queued after it.
+        #[property(get)]
+        is_send_queue_blocked: Cell<bool>,
         /// The number of events pinned in this room.
         #[property(get)]
         pinned_count: Cell<u32>,
@@ -373,6 +377,14 @@ mod imp {
             let core = self.core();
 
             let handle = ObjectWatcher::new(&*obj)
+                .follow(
+                    core.subscribe_is_send_queue_blocked(),
+                    |obj: &R, is_blocked| {
+                        if obj.imp().is_send_queue_blocked.replace(is_blocked) != is_blocked {
+                            obj.notify_is_send_queue_blocked();
+                        }
+                    },
+                )
                 .follow(core.subscribe_name(), |obj: &R, name| {
                     obj.imp().set_name(name);
                 })
@@ -478,6 +490,7 @@ mod imp {
 
             // What the core already knows, after subscribing so that nothing
             // between the two is lost.
+            self.is_send_queue_blocked.set(core.is_send_queue_blocked());
             self.set_name(core.name());
             self.set_display_name_from_core(&core.display_name());
             self.set_has_avatar(core.has_avatar());

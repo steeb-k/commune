@@ -16,6 +16,10 @@
     second one because two FileProviders in one manifest each need their own
     subclass, and the authority keeps the name "updates" because Updates.kt
     and doc/updates.md both name it; it is only a name.
+
+    And `shared/`, where MediaFiles.kt puts a fetched media file under its
+    own name to be opened by another application or sent through the share
+    sheet, with a one-shot read grant. The media cache itself is not exposed.
 -->
 <paths>
     <cache-path
@@ -24,4 +28,7 @@
     <cache-path
         name="camera"
         path="outgoing/camera/" />
+    <cache-path
+        name="shared"
+        path="shared/" />
 </paths>

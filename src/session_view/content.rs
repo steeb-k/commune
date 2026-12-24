@@ -72,7 +72,7 @@ mod imp {
     #[properties(wrapper_type = super::Content)]
     pub struct Content {
         #[template_child]
-        stack: TemplateChild<gtk::Stack>,
+        pub(super) stack: TemplateChild<gtk::Stack>,
         #[template_child]
         pub(super) room_history: TemplateChild<RoomHistory>,
         #[template_child]
@@ -322,6 +322,24 @@ glib::wrapper! {
 impl Content {
     pub fn new(session: &Session) -> Self {
         glib::Object::builder().property("session", session).build()
+    }
+
+    /// Put the keyboard focus in the composer, if a room is shown and its
+    /// composer can take it.
+    pub(crate) fn focus_composer(&self) -> bool {
+        let imp = self.imp();
+
+        imp.stack
+            .visible_child()
+            .is_some_and(|page| page == *imp.room_history.upcast_ref::<gtk::Widget>())
+            && imp.room_history.focus_composer()
+    }
+
+    /// Put the keyboard focus in the page that is shown.
+    pub(crate) fn focus_page(&self) {
+        if let Some(page) = self.imp().stack.visible_child() {
+            page.grab_focus();
+        }
     }
 
     /// Handle a paste action.

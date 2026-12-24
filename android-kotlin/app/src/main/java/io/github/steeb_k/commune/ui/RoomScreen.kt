@@ -5,6 +5,7 @@
 package io.github.steeb_k.commune.ui
 
 import androidx.compose.foundation.background
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Place
@@ -50,6 +52,27 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Poll
+import androidx.compose.material.icons.automirrored.outlined.Forward
+import androidx.compose.material.icons.automirrored.outlined.Shortcut
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.outlined.GppBad
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.automirrored.outlined.Chat
@@ -76,6 +99,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -91,12 +115,20 @@ import io.github.steeb_k.commune.core.FfiRoom
 import io.github.steeb_k.commune.core.FfiRoomCategory
 import io.github.steeb_k.commune.core.FfiStateChange
 import io.github.steeb_k.commune.core.FfiTimelineItem
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
-private val TIME = SimpleDateFormat("HH:mm", Locale.getDefault())
-private val DATE = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault())
+/// Whether the given time, in milliseconds since the epoch, falls in the
+/// year it is now. A date in another year is written with its year.
+internal fun isThisYear(millis: Long): Boolean {
+    val then = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+    return then.get(java.util.Calendar.YEAR) ==
+        java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+}
+
+/// The words of a date divider: the weekday and the day, and the year when
+/// it is not this one — the GTK divider's rule.
+internal fun dayLabel(millis: Long): String =
+    Clock.format(if (isThisYear(millis)) "EEEE, MMMM d" else "EEEE, MMMM d, yyyy", millis)
 
 @Composable
 fun RoomScreen(state: CommuneState, room: FfiRoom) {
@@ -110,9 +142,37 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
         if (state.selectMode) {
             SelectionBar(state)
         } else {
-            RoomHeader(state, room, onBack = { state.closeRoom() })
+            RoomHeader(
+                state,
+                room,
+                onBack = { state.roomBack() },
+            )
+            OfflineBanner(state)
         }
-        if (state.timelineLoading && state.timeline.isEmpty()) {
+        if (state.focusedEventId != null) {
+            // A message was gone to that the room's own timeline had not
+            // loaded: the history around it, in a timeline of its own. It
+            // loads further both ways as it is scrolled, and receives
+            // nothing new — "Jump to latest" is the way back to the room.
+            androidx.compose.runtime.key(state.focusScroll) {
+                Timeline(
+                    state,
+                    room,
+                    items = state.focusItems,
+                    modifier = Modifier.weight(1f),
+                    onOpenThread = { state.openThread(it) },
+                    onSwipeReply = { state.startReply(it) },
+                    focused = true,
+                    loadingOlder = state.paginatingFocusOlder,
+                    canLoadOlder = !state.focusOlderExhausted,
+                    onLoadOlder = { state.paginateFocus(newer = false) },
+                    loadingNewer = state.paginatingFocusNewer,
+                    canLoadNewer = !state.focusNewerExhausted,
+                    onLoadNewer = { state.paginateFocus(newer = true) },
+                    onJumpToLatest = { state.jumpToLatest() },
+                )
+            }
+        } else if (state.timelineLoading && state.timeline.isEmpty()) {
             LoadingFace(modifier = Modifier.weight(1f))
         } else {
             Timeline(
@@ -126,15 +186,46 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
                 // composer and the pinned list have no use for it.
                 onSwipeReply = { state.startReply(it) },
                 live = true,
+                loadingOlder = state.paginatingOlder,
+                canLoadOlder = !state.olderExhausted,
+                onLoadOlder = { state.paginateOlder() },
             )
         }
         TypingLine(state.typingUsers)
+        if (state.jumpSeeking) {
+            // Going to a message that is not among what is loaded: the
+            // history around it is being fetched.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.size(12.dp))
+                Text(
+                    "Looking for the message…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.TextButton(onClick = { state.cancelJump() }) {
+                    Text("Cancel")
+                }
+            }
+        }
         if (room.category == FfiRoomCategory.INVITED) {
             InviteBanner(state)
         } else {
             SaveProgressBar(state)
-            ComposerActionBar(state)
-            if (state.recordingVoice) {
+            SendsBlockedBar(state)
+            if (state.canSendMessages) ComposerActionBar(state)
+            if (!state.canSendMessages) {
+                NoSendPermission()
+            } else if (state.recordingVoice) {
                 RecordingBar(state)
             } else {
                 Composer(
@@ -142,16 +233,20 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
                     onTyping = { state.setTyping(it) },
                     onAttach = state.pickAttachment,
                     onTakePhoto = state.takePhoto,
+                    onPickMedia = state.pickVisualMedia,
+                    onRecordVideo = state.recordVideo,
                     onGif = { state.openGifPicker() },
                     onVoice = { state.startVoiceRecording() },
                     onLocation = { state.shareLocation() },
+                    onPoll = { state.openPollComposer() },
                     members = state.composerMembers,
                     emoticons = state.composerEmoticons,
                     loadDraft = { state.app.loadDraft(room.roomId) },
                     saveDraft = { text -> state.app.saveDraft(room.roomId, text) },
-                    editBody = state.editing?.body,
+                    editBody = state.editText,
                     prefill = state.pendingComposerText,
                     onPrefillTaken = { state.takeComposerText() },
+                    focusRequest = (state.replyingTo ?: state.editing)?.uniqueId,
                 )
             }
         }
@@ -160,74 +255,255 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
     EventActionSheet(state)
     ReactionChooserSheet(state)
     EventSourceDialog(state)
-    AttachmentPreviewDialog(state)
+    AttachmentPreviewPage(state)
     LocationPreviewDialog(state)
+    PollCreatePage(state)
     if (state.gifPickerOpen) {
         GifPickerSheet(state)
     }
 }
 
-/// The picked file, shown before anything is sent — the GTK attachment
-/// dialog: a preview for pictures, the name and size for the rest.
+/// Everything picked, shown before anything is sent: each file with a way
+/// to take it back out, one caption, and Send. A page over the whole
+/// window rather than a small dialog, since it has pictures to show.
 @Composable
-private fun AttachmentPreviewDialog(state: CommuneState) {
-    val pending = state.pendingAttachment ?: return
-    val remaining = state.remainingAttachments
+internal fun AttachmentPreviewPage(state: CommuneState) {
+    val pending = state.pendingAttachments
+    if (pending.isEmpty()) return
+    var caption by remember { mutableStateOf("") }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { state.cancelPendingAttachment() },
-        title = {
-            Text(if (remaining > 0) "Send File? (${remaining + 1} picked)" else "Send File?")
-        },
-        text = {
-            Column {
-                if (pending.mime.startsWith("image/")) {
-                    MediaImage(
-                        pending.path,
-                        contentDescription = pending.name,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp),
-                        targetSizePx = 720,
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { state.cancelPendingAttachments() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            // The page pads itself for the bars and the keyboard. With the
+            // window fitting them too the keyboard was taken off the
+            // height three times over — by the window, by the safe
+            // drawing insets and by `imePadding` — and the page was
+            // blank for as long as a caption was being typed.
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        androidx.compose.material3.Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(WindowInsets.safeDrawing.asPaddingValues()),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { state.cancelPendingAttachments() }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cancel")
+                    }
+                    Text(
+                        if (pending.size == 1) "Send 1 File" else "Send ${pending.size} Files",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.height(8.dp))
                 }
-                Text(pending.name, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    android.text.format.Formatter
-                        .formatFileSize(androidx.compose.ui.platform.LocalContext.current,
-                            pending.size),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 16.dp,
+                        vertical = 8.dp,
+                    ),
+                ) {
+                    items(pending.size, key = { pending[it].path }) { index ->
+                        val file = pending[index]
+                        Box(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                if (file.mime.startsWith("image/")) {
+                                    MediaImage(
+                                        file.path,
+                                        contentDescription = file.name,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 320.dp),
+                                        targetSizePx = 720,
+                                    )
+                                } else if (file.mime.startsWith("video/")) {
+                                    VideoFrame(file.path)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(
+                                        start = 12.dp,
+                                        end = 48.dp,
+                                        top = 8.dp,
+                                        bottom = 8.dp,
+                                    ),
+                                ) {
+                                    Icon(
+                                        when {
+                                            file.mime.startsWith("image/") ->
+                                                Icons.Outlined.PhotoLibrary
+                                            file.mime.startsWith("video/") ->
+                                                Icons.Outlined.Videocam
+                                            else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(Modifier.size(8.dp))
+                                    Column {
+                                        Text(
+                                            file.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow =
+                                                androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            android.text.format.Formatter
+                                                .formatFileSize(context, file.size),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { state.removePendingAttachment(file.path) },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                    ),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Remove ${file.name}",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    OutlinedTextField(
+                        value = caption,
+                        onValueChange = { caption = it },
+                        placeholder = {
+                            Text(
+                                if (pending.size > 1) {
+                                    "Caption for the first file (optional)"
+                                } else {
+                                    "Caption (optional)"
+                                }
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 4,
+                        shape = RoundedCornerShape(24.dp),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            capitalization =
+                                androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+                        ),
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IconButton(onClick = { state.confirmPendingAttachments(caption) }) {
+                            Icon(
+                                androidx.compose.ui.res.painterResource(
+                                    io.github.steeb_k.commune.R.drawable.ic_send_symbolic
+                                ),
+                                contentDescription = "Send",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The first frame of a video that is about to be sent.
+@Composable
+private fun VideoFrame(path: String) {
+    val frame by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, path) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(path)
+                retriever.getScaledFrameAtTime(
+                    0,
+                    android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    720,
+                    720,
                 )
-            }
-        },
-        confirmButton = {
-            Row {
-                // With more behind this one, the GTK dialog offers to send
-                // them all rather than ask about each.
-                if (remaining > 0) {
-                    androidx.compose.material3.TextButton(
-                        onClick = { state.confirmPendingAttachment(all = true) },
-                    ) { Text("Send All (${remaining + 1})") }
+            } catch (_: Exception) {
+                null
+            } finally {
+                try {
+                    retriever.release()
+                } catch (_: Exception) {
                 }
-                androidx.compose.material3.TextButton(
-                    onClick = { state.confirmPendingAttachment() },
-                ) { Text("Send") }
             }
-        },
-        dismissButton = {
-            androidx.compose.material3.TextButton(
-                onClick = { state.cancelPendingAttachment() },
-            ) { Text("Cancel") }
-        },
-    )
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 120.dp, max = 320.dp)
+            .background(androidx.compose.ui.graphics.Color(0xFF202020)),
+        contentAlignment = Alignment.Center,
+    ) {
+        frame?.let {
+            Image(
+                it.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            )
+        }
+        Icon(
+            Icons.Filled.PlayArrow,
+            contentDescription = null,
+            tint = androidx.compose.ui.graphics.Color.White,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f))
+                .padding(8.dp),
+        )
+    }
 }
 
 /// Your location before it goes anywhere: the fix as it converges, sent
 /// only on confirmation — the GTK location dialog.
 @Composable
-private fun LocationPreviewDialog(state: CommuneState) {
+internal fun LocationPreviewDialog(state: CommuneState) {
     val pending = state.pendingLocation ?: return
 
     androidx.compose.material3.AlertDialog(
@@ -237,7 +513,19 @@ private fun LocationPreviewDialog(state: CommuneState) {
             if (pending.isBlank()) {
                 Text("Finding your location…")
             } else {
-                Text(pending, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                // The place as it will be seen in the room, and its
+                // coordinates as a person reads them: the dialog used to
+                // show the raw `geo:` URI and nothing else, which says
+                // where to nobody.
+                Column {
+                    LocationMap(pending)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        describeGeoUri(pending) ?: pending,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
@@ -320,80 +608,222 @@ internal fun ComposerActionBar(state: CommuneState) {
     }
 }
 
-/// The long-press action sheet: quick reactions, then the event actions.
+/// Which list the action sheet was opened from. The room offers
+/// everything; a thread has no reply, no thread of its own and no
+/// selection; the pinned list is for reading, and offers what can be done
+/// to a message without a composer, and the way to it in the room.
+internal enum class SheetPlace { Room, Thread, Pinned }
+
+/// The long-press action sheet: quick reactions, then the event actions,
+/// the ones reached for most first and the destructive one last.
+///
+/// What is offered is what will work. Removing somebody else's message
+/// and pinning ask the room's power levels (`CommuneState.messagePermissions`),
+/// reporting is for other people's messages, and Copy Text needs text: a
+/// picture's body is its file name, which nobody means to copy.
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun EventActionSheet(state: CommuneState) {
-    val event = state.actionSheetEvent ?: return
+internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlace.Room) {
+    val pressed = state.actionSheetEvent ?: return
+    // The sheet follows the message: a reaction or a pin made from another
+    // device while it is open shows.
+    val event = state.currentEvent(pressed)
     val clipboard = LocalClipboardManager.current
+    val media = event.kind as? FfiEventKind.Media
+    val poll = (event.kind as? FfiEventKind.Poll)?.poll
+    // A poll is content like any other: it takes reactions, replies, a
+    // thread, a pin and a forward — which sends the poll again, unanswered.
+    val isContent = event.kind is FfiEventKind.Text || media != null ||
+        event.kind is FfiEventKind.Location || poll != null
+    val sent = event.eventId != null
+    val failed = event.sendState == io.github.steeb_k.commune.core.FfiSendState.RECOVERABLE_ERROR ||
+        event.sendState == io.github.steeb_k.commune.core.FfiSendState.PERMANENT_ERROR
+    val copyText = when {
+        event.kind is FfiEventKind.Text -> event.body.takeIf { it.isNotBlank() }
+        media != null -> media.caption
+        // A poll's text is its question.
+        poll != null -> poll.question.takeIf { it.isNotBlank() }
+        else -> null
+    }
+    val permissions = state.messagePermissions
 
-    ModalBottomSheet(onDismissRequest = { state.dismissActionSheet() }) {
-        QuickReactionGrid(
-            keys = state.quickReactions,
-            own = event.reactions.filter { it.isOwn }.map { it.key }.toSet(),
-            onReact = { key ->
-                event.eventId?.let { state.toggleReaction(it, key) }
-                state.dismissActionSheet()
-            },
-            onMore = { state.showReactionChooser(event) },
-        )
-        HorizontalDivider()
+    var forwardOpen by remember { mutableStateOf(false) }
+    var reportOpen by remember { mutableStateOf(false) }
+    var removeOpen by remember { mutableStateOf(false) }
+    var endPollOpen by remember { mutableStateOf(false) }
 
-        SheetAction("Reply") {
-            state.startReply(event)
-            state.dismissActionSheet()
-        }
-        if (event.isOwn && event.kind is FfiEventKind.Text) {
-            SheetAction("Edit") {
-                state.startEdit(event)
-                state.dismissActionSheet()
+    // Opened whole: half a sheet hid the lower actions with nothing to say
+    // there were any. When even the whole screen is too short for it, the
+    // list scrolls and an arrow says so.
+    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+    )
+    val scroll = androidx.compose.foundation.rememberScrollState()
+
+    ModalBottomSheet(
+        onDismissRequest = { state.dismissActionSheet() },
+        sheetState = sheetState,
+    ) {
+        Box {
+            Column(modifier = Modifier.verticalScroll(scroll)) {
+                // A reaction goes through a timeline that holds the event:
+                // the room's, the open thread's or the pinned list's,
+                // whichever the facade finds it in.
+                if (sent && isContent) {
+                    QuickReactionGrid(
+                        keys = state.quickReactions,
+                        own = event.reactions.filter { it.isOwn }.map { it.key }.toSet(),
+                        onReact = { key ->
+                            event.eventId?.let { state.toggleReaction(it, key) }
+                            state.dismissActionSheet()
+                        },
+                        onMore = { state.showReactionChooser(event) },
+                    )
+                    HorizontalDivider()
+                }
+
+                if (sent && isContent && place == SheetPlace.Room) {
+                    SheetAction("Reply", Icons.AutoMirrored.Filled.Reply) {
+                        state.startReply(event)
+                        state.dismissActionSheet()
+                    }
+                }
+                // The way into a thread, and the way to start one: the
+                // thread view opens on the message, and the first reply
+                // sent from it is what makes the thread. Only from the
+                // room's own timeline, where every message is outside any
+                // thread — the replies of one are hidden there — so the
+                // message is always a root or free to become one.
+                val threadRoot = event.eventId
+                if (threadRoot != null && place == SheetPlace.Room && isContent) {
+                    SheetAction(
+                        if (event.threadReplies > 0UL) "View Thread" else "Reply in Thread",
+                        painter = androidx.compose.ui.res.painterResource(
+                            io.github.steeb_k.commune.R.drawable.ic_thread_symbolic
+                        ),
+                    ) {
+                        state.dismissActionSheet()
+                        state.openThread(threadRoot)
+                    }
+                }
+                if (sent && event.isOwn && event.kind is FfiEventKind.Text &&
+                    place != SheetPlace.Pinned
+                ) {
+                    SheetAction("Edit", Icons.Outlined.Edit) {
+                        state.startEdit(event)
+                        state.dismissActionSheet()
+                    }
+                }
+                // Ending a poll is for whoever started it and for whoever
+                // may remove other people's messages; nobody else's end
+                // would be counted, so nobody else is offered it.
+                if (state.canEndPoll(event)) {
+                    SheetAction("End Poll", Icons.Outlined.CheckCircle) {
+                        endPollOpen = true
+                    }
+                }
+                if (copyText != null) {
+                    SheetAction("Copy Text", Icons.Outlined.ContentCopy) {
+                        clipboard.setText(AnnotatedString(copyText))
+                        state.dismissActionSheet()
+                    }
+                }
+                if (sent && isContent) {
+                    SheetAction("Forward…", Icons.AutoMirrored.Outlined.Forward) {
+                        forwardOpen = true
+                    }
+                }
+                if (sent && place == SheetPlace.Room) {
+                    SheetAction("Select", Icons.Outlined.CheckCircle) {
+                        state.startSelection(event.uniqueId)
+                        state.dismissActionSheet()
+                    }
+                }
+                // In a thread and in the pinned list too: the core takes an
+                // item's ID back to the timeline that drew it.
+                if (media != null && !media.isSticker && sent) {
+                    SheetAction("Save to ${state.mediaSaver.folderLabel}", Icons.Outlined.SaveAlt) {
+                        state.saveEventMedia(event)
+                        state.dismissActionSheet()
+                    }
+                }
+                // Pinning is a state event, and most rooms keep those for
+                // moderators. Until the core has answered it is not
+                // offered, rather than offered and refused.
+                if (sent && isContent && permissions?.canPin == true) {
+                    SheetAction(if (event.isPinned) "Unpin" else "Pin", Icons.Outlined.PushPin) {
+                        state.togglePin(event) { failure ->
+                            if (failure != null) state.toast(failure)
+                        }
+                        state.dismissActionSheet()
+                    }
+                }
+                if (sent) {
+                    SheetAction("Copy Message Link", Icons.Outlined.Link) {
+                        event.eventId?.let { state.copyEventLink(it) }
+                        state.dismissActionSheet()
+                    }
+                }
+                if (sent && place == SheetPlace.Pinned) {
+                    SheetAction("Show in Room", Icons.AutoMirrored.Outlined.Shortcut) {
+                        state.dismissActionSheet()
+                        event.eventId?.let { state.jumpToEvent(it) }
+                    }
+                }
+                if (sent) {
+                    SheetAction("Properties", Icons.Outlined.Info) {
+                        event.eventId?.let { state.openEventSource(it) }
+                        state.dismissActionSheet()
+                    }
+                }
+                if (sent && !event.isOwn) {
+                    SheetAction("Report…", Icons.Outlined.Flag) { reportOpen = true }
+                }
+                if (!sent) {
+                    // A message that never left this device can be tried
+                    // again once it has failed, or thrown away.
+                    if (failed) {
+                        SheetAction("Try Sending Again", Icons.Outlined.Refresh) {
+                            state.retrySends()
+                            state.dismissActionSheet()
+                        }
+                    }
+                    SheetAction("Discard", Icons.Outlined.DeleteOutline, destructive = true) {
+                        state.discardEcho(event.uniqueId)
+                        state.dismissActionSheet()
+                    }
+                }
+                if (state.canRemove(event)) {
+                    SheetAction("Remove…", Icons.Outlined.DeleteOutline, destructive = true) {
+                        removeOpen = true
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+            if (scroll.canScrollForward) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                    androidx.compose.material3.BottomSheetDefaults.ContainerColor,
+                                ),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "More actions below",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                    )
+                }
             }
         }
-        SheetAction("Copy Text") {
-            clipboard.setText(AnnotatedString(event.body))
-            state.dismissActionSheet()
-        }
-        if (event.kind is FfiEventKind.Media) {
-            SheetAction("Save to Downloads") {
-                state.saveEventMedia(event)
-                state.dismissActionSheet()
-            }
-        }
-        var forwardOpen by remember { mutableStateOf(false) }
-        var reportOpen by remember { mutableStateOf(false) }
-        if (event.eventId != null) {
-            SheetAction("Forward…") { forwardOpen = true }
-            SheetAction("Copy Message Link") {
-                event.eventId?.let { state.copyEventLink(it) }
-                state.dismissActionSheet()
-            }
-            SheetAction("Select") {
-                state.startSelection(event.uniqueId)
-                state.dismissActionSheet()
-            }
-            SheetAction(if (event.isPinned) "Unpin" else "Pin") {
-                state.togglePin(event) {}
-                state.dismissActionSheet()
-            }
-            SheetAction("Properties") {
-                event.eventId?.let { state.openEventSource(it) }
-                state.dismissActionSheet()
-            }
-            SheetAction("Report…") { reportOpen = true }
-        } else {
-            // A message that never left this device can be thrown away.
-            SheetAction("Discard", destructive = true) {
-                state.discardEcho(event.uniqueId)
-                state.dismissActionSheet()
-            }
-        }
-        if (event.isOwn && event.eventId != null) {
-            SheetAction("Remove", destructive = true) {
-                event.eventId?.let { state.redact(it) }
-                state.dismissActionSheet()
-            }
-        }
-        Spacer(Modifier.height(24.dp))
 
         if (forwardOpen) {
             RoomPickerDialog(
@@ -423,46 +853,85 @@ internal fun EventActionSheet(state: CommuneState) {
                 onDismiss = { reportOpen = false },
             )
         }
+        if (endPollOpen) {
+            EndPollDialog(
+                onEnd = {
+                    event.eventId?.let { state.endPoll(it) }
+                    endPollOpen = false
+                    state.dismissActionSheet()
+                },
+                onDismiss = { endPollOpen = false },
+            )
+        }
+        if (removeOpen) {
+            RemoveDialog(
+                own = event.isOwn,
+                sender = event.senderDisplayName ?: localpart(event.sender),
+                onRemove = { reason ->
+                    event.eventId?.let { state.redact(it, reason) }
+                    removeOpen = false
+                    state.dismissActionSheet()
+                },
+                onDismiss = { removeOpen = false },
+            )
+        }
     }
 }
 
-/// Pick one joined room — the forward target.
+/// Ask before a message is removed, which cannot be taken back — and, for
+/// somebody else's message, why: the reason goes in the redaction event,
+/// where the room's other moderators and the sender can read it.
 @Composable
-internal fun RoomPickerDialog(
-    state: CommuneState,
-    title: String,
-    onPick: (String) -> Unit,
+internal fun RemoveDialog(
+    own: Boolean,
+    sender: String,
+    count: Int = 1,
+    onRemove: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var reason by remember { mutableStateOf("") }
+
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(if (count > 1) "Remove $count Messages?" else "Remove Message?") },
         text = {
-            androidx.compose.foundation.lazy.LazyColumn {
-                val rooms = state.rooms.filter {
-                    it.category == io.github.steeb_k.commune.core.FfiRoomCategory.NORMAL ||
-                        it.category ==
-                        io.github.steeb_k.commune.core.FfiRoomCategory.FAVORITE ||
-                        it.category ==
-                        io.github.steeb_k.commune.core.FfiRoomCategory.LOW_PRIORITY
-                }
-                items(rooms.size) { index ->
-                    val room = rooms[index]
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPick(room.roomId) }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RoomAvatar(state, room, size = 32.dp)
-                        Spacer(Modifier.size(12.dp))
-                        Text(roomName(room), style = MaterialTheme.typography.bodyLarge)
-                    }
+            Column {
+                Text(
+                    when {
+                        count > 1 ->
+                            "The messages will be removed for everyone in the room. " +
+                                "This cannot be undone."
+                        own ->
+                            "Your message will be removed for everyone in the room. " +
+                                "This cannot be undone."
+                        else ->
+                            "The message from $sender will be removed for everyone in " +
+                                "the room. This cannot be undone."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (!own && count == 1) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Reason (optional)") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            capitalization =
+                                androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+                        ),
+                    )
                 }
             }
         },
         confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = { onRemove(reason.trim().takeIf { it.isNotEmpty() }) },
+            ) {
+                Text("Remove", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
             androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
@@ -505,7 +974,7 @@ private fun ReportDialog(onReport: (String) -> Unit, onDismiss: () -> Unit) {
 
 /// The raw JSON of an event — the properties dialog's source view.
 @Composable
-private fun EventSourceDialog(state: CommuneState) {
+internal fun EventSourceDialog(state: CommuneState) {
     val source = state.eventSource ?: return
 
     androidx.compose.material3.AlertDialog(
@@ -589,20 +1058,48 @@ internal fun ReactionChooserSheet(state: CommuneState) {
 }
 
 @Composable
-private fun SheetAction(label: String, destructive: Boolean = false, onClick: () -> Unit) {
-    Text(
-        label,
-        style = MaterialTheme.typography.bodyLarge,
-        color = if (destructive) {
-            MaterialTheme.colorScheme.error
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
+private fun SheetAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    destructive: Boolean = false,
+    painter: androidx.compose.ui.graphics.painter.Painter? = null,
+    onClick: () -> Unit,
+) {
+    val color = if (destructive) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val iconTint = if (destructive) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-    )
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+    ) {
+        when {
+            icon != null -> Icon(
+                icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+            painter != null -> Icon(
+                painter,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+            else -> Spacer(Modifier.size(22.dp))
+        }
+        Spacer(Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = color)
+    }
 }
 
 
@@ -631,6 +1128,7 @@ private fun TypingLine(userIds: List<String>) {
 @Composable
 private fun SelectionBar(state: CommuneState) {
     var forwardOpen by remember { mutableStateOf(false) }
+    var removeOpen by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -652,11 +1150,29 @@ private fun SelectionBar(state: CommuneState) {
         androidx.compose.material3.TextButton(onClick = { forwardOpen = true }) {
             Text("Forward")
         }
-        if (state.selectedEvents().all { it.isOwn }) {
-            androidx.compose.material3.TextButton(onClick = { state.removeSelected() }) {
+        // Offered when every selected message is one we may remove: our
+        // own, or anybody's for a moderator.
+        val selected = state.selectedEvents()
+        if (selected.isNotEmpty() && selected.all { state.canRemove(it) }) {
+            androidx.compose.material3.TextButton(onClick = { removeOpen = true }) {
                 Text("Remove", color = MaterialTheme.colorScheme.error)
             }
         }
+    }
+
+    if (removeOpen) {
+        val selected = state.selectedEvents()
+        RemoveDialog(
+            own = selected.all { it.isOwn },
+            sender = selected.firstOrNull()?.let { it.senderDisplayName ?: localpart(it.sender) }
+                .orEmpty(),
+            count = selected.size,
+            onRemove = {
+                removeOpen = false
+                state.removeSelected()
+            },
+            onDismiss = { removeOpen = false },
+        )
     }
 
     if (forwardOpen) {
@@ -690,6 +1206,7 @@ private fun RoomHeader(state: CommuneState, room: FfiRoom, onBack: () -> Unit) {
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         // Two joined members is the test, not whether anybody marked the
         // room a direct chat — the GTK `can_call` rule verbatim. Two
@@ -698,19 +1215,49 @@ private fun RoomHeader(state: CommuneState, room: FfiRoom, onBack: () -> Unit) {
         // where it cannot send a message, which catches the server-notices
         // room; the Kotlin core has no permissions layer to ask yet.)
         if (room.joinedMembersCount == 2UL) {
-            IconButton(onClick = { state.placeCallInRoom(room) }) {
-                Icon(
-                    androidx.compose.material.icons.Icons.Filled.Call,
-                    contentDescription = "Call",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = { state.placeCallInRoom(room, video = true) }) {
-                Icon(
-                    androidx.compose.material.icons.Icons.Filled.Videocam,
-                    contentDescription = "Video call",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            // One button for both kinds of call: two of them, beside
+            // search, pins and the avatar, left the title a dozen
+            // characters. The Box is what the menu hangs from.
+            var callMenuOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { callMenuOpen = true }) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.Call,
+                        contentDescription = "Call",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                androidx.compose.material3.DropdownMenu(
+                    expanded = callMenuOpen,
+                    onDismissRequest = { callMenuOpen = false },
+                ) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Voice Call") },
+                        leadingIcon = {
+                            Icon(
+                                androidx.compose.material.icons.Icons.Filled.Call,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            callMenuOpen = false
+                            state.placeCallInRoom(room)
+                        },
+                    )
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("Video Call") },
+                        leadingIcon = {
+                            Icon(
+                                androidx.compose.material.icons.Icons.Filled.Videocam,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            callMenuOpen = false
+                            state.placeCallInRoom(room, video = true)
+                        },
+                    )
+                }
             }
         }
         IconButton(onClick = { state.openRoomSearch() }) {
@@ -745,6 +1292,10 @@ private fun timelineKey(item: FfiTimelineItem): Any = when (item) {
     is FfiTimelineItem.TimelineStart -> "timeline-start"
 }
 
+/// What the flows that ask a timeline for its next page carry while no page
+/// is wanted; any other value is `CommuneState.pagesEnded`.
+private const val NOT_WANTED = -1
+
 @Composable
 internal fun Timeline(
     state: CommuneState,
@@ -753,33 +1304,58 @@ internal fun Timeline(
     modifier: Modifier,
     onOpenThread: ((String) -> Unit)? = null,
     onSwipeReply: ((FfiTimelineItem.Event) -> Unit)? = null,
+    // What a plain tap on a message does, where it does anything: the
+    // pinned list goes to the message in the room.
+    onTapMessage: ((FfiTimelineItem.Event) -> Unit)? = null,
     live: Boolean = false,
+    // Older history: whether a page of it is being fetched, whether there
+    // is any left to fetch, and how to ask for a page. Null for a list
+    // that is whole as it stands, the pinned messages.
+    loadingOlder: Boolean = false,
+    canLoadOlder: Boolean = false,
+    onLoadOlder: (() -> Unit)? = null,
+    // A timeline focused on a message, which is the only one with newer
+    // history to load: the same three for its other end, and the way back
+    // to the room's own timeline.
+    focused: Boolean = false,
+    loadingNewer: Boolean = false,
+    canLoadNewer: Boolean = false,
+    onLoadNewer: (() -> Unit)? = null,
+    onJumpToLatest: (() -> Unit)? = null,
+    // A thread opened to show one of its replies scrolls to it as the
+    // room's timelines do.
+    jumps: Boolean = false,
+    // Called when the newest item is on the display, and again when a
+    // newer one arrives while it still is: what a thread sends its read
+    // receipt on.
+    onReadToEnd: (() -> Unit)? = null,
 ) {
-    val listState = rememberLazyListState()
     val roomId = room.roomId
+    // The room's own timeline keeps its place in the state, so that it is
+    // where it was when the picture viewer or anything else that covered
+    // the room goes away. A thread's has nothing to come back to.
+    val scroll = if (live) {
+        state.timelineScroll
+    } else if (focused) {
+        state.focusScroll
+    } else {
+        remember(roomId) { CommuneState.TimelineScroll() }
+    }
+    val listState = scroll.list
     val currentItems by androidx.compose.runtime.rememberUpdatedState(items)
 
-    // A room opens at the newest message. The only exception in the whole
-    // screen is a notification tap, which asked for the oldest unread.
-    var positioned by remember(roomId) { mutableStateOf(false) }
-    var searchPages by remember(roomId) { mutableStateOf(0) }
+    // A room opens at the newest message, always.
+    var positioned by scroll::positioned
 
     // Landing at the newest message is not one scroll: pictures measure
     // after they decode and grow the content under the viewport, which
     // would leave the view stranded above the end. So the bottom is a
     // state to hold — until the reader scrolls away themselves.
-    var stickToBottom by remember(roomId) { mutableStateOf(!state.jumpToUnread) }
+    var stickToBottom by scroll::stickToBottom
 
-    // A notification jump holds onto the first unread it landed on: the
-    // timeline's read marker can open stale (cached account data) and
-    // relocate moments later, and the view follows it — until the user
-    // scrolls somewhere themselves.
-    var jumpAnchor by remember(roomId) { mutableStateOf<String?>(null) }
-    var userScrolled by remember(roomId) { mutableStateOf(false) }
     LaunchedEffect(roomId) {
         listState.interactionSource.interactions.collect {
             if (it is androidx.compose.foundation.interaction.DragInteraction.Start) {
-                userScrolled = true
                 stickToBottom = false
             }
         }
@@ -788,74 +1364,35 @@ internal fun Timeline(
     // ...and a scroll that comes to rest on the newest message is the
     // reader choosing the bottom again. Without this the flag above is a
     // one-way latch: scroll up once and the room is never "at the bottom"
-    // again, so leaving it remembers a position it should have forgotten.
+    // again.
+    //
+    // It has to be a scroll that ended there. "Nothing below" on its own
+    // is also true for a moment whenever the pictures on screen are
+    // reloading and have no height yet — coming back from the picture
+    // viewer, for one — and taking that for the reader's choice dragged
+    // the view to the bottom from wherever it had been, and could set
+    // this and the effect below chasing each other.
     LaunchedEffect(roomId) {
-        androidx.compose.runtime.snapshotFlow {
-            listState.isScrollInProgress to listState.canScrollForward
-        }.collect { (scrolling, canScrollDown) ->
-            if (positioned && !scrolling && !canScrollDown) {
-                stickToBottom = true
+        var wasScrolling = false
+        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling ->
+                // Not in a timeline focused on a message: its bottom is not
+                // the newest message, and holding it would chase every
+                // page of newer history as it landed.
+                if (!focused && wasScrolling && !scrolling && positioned &&
+                    !listState.canScrollForward
+                ) {
+                    stickToBottom = true
+                    // Back has nothing to return to from the newest
+                    // message the reader scrolled to themselves.
+                    if (live) state.forgetJumpReturns()
+                }
+                wasScrolling = scrolling
             }
-        }
     }
 
     LaunchedEffect(items) {
-        if (items.isEmpty()) return@LaunchedEffect
-
-        // The one and only case that does not open at the newest message.
-        if (!positioned && live && state.jumpToUnread) {
-            // More pages may hold the marker; the timeline start, or
-            // enough fruitless pages, means it is not coming.
-            val exhausted = items.firstOrNull() is FfiTimelineItem.TimelineStart ||
-                searchPages >= 4
-            val marker = items.indexOfFirst { it is FfiTimelineItem.ReadMarker }
-            when {
-                marker >= 0 -> {
-                    // Anchor on the first unread event, not the virtual
-                    // marker: marking read removes the marker item, and a
-                    // vanished anchor lets concurrent pagination drag the
-                    // viewport off. The negative offset keeps the divider
-                    // peeking in above it.
-                    val firstUnread = (marker + 1 until items.size)
-                        .firstOrNull { items[it] is FfiTimelineItem.Event }
-                        ?: marker
-                    listState.scrollToItem(firstUnread, -130)
-                    jumpAnchor = (items.getOrNull(firstUnread)
-                        as? FfiTimelineItem.Event)?.eventId
-                    positioned = true
-                    state.completeUnreadJump()
-                }
-                exhausted -> {
-                    // The marker never turned up. Fall through to the
-                    // bottom, which is where everything else lands.
-                    positioned = true
-                    stickToBottom = true
-                    state.completeUnreadJump()
-                }
-                else -> {
-                    searchPages += 1
-                    state.paginateOlder()
-                }
-            }
-            return@LaunchedEffect
-        }
-
-        positioned = true
-
-        if (jumpAnchor != null && !userScrolled) {
-            // The read marker settled somewhere else: follow it there.
-            val marker = items.indexOfFirst { it is FfiTimelineItem.ReadMarker }
-            if (marker >= 0) {
-                val firstUnread = (marker + 1 until items.size)
-                    .firstOrNull { items[it] is FfiTimelineItem.Event } ?: marker
-                val id = (items.getOrNull(firstUnread)
-                    as? FfiTimelineItem.Event)?.eventId
-                if (id != null && id != jumpAnchor) {
-                    listState.scrollToItem(firstUnread, -130)
-                    jumpAnchor = id
-                }
-            }
-        }
+        if (items.isNotEmpty()) positioned = true
     }
 
     // Hold the bottom against everything that grows the content after
@@ -871,20 +1408,152 @@ internal fun Timeline(
         }
     }
 
+    // Going to a message: a search result, a pinned message. The state
+    // names the event once the list holds it; the list scrolls it to a
+    // third of the way down, lets go of the bottom, and says it has landed,
+    // which is what highlights it.
+    if (live || focused || jumps) {
+        val target = state.jumpTarget
+        LaunchedEffect(target, items) {
+            if (target == null) return@LaunchedEffect
+            val index = items.indexOfFirst {
+                it is FfiTimelineItem.Event && it.eventId == target
+            }
+            if (index < 0) {
+                // The timeline was built around the message and does not
+                // show it: an event the timeline filters out. Give up on
+                // the scroll rather than hold the list waiting, which also
+                // holds its loading of more history.
+                if (focused && items.isNotEmpty()) {
+                    kotlinx.coroutines.delay(1_500)
+                    state.jumpMissed(target)
+                }
+                return@LaunchedEffect
+            }
+            stickToBottom = false
+            positioned = true
+            // A list that was only just composed — the focused timeline's
+            // always is — has no height until it is laid out, and a third
+            // of nothing would put the message at the very top.
+            val viewport = androidx.compose.runtime.snapshotFlow {
+                listState.layoutInfo.viewportSize.height
+            }.first { it > 0 }
+            listState.scrollToItem(index, -(viewport / 3))
+            state.jumpLanded(target)
+        }
+    }
+
+    // Back after a jump inside the room's own timeline: to the item that
+    // was at the top of the list before it, or to holding the bottom.
     if (live) {
+        val place = state.scrollRestore
+        LaunchedEffect(place) {
+            if (place == null) return@LaunchedEffect
+            if (place.atBottom) {
+                stickToBottom = true
+                val last = currentItems.size - 1
+                if (last >= 0) listState.scrollToItem(last)
+            } else {
+                val index = currentItems.indexOfFirst { timelineKey(it) == place.anchor }
+                if (index >= 0) {
+                    stickToBottom = false
+                    listState.scrollToItem(index, place.offset)
+                }
+            }
+            state.scrollRestored(place)
+        }
+    }
+
+    if (onLoadOlder != null) {
         // Reading further back pulls more history in as the top nears,
         // until the start of the timeline is loaded.
+        //
+        // This is a condition to hold, not an event to answer. It used to
+        // be the event — the first visible index changing to one near the
+        // top — and a page that added no rows changed no index: 140 thread
+        // replies, which the room's timeline hides, are seven such pages,
+        // and after the first of them nothing asked for the second. So a
+        // page is asked for whenever the top is in view, none is being
+        // fetched and there is one to fetch, which the end of each fetch
+        // puts to the test again.
+        //
+        // The end of a fetch is `state.pagesEnded` changing and not
+        // `loading` coming down. A flow of the condition alone says nothing
+        // until its value changes, and a page read from the device's own
+        // cache is over before the flow has been run to see `loading` up:
+        // true before, true after, nothing said, and when that page added
+        // no row either, nothing left to change. A thread whose replies
+        // arrived one sync at a time is cached one reply to a page, and it
+        // stopped for good at the first of them that was an edit or a
+        // reaction — its newest few replies, no root, and never a request
+        // for more. So the flow carries the count of pages ended while the
+        // condition holds, and a page ending is always a new value.
+        val loading by androidx.compose.runtime.rememberUpdatedState(loadingOlder)
+        val canLoad by androidx.compose.runtime.rememberUpdatedState(canLoadOlder)
+        val load by androidx.compose.runtime.rememberUpdatedState(onLoadOlder)
         LaunchedEffect(roomId) {
-            androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex }
-                .collect { first ->
-                    if (positioned && first <= 2 &&
-                        currentItems.firstOrNull() !is FfiTimelineItem.TimelineStart
-                    ) {
-                        state.paginateOlder()
-                    }
-                }
+            androidx.compose.runtime.snapshotFlow {
+                val wanted = (positioned || currentItems.isEmpty()) && !loading && canLoad &&
+                    // A focused timeline opens with the list at its top
+                    // for an instant, before it is scrolled to its
+                    // message; that is not the reader nearing the top.
+                    !(focused && state.jumpTarget != null) &&
+                    listState.firstVisibleItemIndex <= 2 &&
+                    currentItems.firstOrNull() !is FfiTimelineItem.TimelineStart
+                if (wanted) state.pagesEnded else NOT_WANTED
+            }.collect { pagesEnded -> if (pagesEnded != NOT_WANTED) load?.invoke() }
         }
+    }
 
+    if (onLoadNewer != null) {
+        // The other end of a timeline focused on a message: newer history
+        // is pulled in as the bottom nears, on the same terms.
+        val loading by androidx.compose.runtime.rememberUpdatedState(loadingNewer)
+        val canLoad by androidx.compose.runtime.rememberUpdatedState(canLoadNewer)
+        val load by androidx.compose.runtime.rememberUpdatedState(onLoadNewer)
+        LaunchedEffect(roomId) {
+            androidx.compose.runtime.snapshotFlow {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                val wanted = positioned && !loading && canLoad && state.jumpTarget == null &&
+                    lastVisible != null && lastVisible >= currentItems.size - 3
+                if (wanted) state.pagesEnded else NOT_WANTED
+            }.collect { pagesEnded -> if (pagesEnded != NOT_WANTED) load?.invoke() }
+        }
+    }
+
+    if (onReadToEnd != null) {
+        val read by androidx.compose.runtime.rememberUpdatedState(onReadToEnd)
+        LaunchedEffect(roomId) {
+            androidx.compose.runtime.snapshotFlow {
+                // The newest item's key, once the list has been placed and
+                // its last item is laid out on the display; null until
+                // then. A new reply changes the key and says it again.
+                val newest = currentItems.lastOrNull()
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                if (positioned && newest != null && lastVisible == currentItems.size - 1) {
+                    timelineKey(newest)
+                } else {
+                    null
+                }
+            }.collect { key -> if (key != null) read() }
+        }
+    }
+
+    // A message of our own that has just been written goes to the bottom
+    // of the list, and the reader goes with it wherever they had scrolled
+    // to: the newest item becoming an echo that is still on its way out is
+    // what a send looks like from here, in the room and in a thread alike.
+    val sendingEcho = (items.lastOrNull() as? FfiTimelineItem.Event)
+        ?.takeIf {
+            it.isOwn && it.sendState == io.github.steeb_k.commune.core.FfiSendState.SENDING
+        }
+        ?.uniqueId
+    var seenEcho by remember(roomId) { mutableStateOf(sendingEcho) }
+    LaunchedEffect(sendingEcho) {
+        if (sendingEcho != seenEcho) {
+            seenEcho = sendingEcho
+            if (sendingEcho != null && !focused) stickToBottom = true
+        }
     }
 
     // The keyboard resizing the viewport must not hide the newest
@@ -902,9 +1571,10 @@ internal fun Timeline(
         }
     }
 
+    Box(modifier = modifier.fillMaxWidth()) {
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
     ) {
         items(items.size, key = { timelineKey(items[it]) }) { index ->
@@ -917,6 +1587,13 @@ internal fun Timeline(
                         ?.takeIf { it.kind.isMessageLike() }
                         ?.sender
                     if (item.kind.isMessageLike()) {
+                        // One shield for a run: a sender whose device is
+                        // unverified gets the same verdict on every
+                        // message, and a red mark on each bubble of a
+                        // conversation said nothing the first did not.
+                        val previousShield = (previous as? FfiTimelineItem.Event)
+                            ?.takeIf { it.sender == item.sender }
+                            ?.shield
                         MessageBubble(
                             state,
                             room,
@@ -925,13 +1602,15 @@ internal fun Timeline(
                             onOpenThread = onOpenThread,
                             onSwipeReply = onSwipeReply,
                             gallery = items,
+                            showShield = previousShield?.code != item.shield?.code,
+                            onTap = onTapMessage,
                         )
                     } else {
                         StateLine(state, item)
                     }
                 }
                 is FfiTimelineItem.DateDivider ->
-                    CenteredDivider(DATE.format(Date(item.timestamp.toLong())))
+                    CenteredDivider(dayLabel(item.timestamp.toLong()))
                 // A visible line, and the anchor a notification jump
                 // scrolls to — a zero-height marker cannot hold the
                 // viewport while images around it measure in.
@@ -941,6 +1620,84 @@ internal fun Timeline(
             }
         }
     }
+
+    // Older history on its way, said at the top where it will land. It is
+    // drawn over the list and is not a row of it: a row above the oldest
+    // message would be the item the list holds its place by, and the page
+    // that arrived under it would push the reader's place down the screen.
+    val loadingAtTop by remember {
+        androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex <= 2 }
+    }
+    if (loadingOlder && loadingAtTop) {
+        androidx.compose.material3.Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shadowElevation = 2.dp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                modifier = Modifier.padding(6.dp).size(18.dp),
+            )
+        }
+    }
+
+    if (loadingNewer) {
+        androidx.compose.material3.Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shadowElevation = 2.dp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                modifier = Modifier.padding(6.dp).size(18.dp),
+            )
+        }
+    }
+
+    if (focused && onJumpToLatest != null) {
+        // Out of the window into the history and back to the room's own
+        // timeline, at its newest message. Always offered: however far
+        // down this list is scrolled, it is not the room as it is now.
+        androidx.compose.material3.ExtendedFloatingActionButton(
+            onClick = onJumpToLatest,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            icon = {
+                Icon(
+                    androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                )
+            },
+            text = { Text("Jump to latest") },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+        )
+    }
+
+    // The way back to the newest message from anywhere above it.
+    val awayFromLatest by remember {
+        androidx.compose.runtime.derivedStateOf { listState.canScrollForward }
+    }
+    if (!focused && positioned && !stickToBottom && awayFromLatest) {
+        androidx.compose.material3.SmallFloatingActionButton(
+            // Holding the bottom is what scrolls: the effect above goes to
+            // the last item, and stays on it as pictures measure in.
+            onClick = {
+                stickToBottom = true
+                if (live) state.forgetJumpReturns()
+            },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+        ) {
+            Icon(
+                androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Jump to latest message",
+            )
+        }
+    }
+    }
 }
 
 internal fun FfiEventKind.isMessageLike(): Boolean = when (this) {
@@ -948,6 +1705,7 @@ internal fun FfiEventKind.isMessageLike(): Boolean = when (this) {
     is FfiEventKind.Text,
     is FfiEventKind.Media,
     is FfiEventKind.Location,
+    is FfiEventKind.Poll,
     is FfiEventKind.UnableToDecrypt,
     is FfiEventKind.Redacted -> true
     is FfiEventKind.Membership,
@@ -957,11 +1715,12 @@ internal fun FfiEventKind.isMessageLike(): Boolean = when (this) {
 }
 
 /// The authenticity shield of a message in an encrypted room: red for a
-/// warning, grey for a caveat, as the GTK history draws them. A tap says
-/// why, where the desktop shows a tooltip.
+/// warning, gray for a caveat, as the GTK history draws them. A tap says
+/// what it means, where the desktop shows a tooltip — in a dialog, since
+/// a sentence about trust deserves longer than a toast stays.
 @Composable
 private fun ShieldIcon(shield: io.github.steeb_k.commune.core.FfiShield) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    var open by remember { mutableStateOf(false) }
     val message = shieldMessage(shield.code)
     Icon(
         if (shield.isWarning) {
@@ -971,17 +1730,54 @@ private fun ShieldIcon(shield: io.github.steeb_k.commune.core.FfiShield) {
         },
         contentDescription = message,
         tint = if (shield.isWarning) {
-            MaterialTheme.colorScheme.error
+            MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
         modifier = Modifier
-            .size(16.dp)
-            .clickable {
-                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG)
-                    .show()
-            },
+            .clip(CircleShape)
+            .clickable { open = true }
+            .padding(2.dp)
+            .size(14.dp),
     )
+    if (open) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { open = false },
+            icon = {
+                Icon(
+                    if (shield.isWarning) {
+                        androidx.compose.material.icons.Icons.Outlined.GppBad
+                    } else {
+                        androidx.compose.material.icons.Icons.Outlined.GppMaybe
+                    },
+                    contentDescription = null,
+                )
+            },
+            title = {
+                Text(if (shield.isWarning) "Unverified Message" else "Authenticity Not Guaranteed")
+            },
+            text = {
+                Column {
+                    Text(message, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "The message was still decrypted, and nobody else could read it on " +
+                            "the way. What this device cannot confirm is who it came from. " +
+                            "Verifying the sender from their profile, or asking them to " +
+                            "verify their devices, clears the mark. It is shown once for each " +
+                            "run of messages from the same person.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { open = false }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
 }
 
 /// The sentence for a shield code — the GTK app's words.
@@ -1014,7 +1810,7 @@ internal fun stateSentence(event: FfiTimelineItem.Event): String {
 
     return when (val kind = event.kind) {
         is FfiEventKind.Membership -> {
-            val user = localpart(kind.user)
+            val user = kind.userDisplayName ?: localpart(kind.user)
             when (kind.change) {
                 FfiMembershipChange.JOINED -> "$user joined this room."
                 FfiMembershipChange.LEFT -> "$user left this room."
@@ -1033,7 +1829,8 @@ internal fun stateSentence(event: FfiTimelineItem.Event): String {
                 FfiMembershipChange.UNKNOWN -> "The membership of $user changed."
             }
         }
-        is FfiEventKind.ProfileChange -> "${localpart(kind.user)} changed their profile."
+        is FfiEventKind.ProfileChange ->
+            "${kind.userDisplayName ?: localpart(kind.user)} changed their profile."
         is FfiEventKind.OtherState -> when (val change = kind.change) {
             is FfiStateChange.Name ->
                 change.name?.let { "$sender named the room \"$it\"." }
@@ -1169,12 +1966,21 @@ internal fun MessageBubble(
     // The list the bubble sits in: a picture opens with the list's other
     // pictures a swipe away.
     gallery: List<FfiTimelineItem> = emptyList(),
+    // Whether the message's shield is drawn: the timeline draws one for a
+    // run of messages from the same sender, not one a bubble.
+    showShield: Boolean = true,
+    // A plain tap on the bubble, outside selection.
+    onTap: ((FfiTimelineItem.Event) -> Unit)? = null,
 ) {
     val own = event.isOwn
-    val bubbleColor = if (own) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val media = event.kind as? FfiEventKind.Media
+    // A sticker stands on its own, as it does on the desktop: no bubble
+    // behind it and no padding around it.
+    val bare = media?.isSticker == true && event.inReplyTo == null
+    val bubbleColor = when {
+        bare -> androidx.compose.ui.graphics.Color.Transparent
+        own -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     }
 
     val callKind = event.kind as? FfiEventKind.Call
@@ -1183,16 +1989,24 @@ internal fun MessageBubble(
         return
     }
 
+    // What is printed as the message's words. A media message prints its
+    // caption and only that: the body of one without a caption is the name
+    // of its file, which the desktop does not print under a picture and
+    // neither does this. A location prints nothing — its body is the raw
+    // `geo:` URI the map below already shows.
     val body = when (event.kind) {
         is FfiEventKind.Text -> event.body
-        is FfiEventKind.Media -> event.body
-        is FfiEventKind.Location -> event.body.ifBlank { "Shared a location" }
+        is FfiEventKind.Media -> media?.caption.orEmpty()
+        is FfiEventKind.Location -> ""
+        // A poll draws itself below: its question is its body, and is
+        // not printed twice.
+        is FfiEventKind.Poll -> ""
         is FfiEventKind.UnableToDecrypt -> "Could not decrypt this message"
         is FfiEventKind.Redacted -> "Message removed"
         else -> return
     }
     val muted = event.kind !is FfiEventKind.Text && event.kind !is FfiEventKind.Media &&
-        event.kind !is FfiEventKind.Location
+        event.kind !is FfiEventKind.Location && event.kind !is FfiEventKind.Poll
 
     val selected = state.selectMode && event.uniqueId in state.selectedIds
 
@@ -1226,17 +2040,23 @@ internal fun MessageBubble(
     } else {
         null
     }
+    // The message just gone to — from a search result, from the pinned
+    // list — is tinted for a moment and fades back.
+    val highlighted = event.eventId != null && event.eventId == state.highlightedEventId
+    val rowTint by androidx.compose.animation.animateColorAsState(
+        when {
+            selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            highlighted -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)
+            else -> androidx.compose.ui.graphics.Color.Transparent
+        },
+        animationSpec = androidx.compose.animation.core.tween(400),
+        label = "rowTint",
+    )
     Row(
         modifier = Modifier
             .swipeToReply(event.uniqueId, swipeReply)
             .fillMaxWidth()
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                } else {
-                    androidx.compose.ui.graphics.Color.Transparent
-                }
-            )
+            .background(rowTint)
             .padding(horizontal = 12.dp, vertical = 2.dp),
         horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
     ) {
@@ -1244,7 +2064,15 @@ internal fun MessageBubble(
         // thread chip follow below it on the same side, as the GTK row
         // places them outside the bubble.
         Column(
-            modifier = Modifier.widthIn(max = 320.dp),
+            // As wide as reads well on a phone held upright, and three
+            // quarters of the window where that is more: on its side the
+            // cap left every message wrapped into the left third.
+            modifier = Modifier.widthIn(
+                max = maxOf(
+                    320,
+                    androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * 3 / 4,
+                ).dp,
+            ),
             horizontalAlignment = if (own) Alignment.End else Alignment.Start,
         ) {
             Column(
@@ -1253,30 +2081,43 @@ internal fun MessageBubble(
                     .background(bubbleColor)
                     .combinedClickable(
                         onClick = {
-                            if (state.selectMode) state.toggleSelected(event.uniqueId)
+                            if (state.selectMode) {
+                                state.toggleSelected(event.uniqueId)
+                            } else {
+                                onTap?.invoke(event)
+                            }
                         },
                         onLongClick = onBubbleLongPress,
                     )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(
+                        horizontal = if (bare) 0.dp else 12.dp,
+                        vertical = if (bare) 2.dp else 8.dp,
+                    ),
                 horizontalAlignment = if (own) Alignment.End else Alignment.Start,
             ) {
                 if (showHeader) {
                     val name = event.senderDisplayName ?: event.sender
-                    val time = TIME.format(Date(event.timestamp.toLong()))
+                    val time = Clock.time(event.timestamp.toLong())
                     Row {
-                        // The timestamp sits outermost: left of the name for own
-                        // messages, right of it for others.
+                        // One's own bubbles are on one's own side of the
+                        // screen, in one's own color: the name on them said
+                        // nothing, and with the time before it read as a
+                        // mirrored "09:14 alice". The time alone stays.
                         if (own) {
                             BubbleTimestamp(time)
-                            Spacer(Modifier.size(6.dp))
-                        }
-                        Text(
-                            name,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (!own) {
+                        } else {
+                            // The name gives way, not the time: a long name
+                            // took the whole row and left the time a column
+                            // one character wide.
+                            Text(
+                                name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
                             Spacer(Modifier.size(6.dp))
                             BubbleTimestamp(time)
                         }
@@ -1285,20 +2126,58 @@ internal fun MessageBubble(
                 }
 
                 event.inReplyTo?.let { replyTo ->
+                    // The core sends the quote once it has the message
+                    // replied to, and asks for it when it has not. Until
+                    // the answer comes, a message that is in this very
+                    // list is quoted from the list.
+                    val loaded = if (replyTo.body == null || replyTo.sender == null) {
+                        remember(gallery, replyTo.eventId) {
+                            gallery.firstOrNull {
+                                it is FfiTimelineItem.Event && it.eventId == replyTo.eventId
+                            } as? FfiTimelineItem.Event
+                        }
+                    } else {
+                        null
+                    }
+                    // The name the sender goes by, as the header of their
+                    // own message gives it; the localpart only when they
+                    // have none.
+                    val quoteName = replyTo.senderDisplayName
+                        ?: loaded?.senderDisplayName
+                        ?: (replyTo.sender ?: loaded?.sender)?.let(::localpart)
+                        ?: "In reply to"
+                    val quoteBody = replyTo.body
+                        ?: loaded?.body?.takeIf { it.isNotBlank() }
+                        ?: "…"
                     Column(
                         modifier = Modifier
                             .padding(bottom = 4.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                            // A tap on the quote goes to the message
+                            // quoted — in the room's own lists, which are the ones a swipe replies
+                            // in; a thread and the pinned list have the room
+                            // under them and going there would close them.
+                            // Not while messages are being selected, when a
+                            // tap picks.
+                            .then(
+                                if (state.selectMode || onSwipeReply == null) {
+                                    Modifier
+                                } else {
+                                    Modifier.clickable { state.jumpToEvent(replyTo.eventId) }
+                                }
+                            )
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            replyTo.sender?.let(::localpart) ?: "In reply to",
+                            quoteName,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            replyTo.body ?: "…",
+                            quoteBody,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -1306,170 +2185,46 @@ internal fun MessageBubble(
                     }
                 }
 
-                val mediaKind = (event.kind as? FfiEventKind.Media)?.kind
+                val mediaKind = media?.kind
                 // A voice message or audio file plays where it sits; video
                 // still takes the whole screen, which is where video wants
                 // to be.
-                if (mediaKind == FfiMediaKind.AUDIO) {
-                    AudioBubblePlayer(state, event.uniqueId)
+                if (media != null && mediaKind == FfiMediaKind.AUDIO) {
+                    AudioBubblePlayer(state, event, media)
                 }
+                // A picture and a video take their frame from the size the
+                // event declares and draw a small copy in it; the original
+                // is fetched when it is opened. ui/MediaBubbles.kt.
                 if (mediaKind == FfiMediaKind.VIDEO) {
-                    // The still the event carries, with the play button
-                    // over it, as the GTK history shows a video; a video
-                    // without one keeps the plain button. The video itself
-                    // is fetched only when it is played.
-                    var poster by remember(event.uniqueId) {
-                        mutableStateOf<String?>(null)
-                    }
-                    LaunchedEffect(event.uniqueId) {
-                        poster = try {
-                            state.app.getTimelineMediaThumbnail(room.roomId, event.uniqueId, 720u)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    val posterPath = poster
-                    if (posterPath != null) {
-                        Box(
-                            modifier = Modifier
-                                .padding(bottom = 4.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = childTap { state.openMediaPlayer(event.uniqueId) },
-                                    onLongClick = onBubbleLongPress,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            MediaImage(
-                                posterPath,
-                                contentDescription = event.body,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 420.dp),
-                                targetSizePx = 720,
-                            )
-                            Icon(
-                                androidx.compose.ui.res.painterResource(
-                                    io.github.steeb_k.commune.R.drawable.ic_play_symbolic
-                                ),
-                                contentDescription = "Play",
-                                tint = androidx.compose.ui.graphics.Color.White,
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f)
-                                    )
-                                    .padding(12.dp),
-                            )
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .padding(bottom = 4.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .combinedClickable(
-                                    onClick = childTap { state.openMediaPlayer(event.uniqueId) },
-                                    onLongClick = onBubbleLongPress,
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Icon(
-                                androidx.compose.ui.res.painterResource(
-                                    io.github.steeb_k.commune.R.drawable.ic_play_symbolic
-                                ),
-                                contentDescription = "Play",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.size(8.dp))
-                            Text("Play video", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+                    VideoBubble(state, room, event, childTap, onBubbleLongPress)
                 }
                 if (mediaKind == FfiMediaKind.IMAGE) {
-                    var mediaPath by remember(event.uniqueId) {
-                        mutableStateOf<String?>(null)
+                    ImageBubble(state, room, event, childTap, onBubbleLongPress) {
+                        state.openTimelineImage(gallery, event)
                     }
-                    LaunchedEffect(event.uniqueId) {
-                        mediaPath = state.app.getTimelineMedia(room.roomId, event.uniqueId)
-                    }
+                }
 
-                    if (mediaPath == null) {
-                        (event.kind as? FfiEventKind.Media)?.blurhash?.let { hash ->
-                            BlurhashImage(
-                                hash,
-                                contentDescription = event.body,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(200.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .padding(bottom = 4.dp),
-                            )
-                        }
-                    }
-                    mediaPath?.let { path ->
-                        // Media fills the bubble and scales up to it, as the
-                        // GTK history presents it — small originals included.
-                        MediaImage(
-                            path,
-                            contentDescription = event.body,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 420.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = childTap {
-                                        state.openTimelineImage(gallery, event.uniqueId, path)
-                                    },
-                                    onLongClick = onBubbleLongPress,
-                                )
-                                .padding(bottom = 4.dp),
-                        )
-                    }
+                // A poll: the question, the answers to tap, and the count —
+                // ui/PollBubble.kt.
+                (event.kind as? FfiEventKind.Poll)?.let { kind ->
+                    PollBody(state, event, kind.poll, onBubbleLongPress)
                 }
 
                 Row(verticalAlignment = Alignment.Bottom) {
                     // A text message is the document the core built from its
                     // formatted body: markup, links, mentions and emoticons
-                    // drawn as the GTK history draws them. A file is its
-                    // name beside a save button, as the GTK file row.
+                    // drawn as the GTK history draws them, and so is the
+                    // caption of a picture. A file is its name beside a
+                    // save button, as the GTK file row.
                     // Everything else shows its plain body.
                     if (mediaKind == FfiMediaKind.FILE) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FileBubbleRow(
+                            state,
+                            event,
+                            childTap,
+                            onBubbleLongPress,
                             modifier = Modifier.weight(1f, fill = false),
-                        ) {
-                            Icon(
-                                androidx.compose.material.icons.Icons.AutoMirrored.Filled.InsertDriveFile,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.size(6.dp))
-                            Text(
-                                body,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Spacer(Modifier.size(4.dp))
-                            IconButton(
-                                onClick = { state.saveEventMedia(event) },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    androidx.compose.ui.res.painterResource(
-                                        io.github.steeb_k.commune.R.drawable.ic_save_symbolic
-                                    ),
-                                    contentDescription = "Save File",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+                        )
                     } else if (event.rich.isNotEmpty()) {
                         RichBody(
                             state,
@@ -1477,8 +2232,9 @@ internal fun MessageBubble(
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f, fill = false),
+                            onLongPress = onBubbleLongPress,
                         )
-                    } else {
+                    } else if (body.isNotEmpty()) {
                         Text(
                             body,
                             style = MaterialTheme.typography.bodyLarge,
@@ -1499,10 +2255,31 @@ internal fun MessageBubble(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    event.shield?.let { shield ->
-                        Spacer(Modifier.size(4.dp))
-                        ShieldIcon(shield)
+                    if (showShield) {
+                        event.shield?.let { shield ->
+                            Spacer(Modifier.size(4.dp))
+                            ShieldIcon(shield)
+                        }
                     }
+                }
+                // A file's caption goes under its row, where a picture's
+                // goes under the picture.
+                if (mediaKind == FfiMediaKind.FILE && event.rich.isNotEmpty()) {
+                    RichBody(
+                        state,
+                        event.rich,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 4.dp),
+                        onLongPress = onBubbleLongPress,
+                    )
+                } else if (mediaKind == FfiMediaKind.FILE && body.isNotEmpty()) {
+                    Text(
+                        body,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
                 event.previewUrl?.let { url ->
                     UrlPreviewCard(state, url, onLongClick = onBubbleLongPress)
@@ -1557,25 +2334,7 @@ internal fun MessageBubble(
                     }
                 }
 
-                when (event.sendState) {
-                    io.github.steeb_k.commune.core.FfiSendState.SENDING -> Text(
-                        "Sending…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    io.github.steeb_k.commune.core.FfiSendState.RECOVERABLE_ERROR -> Text(
-                        "Not sent — tap to retry",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.clickable { state.retrySends() },
-                    )
-                    io.github.steeb_k.commune.core.FfiSendState.PERMANENT_ERROR -> Text(
-                        "Could not be sent",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    else -> {}
-                }
+                SendStateLine(state, event, media != null)
             }
 
             ReactionChips(state, event)
@@ -1678,6 +2437,8 @@ private fun BubbleTimestamp(time: String) {
         time,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        softWrap = false,
     )
 }
 
@@ -1759,18 +2520,203 @@ internal fun StateLine(state: CommuneState, event: FfiTimelineItem.Event) {
     }
 }
 
-/// An audio message played inside its bubble: play/pause and a
-/// progress line, no jump to a full screen for a few seconds of sound.
+/// In place of the composer in a room our own member may only read, in the
+/// words the desktop uses.
 @Composable
-private fun AudioBubblePlayer(state: CommuneState, uniqueId: String) {
+internal fun NoSendPermission() {
+    Text(
+        "You don’t have permission to send messages to this room",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+    )
+}
+
+/// Why nothing written now is going out: the room sends in order, and a
+/// message that was refused holds back the rest. It may be out of sight,
+/// further up or in a thread, so this is said beside the composer.
+@Composable
+internal fun SendsBlockedBar(state: CommuneState) {
+    if (!state.sendsBlocked) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+    ) {
+        Text(
+            "A message was not sent, and the ones after it are waiting",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.TextButton(onClick = { state.retrySends() }) {
+            Text("Try Again")
+        }
+    }
+}
+
+/// A refused edit, with its text to be copied before it is gone.
+@Composable
+internal fun RefusedEditDialog(state: CommuneState) {
+    val (message, text) = state.refusedEdit ?: return
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.dismissRefusedEdit() },
+        title = { Text("Edit Not Saved") },
+        text = { Text("$message The message is as it was before.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                state.dismissRefusedEdit()
+            }) { Text("Copy My Text") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { state.dismissRefusedEdit() }) {
+                Text("Close")
+            }
+        },
+    )
+}
+
+/// How far a message of one's own has got, under its words: a clock while
+/// it waits in the send queue — which is where a message written offline
+/// sits, looking otherwise exactly like one that was delivered — and the
+/// failure, with the way to try again or give up, when it did not go.
+/// A file on its way up shows how much of it has gone and can be stopped.
+/// Nothing is drawn once the server has the message.
+@Composable
+private fun SendStateLine(state: CommuneState, event: FfiTimelineItem.Event, isMedia: Boolean) {
+    val sendState = event.sendState ?: return
+    val small = MaterialTheme.typography.labelSmall
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    when (sendState) {
+        io.github.steeb_k.commune.core.FfiSendState.SENDING -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 2.dp),
+        ) {
+            val progress = event.uploadProgress
+            if (isMedia && progress != null) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.width(72.dp),
+                )
+                Spacer(Modifier.size(6.dp))
+                Text("Uploading ${(progress * 100).roundToInt()}%", style = small, color = dim)
+            } else {
+                Icon(
+                    Icons.Outlined.Schedule,
+                    contentDescription = null,
+                    tint = dim,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.size(4.dp))
+                Text("Sending…", style = small, color = dim)
+            }
+            if (isMedia) {
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    "Cancel",
+                    style = small,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { state.discardEcho(event.uniqueId) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+        }
+        // The connection's doing, and tried again by itself: not a failure
+        // to act on, so it does not look like one.
+        io.github.steeb_k.commune.core.FfiSendState.RECOVERABLE_ERROR -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 2.dp),
+        ) {
+            Icon(
+                Icons.Outlined.Schedule,
+                contentDescription = null,
+                tint = dim,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.size(4.dp))
+            Text("Waiting to send…", style = small, color = dim)
+        }
+        io.github.steeb_k.commune.core.FfiSendState.PERMANENT_ERROR -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 2.dp),
+        ) {
+            Icon(
+                Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.size(4.dp))
+            Text(
+                when (event.sendFailure) {
+                    io.github.steeb_k.commune.core.FfiSendFailure.NOT_ALLOWED ->
+                        "Not sent: no permission"
+                    io.github.steeb_k.commune.core.FfiSendFailure.TOO_LARGE ->
+                        "Not sent: too large"
+                    io.github.steeb_k.commune.core.FfiSendFailure.UNTRUSTED ->
+                        "Not sent: unverified sessions"
+                    io.github.steeb_k.commune.core.FfiSendFailure.MISSING_FILE ->
+                        "Not sent: the file is gone"
+                    else -> "Not sent"
+                },
+                style = small,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(Modifier.size(8.dp))
+            // It can be tried again, as on the desktop: trying
+            // something the server will refuse again is harmless, and the
+            // reason may have been fixed.
+            Text(
+                "Retry",
+                style = small,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { state.retrySends() }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+            Spacer(Modifier.size(4.dp))
+            Text(
+                "Discard",
+                style = small,
+                color = dim,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { state.discardEcho(event.uniqueId) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+        io.github.steeb_k.commune.core.FfiSendState.SENT -> {}
+    }
+}
+
+/// An audio message played inside its bubble: play/pause, the waveform
+/// the message carries — or a plain progress line when it carries none —
+/// and how far in it is, out of how long it runs. A voice message is only
+/// that; an audio file also says its name.
+@Composable
+private fun AudioBubblePlayer(
+    state: CommuneState,
+    event: FfiTimelineItem.Event,
+    media: FfiEventKind.Media,
+) {
+    val uniqueId = event.uniqueId
     val context = androidx.compose.ui.platform.LocalContext.current
-    var path by remember(uniqueId) { mutableStateOf<String?>(null) }
     var player by remember(uniqueId) {
         mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null)
     }
     var playing by remember(uniqueId) { mutableStateOf(false) }
     var position by remember(uniqueId) { mutableStateOf(0f) }
+    var elapsedMs by remember(uniqueId) { mutableStateOf(0L) }
+    // What the player says the length is, once it knows; the event's own
+    // word for it until then, and for good when the player never says.
+    var playerDurationMs by remember(uniqueId) { mutableStateOf<Long?>(null) }
     var loading by remember(uniqueId) { mutableStateOf(false) }
+    var failed by remember(uniqueId) { mutableStateOf(false) }
 
     // The player is this bubble's; it goes when the bubble does.
     androidx.compose.runtime.DisposableEffect(uniqueId) {
@@ -1785,6 +2731,8 @@ private fun AudioBubblePlayer(state: CommuneState, uniqueId: String) {
         while (playing) {
             player?.let { current ->
                 val duration = current.duration
+                if (duration > 0) playerDurationMs = duration
+                elapsedMs = current.currentPosition.coerceAtLeast(0)
                 position = if (duration > 0) {
                     (current.currentPosition.toFloat() / duration).coerceIn(0f, 1f)
                 } else {
@@ -1795,68 +2743,156 @@ private fun AudioBubblePlayer(state: CommuneState, uniqueId: String) {
                 ) {
                     playing = false
                     position = 0f
+                    elapsedMs = 0
+                    current.pause()
                     current.seekTo(0)
                 }
             }
-            kotlinx.coroutines.delay(200)
+            kotlinx.coroutines.delay(100)
         }
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val durationMs = media.durationMs?.toLong()?.takeIf { it > 0 } ?: playerDurationMs
+    val toggle = {
+        val existing = player
+        if (existing != null) {
+            if (existing.isPlaying) {
+                existing.pause()
+                playing = false
+            } else {
+                existing.play()
+                playing = true
+            }
+        } else {
+            // First press fetches the file, then starts it.
+            loading = true
+            failed = false
+            state.fetchMediaPath(uniqueId) { fetched ->
+                loading = false
+                if (fetched == null) {
+                    failed = true
+                    return@fetchMediaPath
+                }
+                val created = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+                created.setMediaItem(
+                    androidx.media3.common.MediaItem.fromUri(
+                        android.net.Uri.fromFile(java.io.File(fetched))
+                    )
+                )
+                created.prepare()
+                created.play()
+                player = created
+                playing = true
+            }
+        }
+    }
+
+    Column(
         modifier = Modifier
             .padding(bottom = 4.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
     ) {
-        IconButton(
-            onClick = {
-                val existing = player
-                if (existing != null) {
-                    if (existing.isPlaying) {
-                        existing.pause()
-                        playing = false
-                    } else {
-                        existing.play()
-                        playing = true
-                    }
-                    return@IconButton
-                }
-                // First press fetches the file, then starts it.
-                loading = true
-                state.fetchMediaPath(uniqueId) { fetched ->
-                    loading = false
-                    path = fetched
-                    if (fetched == null) return@fetchMediaPath
-                    val created = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
-                    created.setMediaItem(
-                        androidx.media3.common.MediaItem.fromUri(
-                            android.net.Uri.fromFile(java.io.File(fetched))
-                        )
-                    )
-                    created.prepare()
-                    created.play()
-                    player = created
-                    playing = true
-                }
-            },
-            enabled = !loading,
-        ) {
-            Icon(
-                if (playing) {
-                    androidx.compose.material.icons.Icons.Filled.Pause
-                } else {
-                    androidx.compose.material.icons.Icons.Filled.PlayArrow
-                },
-                contentDescription = if (playing) "Pause" else "Play",
-                tint = MaterialTheme.colorScheme.primary,
+        if (!media.isVoice) {
+            Text(
+                media.filename?.takeIf { it.isNotBlank() } ?: "Audio",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp).widthIn(max = 220.dp),
             )
         }
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { position },
-            modifier = Modifier.width(140.dp),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = toggle, enabled = !loading) {
+                if (loading) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Icon(
+                        if (playing) {
+                            androidx.compose.material.icons.Icons.Filled.Pause
+                        } else {
+                            androidx.compose.material.icons.Icons.Filled.PlayArrow
+                        },
+                        contentDescription = when {
+                            playing -> "Pause"
+                            media.isVoice -> "Play voice message"
+                            else -> "Play"
+                        },
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (media.waveform.size >= 2) {
+                Waveform(
+                    media.waveform,
+                    played = position,
+                    modifier = Modifier.width(140.dp).height(32.dp),
+                )
+            } else {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { position },
+                    modifier = Modifier.width(140.dp),
+                )
+            }
+            Spacer(Modifier.size(10.dp))
+            val started = playing || elapsedMs > 0
+            Text(
+                when {
+                    failed -> "Could not load"
+                    durationMs == null ->
+                        if (started) io.github.steeb_k.commune.MediaFiles.formatDuration(elapsedMs)
+                        else if (media.isVoice) "Voice" else ""
+                    started ->
+                        io.github.steeb_k.commune.MediaFiles.formatDuration(elapsedMs) + " / " +
+                            io.github.steeb_k.commune.MediaFiles.formatDuration(durationMs)
+                    else -> io.github.steeb_k.commune.MediaFiles.formatDuration(durationMs)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = if (failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/// The waveform of an audio message as bars, the part already played in
+/// the accent color. At most forty bars are drawn however many samples the
+/// message sent, each the loudest of the samples it stands for.
+@Composable
+private fun Waveform(samples: List<Float>, played: Float, modifier: Modifier) {
+    val bars = remember(samples) {
+        val count = minOf(40, samples.size)
+        List(count) { bar ->
+            val from = bar * samples.size / count
+            val to = maxOf(from + 1, (bar + 1) * samples.size / count)
+            samples.subList(from, minOf(to, samples.size)).max().coerceIn(0f, 1f)
+        }
+    }
+    val playedColor = MaterialTheme.colorScheme.primary
+    val restColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val slot = size.width / bars.size
+        val barWidth = (slot * 0.6f).coerceAtLeast(1f)
+        bars.forEachIndexed { index, level ->
+            val barHeight = (size.height * level).coerceAtLeast(barWidth)
+            val x = index * slot + (slot - barWidth) / 2f
+            drawRoundRect(
+                color = if ((index + 0.5f) / bars.size <= played) playedColor else restColor,
+                topLeft = androidx.compose.ui.geometry.Offset(x, (size.height - barHeight) / 2f),
+                size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f),
+            )
+        }
     }
 }
 
@@ -1957,6 +2993,108 @@ internal fun CenteredDivider(label: String) {
     }
 }
 
+/// Where the completed mentions of the given text are: each `@Name` whose
+/// name is one of the given ones, longest first so that "Bob Fischer" is
+/// not taken for "Bob", and which ends where a word ends.
+internal fun mentionRanges(text: String, names: List<String>): List<IntRange> {
+    if (names.isEmpty() || !text.contains('@')) return emptyList()
+    val ranges = mutableListOf<IntRange>()
+    var at = text.indexOf('@')
+    while (at >= 0) {
+        val name = names.firstOrNull { name ->
+            text.startsWith(name, at + 1) &&
+                text.getOrNull(at + 1 + name.length)?.isLetterOrDigit() != true
+        }
+        if (name != null && (at == 0 || !text[at - 1].isLetterOrDigit())) {
+            ranges += at..(at + name.length)
+            at = text.indexOf('@', at + name.length + 1)
+        } else {
+            at = text.indexOf('@', at + 1)
+        }
+    }
+    return ranges
+}
+
+/// When the change from `old` to `new` is one character deleted from
+/// inside a completed mention, the value with the whole mention gone;
+/// null for every other change.
+internal fun wholeMentionDelete(
+    old: androidx.compose.ui.text.input.TextFieldValue,
+    new: androidx.compose.ui.text.input.TextFieldValue,
+    names: List<String>,
+): androidx.compose.ui.text.input.TextFieldValue? {
+    if (!old.selection.collapsed || !new.selection.collapsed) return null
+    if (new.text.length != old.text.length - 1) return null
+    val at = new.selection.start
+    if (at > new.text.length) return null
+    // The same text with the one character at `at` missing.
+    if (!old.text.regionMatches(0, new.text, 0, at) ||
+        !old.text.regionMatches(at + 1, new.text, at, new.text.length - at)
+    ) {
+        return null
+    }
+    val range = mentionRanges(old.text, names).firstOrNull { at in it } ?: return null
+    return androidx.compose.ui.text.input.TextFieldValue(
+        old.text.removeRange(range.first, range.last + 1),
+        androidx.compose.ui.text.TextRange(range.first),
+    )
+}
+
+/// The shortcodes typed from habit, which the emoji table's names do not
+/// spell the same way.
+private val EMOJI_ALIASES = mapOf(
+    "smile" to "😄", "grin" to "😁", "laughing" to "😆", "joy" to "😂", "rofl" to "🤣",
+    "sweat_smile" to "😅", "wink" to "😉", "blush" to "😊", "heart_eyes" to "😍",
+    "kiss" to "😘", "thinking" to "🤔", "sunglasses" to "😎", "cry" to "😢", "sob" to "😭",
+    "angry" to "😠", "scream" to "😱", "party" to "🥳", "shrug" to "🤷", "facepalm" to "🤦",
+    "thumbsup" to "👍", "+1" to "👍", "thumbsdown" to "👎", "-1" to "👎", "ok_hand" to "👌",
+    "clap" to "👏", "wave" to "👋", "pray" to "🙏", "muscle" to "💪", "eyes" to "👀",
+    "heart" to "❤️", "broken_heart" to "💔", "fire" to "🔥", "tada" to "🎉", "rocket" to "🚀",
+    "star" to "⭐", "sparkles" to "✨", "100" to "💯", "check" to "✅",
+    "white_check_mark" to "✅", "x" to "❌", "warning" to "⚠️", "poop" to "💩",
+)
+
+/// An emoji's name the way a shortcode writes it.
+private fun shortcodeOf(label: String): String =
+    label.lowercase().replace(Regex("[^\\p{L}\\p{N}+]+"), "_").trim('_')
+
+/// The emoji a whole shortcode names: a habitual one, or the exact name
+/// of an emoji of the table.
+internal fun emojiForShortcode(name: String, table: List<Emoji>): String? {
+    val wanted = name.lowercase()
+    EMOJI_ALIASES[wanted]?.let { return it }
+    return table.firstOrNull { shortcodeOf(it.label) == wanted }?.emoji
+}
+
+/// Up to six emoji for a shortcode being typed, each with the name it is
+/// offered under: the habitual shortcodes first, then names that start
+/// with what was typed, then names with a word that does.
+internal fun emojiCompletions(query: String, table: List<Emoji>): List<Pair<String, String>> {
+    val wanted = query.lowercase()
+    val found = LinkedHashMap<String, String>()
+    for ((alias, emoji) in EMOJI_ALIASES) {
+        if (alias.startsWith(wanted)) found.putIfAbsent(emoji, alias)
+    }
+    for (emoji in table) {
+        if (found.size >= 6) break
+        val code = shortcodeOf(emoji.label)
+        if (code.startsWith(wanted)) found.putIfAbsent(emoji.emoji, code)
+    }
+    if (found.size < 6) {
+        val term = wanted.replace('_', ' ').trim()
+        val terms = EmojiData.tokenize(term)
+        if (terms.isNotEmpty()) {
+            for (emoji in table) {
+                if (found.size >= 6) break
+                if (EmojiData.matches(terms, emoji)) {
+                    found.putIfAbsent(emoji.emoji, shortcodeOf(emoji.label))
+                }
+            }
+        }
+    }
+    return found.entries.take(6).map { it.key to it.value }
+}
+
 /// The composer: attach and emoji at the start (placeholders until their
 /// chunks), the entry, and the round send button — the GTK toolbar row.
 @Composable
@@ -1965,11 +3103,17 @@ internal fun Composer(
     onTyping: (Boolean) -> Unit,
     onAttach: (() -> Unit)? = null,
     // A photo from the system camera app, which comes back through the
-    // same "Send File?" preview a picked file does.
+    // same attachment preview page a picked file does.
     onTakePhoto: (() -> Unit)? = null,
+    // Pictures and videos from the system photo picker, and a video from
+    // the camera app; both land on the same preview page.
+    onPickMedia: (() -> Unit)? = null,
+    onRecordVideo: (() -> Unit)? = null,
     onGif: (() -> Unit)? = null,
     onVoice: (() -> Unit)? = null,
     onLocation: (() -> Unit)? = null,
+    // Opens the page a poll is written on.
+    onPoll: (() -> Unit)? = null,
     members: List<io.github.steeb_k.commune.core.FfiMember> = emptyList(),
     emoticons: List<io.github.steeb_k.commune.core.FfiSticker> = emptyList(),
     // The room's saved draft, and where to keep it: the GTK composer
@@ -1984,9 +3128,31 @@ internal fun Composer(
     // so it can be finished before it goes; taken once.
     prefill: String? = null,
     onPrefillTaken: () -> Unit = {},
+    // Names the reply or the edit that was just armed, null when neither
+    // is: a new one puts the cursor in the entry and raises the keyboard,
+    // since arming either is the start of typing.
+    focusRequest: Any? = null,
 ) {
     var draft by remember {
         mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
+    }
+    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusRequest) {
+        if (focusRequest == null) return@LaunchedEffect
+        // Twice: at once, which is enough after a swipe, and again when the
+        // action sheet has gone — it is a window of its own, the room's
+        // window has no focus while it is leaving, and a keyboard asked for
+        // by a window without focus does not come.
+        repeat(2) { attempt ->
+            if (attempt > 0) kotlinx.coroutines.delay(350)
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Not laid out yet; the second attempt is after it is.
+            }
+            keyboard?.show()
+        }
     }
     var wasEditing by remember { mutableStateOf(false) }
     LaunchedEffect(editBody) {
@@ -2035,15 +3201,33 @@ internal fun Composer(
         }
     }
 
+    // The word being typed is the one the cursor is at the end of, which
+    // is the end of the text only while nothing after it has been written.
+    val cursor = draft.selection.end.coerceIn(0, draft.text.length)
+    val currentWord = draft.text.substring(0, cursor)
+        .substringAfterLast(' ').substringAfterLast('\n')
+    // Put the given text where the word being typed is.
+    val completeWord: (String) -> Unit = { replacement ->
+        val start = cursor - currentWord.length
+        val text = draft.text.substring(0, start) + replacement + draft.text.substring(cursor)
+        draft = androidx.compose.ui.text.input.TextFieldValue(
+            text,
+            androidx.compose.ui.text.TextRange(start + replacement.length),
+        )
+    }
+
     // Mention completion: the word being typed, when it starts with @.
-    val currentWord = draft.text.substringAfterLast(' ').substringAfterLast('\n')
     val mentionQuery = currentWord.takeIf { it.startsWith("@") && it.length > 1 }?.drop(1)
     val matches = mentionQuery?.let { query ->
         members.filter { it.displayName.startsWith(query, ignoreCase = true) }.take(4)
     }.orEmpty()
 
     if (matches.isNotEmpty()) {
-        Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+        ) {
             for (member in matches) {
                 Text(
                     member.displayName,
@@ -2053,14 +3237,7 @@ internal fun Composer(
                         .padding(end = 8.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable {
-                            val text = draft.text.dropLast(currentWord.length) +
-                                "@" + member.displayName + " "
-                            draft = androidx.compose.ui.text.input.TextFieldValue(
-                                text,
-                                androidx.compose.ui.text.TextRange(text.length),
-                            )
-                        }
+                        .clickable { completeWord("@" + member.displayName + " ") }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
@@ -2075,8 +3252,45 @@ internal fun Composer(
         emoticons.filter { it.shortcode.startsWith(query, ignoreCase = true) }.take(4)
     }.orEmpty()
 
-    if (emoticonMatches.isNotEmpty()) {
-        Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+    // …and from the emoji table the reaction chooser uses, by the same
+    // `:name`. The table has names and keywords rather than shortcodes, so
+    // a name is matched with its spaces written as underscores, and the
+    // handful of shortcodes everybody types from habit are known by heart.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var emojiTable by remember { mutableStateOf<List<Emoji>>(emptyList()) }
+    LaunchedEffect(currentWord.startsWith(":")) {
+        if (currentWord.startsWith(":") && emojiTable.isEmpty()) {
+            emojiTable = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                EmojiData.load(context)
+            }
+        }
+    }
+    val emojiMatches = remember(emoticonQuery, emojiTable) {
+        emoticonQuery
+            ?.takeIf { it.length >= 2 }
+            ?.let { emojiCompletions(it, emojiTable) }
+            .orEmpty()
+    }
+    // A shortcode typed whole, closing colon and all, becomes its emoji —
+    // unless one of the account's own emoticons goes by that name, which
+    // then stays as written for the send to turn into its picture.
+    LaunchedEffect(currentWord, emojiTable) {
+        if (currentWord.length < 3 || !currentWord.startsWith(":") ||
+            !currentWord.endsWith(":")
+        ) {
+            return@LaunchedEffect
+        }
+        val name = currentWord.substring(1, currentWord.length - 1)
+        if (emoticons.any { it.shortcode == name }) return@LaunchedEffect
+        emojiForShortcode(name, emojiTable)?.let { completeWord(it) }
+    }
+
+    if (emoticonMatches.isNotEmpty() || emojiMatches.isNotEmpty()) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+        ) {
             for (emoticon in emoticonMatches) {
                 Text(
                     ":${emoticon.shortcode}:",
@@ -2086,17 +3300,54 @@ internal fun Composer(
                         .padding(end = 8.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable {
-                            val text = draft.text.dropLast(currentWord.length) +
-                                ":" + emoticon.shortcode + ": "
-                            draft = androidx.compose.ui.text.input.TextFieldValue(
-                                text,
-                                androidx.compose.ui.text.TextRange(text.length),
-                            )
-                        }
+                        .clickable { completeWord(":" + emoticon.shortcode + ": ") }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
+            for ((emoji, name) in emojiMatches) {
+                Text(
+                    "$emoji  $name",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { completeWord(emoji) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+
+    // A completed mention is still the characters `@Name` in the entry —
+    // that is what the send finds it by — but it is drawn as the pill it
+    // will be, and a backspace into it takes the whole of it: half a
+    // mention is not a mention, and was sent as plain text.
+    val mentionNames = remember(members) {
+        members.map { it.displayName }.filter { it.isNotBlank() }.distinct()
+            .sortedByDescending { it.length }
+    }
+    val pillStyle = androidx.compose.ui.text.SpanStyle(
+        color = MaterialTheme.colorScheme.primary,
+        background = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+        fontWeight = FontWeight.Medium,
+    )
+    val mentionPills = remember(mentionNames, pillStyle) {
+        androidx.compose.ui.text.input.VisualTransformation { text ->
+            val ranges = mentionRanges(text.text, mentionNames)
+            androidx.compose.ui.text.input.TransformedText(
+                if (ranges.isEmpty()) {
+                    text
+                } else {
+                    androidx.compose.ui.text.buildAnnotatedString {
+                        append(text)
+                        for (range in ranges) addStyle(pillStyle, range.first, range.last + 1)
+                    }
+                },
+                androidx.compose.ui.text.input.OffsetMapping.Identity,
+            )
         }
     }
 
@@ -2121,7 +3372,8 @@ internal fun Composer(
                         android.os.SystemClock.uptimeMillis() - attachMenuDismissedAt < 300
                     if (!justDismissed) attachMenuOpen = true
                 },
-                enabled = onAttach != null || onTakePhoto != null || onLocation != null,
+                enabled = onAttach != null || onTakePhoto != null || onLocation != null ||
+                    onPickMedia != null || onRecordVideo != null || onPoll != null,
             ) {
                 Icon(
                     androidx.compose.ui.res.painterResource(
@@ -2154,30 +3406,24 @@ internal fun Composer(
                     dismissOnClickOutside = true,
                 ),
             ) {
-                if (onAttach != null) {
+                // What is reached for most first: the gallery, the camera,
+                // and then everything else a file can be.
+                val entries = listOf(
+                    Triple("Photos and Videos", Icons.Outlined.PhotoLibrary, onPickMedia),
+                    Triple("Take Photo", Icons.Outlined.PhotoCamera, onTakePhoto),
+                    Triple("Record Video", Icons.Outlined.Videocam, onRecordVideo),
+                    Triple("Attach File", Icons.Outlined.AttachFile, onAttach),
+                    Triple("Share Location", Icons.Outlined.MyLocation, onLocation),
+                    Triple("Poll", Icons.Outlined.Poll, onPoll),
+                )
+                for ((label, icon, action) in entries) {
+                    if (action == null) continue
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Attach File") },
+                        text = { Text(label) },
+                        leadingIcon = { Icon(icon, contentDescription = null) },
                         onClick = {
                             attachMenuOpen = false
-                            onAttach()
-                        },
-                    )
-                }
-                if (onTakePhoto != null) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Take Photo") },
-                        onClick = {
-                            attachMenuOpen = false
-                            onTakePhoto()
-                        },
-                    )
-                }
-                if (onLocation != null) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Share Location") },
-                        onClick = {
-                            attachMenuOpen = false
-                            onLocation()
+                            action()
                         },
                     )
                 }
@@ -2190,17 +3436,19 @@ internal fun Composer(
                 androidx.compose.ui.res.painterResource(
                     io.github.steeb_k.commune.R.drawable.ic_sticker_symbolic
                 ),
-                contentDescription = "GIFs",
+                contentDescription = "Stickers and GIFs",
             )
         }
         OutlinedTextField(
             value = draft,
-            onValueChange = {
-                draft = it
-                onTyping(it.text.isNotBlank())
+            onValueChange = { changed ->
+                val next = wholeMentionDelete(draft, changed, mentionNames) ?: changed
+                draft = next
+                onTyping(next.text.isNotBlank())
             },
             placeholder = { Text("Message") },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).focusRequester(focusRequester),
+            visualTransformation = mentionPills,
             maxLines = 5,
             shape = RoundedCornerShape(24.dp),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -2250,7 +3498,7 @@ internal fun Composer(
 /// While a voice message records: discard on the left, a live red dot
 /// and elapsed time, send on the right.
 @Composable
-private fun RecordingBar(state: CommuneState) {
+internal fun RecordingBar(state: CommuneState) {
     var elapsed by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {

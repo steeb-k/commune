@@ -17,13 +17,15 @@ use ruma::api::client::push::{Pusher, PusherIds, PusherInit, PusherKind, get_pus
 use tracing::{debug, info};
 
 mod body;
+mod notified;
 mod pushed;
 mod settings;
 
 pub(crate) use self::settings::spawn_load;
 pub use self::{
     body::NotificationBody,
-    pushed::{PushedNotification, fetch_pushed_event},
+    notified::{NotifiedEvent, notified_event},
+    pushed::{PushedFetchError, PushedNotification, fetch_pushed_event},
     settings::{
         NotificationsError, NotificationsGlobalSetting, NotificationsRoomSetting,
         NotificationsSettings, NotificationsSpecialRule,
@@ -57,6 +59,12 @@ impl UserFacingError for PushError {
 /// endpoint about to be registered again — two pushers, one endpoint,
 /// every notification twice.
 const LEGACY_APP_ID: &str = "io.github.steeb_k.commune.skeleton";
+
+/// The key, in a pusher's data, of the user the pusher belongs to. The
+/// homeserver returns a pusher's data with every push it sends through
+/// it, which is how the embedder tells whose push it is holding: the
+/// endpoint is the device's, shared by every account signed in on it.
+pub const PUSHER_USER_ID_KEY: &str = "commune_user_id";
 
 impl super::Session {
     /// Point the homeserver's push at the given gateway.
@@ -109,6 +117,7 @@ impl super::Session {
         let client = self.client();
         let gateway_url = gateway_url.to_owned();
         let pushkey = pushkey.to_owned();
+        let user_id = self.user_id().clone();
 
         spawn_tokio!(async move {
             // The legacy registration goes first, and it is keyed on this
@@ -129,7 +138,14 @@ impl super::Session {
                 .await
                 .is_ok_and(|response| {
                     response.pushers.iter().any(|pusher| {
-                        pusher.ids.app_id == config::app_id() && pusher.ids.pushkey == pushkey
+                        pusher.ids.app_id == config::app_id()
+                            && pusher.ids.pushkey == pushkey
+                            && matches!(
+                                &pusher.kind,
+                                PusherKind::Http(data)
+                                    if data.data.get(PUSHER_USER_ID_KEY).and_then(|v| v.as_str())
+                                        == Some(user_id.as_str())
+                            )
                     })
                 });
             if already {
@@ -140,7 +156,13 @@ impl super::Session {
             // No `format`, which the specification reads as "send the
             // whole event". Deliberate — see the note on this method, and
             // do not narrow it without changing `Push.kt` too.
-            let data = HttpPusherData::new(gateway_url);
+            let mut data = HttpPusherData::new(gateway_url);
+            // Handed back by the homeserver in every push, under
+            // `devices[].data`: with several accounts on one device the
+            // endpoint is shared, and this is the only thing in the
+            // payload that says which of them a push is for.
+            data.data
+                .insert(PUSHER_USER_ID_KEY.to_owned(), user_id.as_str().into());
 
             let pusher: Pusher = PusherInit {
                 ids: PusherIds::new(pushkey, config::app_id().to_owned()),
@@ -158,8 +180,17 @@ impl super::Session {
             }
             .into();
 
+            // `append`: without it the homeserver must remove every other
+            // user's pusher with this pushkey and application ID — which
+            // is the device's one endpoint, so registering a second
+            // account would silently unregister the first.
+            let mut request = set_pusher::v3::Request::post(pusher);
+            if let set_pusher::v3::PusherAction::Post(post) = &mut request.action {
+                post.append = true;
+            }
+
             client
-                .send(set_pusher::v3::Request::post(pusher))
+                .send(request)
                 .await
                 .map(|_| ())
                 .map_err(|error| PushError::Server(Box::new(error.into())))?;

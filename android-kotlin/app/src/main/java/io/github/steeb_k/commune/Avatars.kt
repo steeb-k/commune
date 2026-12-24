@@ -78,9 +78,16 @@ internal fun senderPerson(
     roomId: String,
     senderId: String,
     fallbackName: String? = null,
+    account: String? = null,
 ): Person {
+    // In the account the notification is for, when it says: the store
+    // that knows the room's members, and the homeserver that can be asked
+    // for their pictures, are that account's and not the active one's.
     val member = try {
-        runBlocking { app.roomMember(roomId, senderId) }
+        runBlocking {
+            if (account.isNullOrEmpty()) app.roomMember(roomId, senderId)
+            else app.roomMemberAs(account, roomId, senderId)
+        }
     } catch (_: Exception) {
         null
     }
@@ -91,7 +98,10 @@ internal fun senderPerson(
     }
     val picture = member?.avatarUrl?.let { url ->
         try {
-            runBlocking { app.getAvatar(url, AVATAR_ICON_SIZE.toUInt()) }
+            runBlocking {
+                if (account.isNullOrEmpty()) app.getAvatar(url, AVATAR_ICON_SIZE.toUInt())
+                else app.getAvatarAs(account, url, AVATAR_ICON_SIZE.toUInt())
+            }
                 ?.let { BitmapFactory.decodeFile(it) }
         } catch (_: Exception) {
             null

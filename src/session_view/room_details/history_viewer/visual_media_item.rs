@@ -53,6 +53,10 @@ mod imp {
         #[template_child]
         overlay: TemplateChild<gtk::Overlay>,
         #[template_child]
+        selected_icon: TemplateChild<gtk::Image>,
+        /// The binding showing whether the event is picked.
+        selected_binding: RefCell<Option<glib::Binding>>,
+        #[template_child]
         picture: TemplateChild<gtk::Picture>,
         #[template_child]
         play_icon: TemplateChild<gtk::Image>,
@@ -139,6 +143,18 @@ mod imp {
             self.preview.take();
             self.picture.set_paintable(None::<&gdk::Paintable>);
             self.state_icon.set_visible(false);
+
+            if let Some(binding) = self.selected_binding.take() {
+                binding.unbind();
+            }
+            self.selected_icon.set_visible(false);
+            if let Some(event) = &event {
+                let binding = event
+                    .bind_property("selected", &*self.selected_icon, "visible")
+                    .sync_create()
+                    .build();
+                self.selected_binding.replace(Some(binding));
+            }
 
             self.event.replace(event);
 
@@ -315,6 +331,15 @@ mod imp {
             else {
                 return;
             };
+
+            // In the selection mode a click picks the media, or lets go of it.
+            if media_history_viewer.is_selecting() {
+                if let Some(event) = self.event.borrow().as_ref() {
+                    event.set_selected(!event.selected());
+                }
+                media_history_viewer.selection_changed();
+                return;
+            }
 
             media_history_viewer.show_media_viewer(&obj);
         }

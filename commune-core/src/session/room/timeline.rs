@@ -14,10 +14,11 @@
 //! it can do, and the application's `Timeline` is a view over this one.
 
 use std::{
+    collections::{HashMap, HashSet, hash_map::Entry},
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -37,11 +38,12 @@ use matrix_sdk_ui::timeline::{
     TimelineItem as SdkTimelineItem, default_event_filter,
 };
 use ruma::{
-    EventId, OwnedEventId, UInt, UserId,
+    EventId, OwnedEventId, RoomId, UInt, UserId,
     api::client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
     events::{
         AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncStateEvent,
         AnySyncTimelineEvent, Mentions, SyncMessageLikeEvent, SyncStateEvent,
+        receipt::ReceiptThread,
         room::message::{
             LocationMessageEventContent, MessageType, RoomMessageEventContent,
             RoomMessageEventContentWithoutRelation,
@@ -51,9 +53,13 @@ use ruma::{
     },
     room_version_rules::RoomVersionRules,
 };
-use tracing::{error, warn};
+use tracing::{debug, error, warn};
 
-use super::{RoomCategory, WeakSession};
+use super::{
+    RoomCategory, WeakSession,
+    poll::{NewPoll, Poll, PollError, PollForm, StablePolls, polls_in_timelines},
+    thread_receipts::{ReceiptTarget, thread_receipt_target},
+};
 use crate::{
     RUNTIME, UserFacingError,
     klipy::SelectedGif,
@@ -214,12 +220,17 @@ pub enum TimelineFocusKind {
 
 #[derive(Debug)]
 struct TimelineInner {
+    /// The task of [`Timeline::watch_category()`], ended with the timeline.
+    category_watch: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
     /// The room API of the SDK.
     matrix_room: matrix_sdk::room::Room,
     /// The session the room belongs to, for what a reaction records.
     session: WeakSession,
     /// What this timeline shows.
     focus: TimelineFocusKind,
+    /// What the unique ID of every item of this timeline starts with;
+    /// `None` for the live timeline. See [`Timeline::owns_item()`].
+    id_prefix: Option<String>,
     /// The underlying SDK timeline.
     matrix_timeline: tokio::sync::OnceCell<Arc<SdkTimeline>>,
     /// Whether this is the timeline of the server notices room.
@@ -241,6 +252,9 @@ struct TimelineInner {
     is_loading_start: SharedObservable<bool>,
     /// Whether events are being loaded at the end of the timeline.
     is_loading_end: SharedObservable<bool>,
+    /// The event of our own that a receipt for this thread was last sent
+    /// on. See [`Timeline::send_thread_receipt_on_own()`].
+    own_thread_receipt: std::sync::Mutex<Option<OwnedEventId>>,
 }
 
 impl TimelineInner {
@@ -257,6 +271,19 @@ impl TimelineInner {
         }
         if matches!(self.focus, TimelineFocusKind::Event { .. }) {
             self.has_reached_end.set_if_not_eq(false);
+        }
+    }
+}
+
+impl Drop for TimelineInner {
+    fn drop(&mut self) {
+        if let Some(handle) = self
+            .category_watch
+            .get_mut()
+            .expect("mutex is not poisoned")
+            .take()
+        {
+            handle.abort();
         }
     }
 }
@@ -291,10 +318,28 @@ impl Timeline {
         focus: TimelineFocusKind,
         session: WeakSession,
     ) -> Self {
+        // The SDK numbers the items of each timeline from zero, so the
+        // third item of a thread and the third of the room would carry the
+        // same unique ID. Every timeline but the live one gets a prefix of
+        // its own — a letter for the kind and a number for the instance —
+        // which makes an ID say which timeline it came from, and keeps the
+        // items of a timeline that replaced another from being taken for
+        // the ones before.
+        static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
+        let id_prefix = match &focus {
+            TimelineFocusKind::Live => None,
+            TimelineFocusKind::Thread { .. } => Some('t'),
+            TimelineFocusKind::Pinned => Some('p'),
+            TimelineFocusKind::Event { .. } => Some('f'),
+        }
+        .map(|kind| format!("{kind}{}-", NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)));
+
         Self {
             inner: Arc::new(TimelineInner {
+                category_watch: std::sync::Mutex::new(None),
                 matrix_room,
                 focus,
+                id_prefix,
                 session,
                 matrix_timeline: tokio::sync::OnceCell::new(),
                 is_server_notice_room: Arc::new(AtomicBool::new(false)),
@@ -303,8 +348,18 @@ impl Timeline {
                 has_reached_end: SharedObservable::new(false),
                 is_loading_start: SharedObservable::new(false),
                 is_loading_end: SharedObservable::new(false),
+                own_thread_receipt: std::sync::Mutex::new(None),
             }),
         }
+    }
+
+    /// A timeline of the given room that belongs to no session, for the
+    /// drivers under `examples/`: everything works but the record of a
+    /// reaction's emoji, which is the session's.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn detached(matrix_room: matrix_sdk::room::Room, focus: TimelineFocusKind) -> Self {
+        Self::with_focus(matrix_room, focus, WeakSession::dead())
     }
 
     /// Follow the category of the room, for the event filter.
@@ -323,22 +378,78 @@ impl Timeline {
             .store(current == RoomCategory::ServerNotice, Ordering::Relaxed);
 
         let weak = Arc::downgrade(&self.inner);
-        RUNTIME.spawn(async move {
-            while let Some(category) = categories.next().await {
-                let Some(inner) = weak.upgrade() else {
-                    break;
-                };
-                inner
-                    .is_server_notice_room
-                    .store(category == RoomCategory::ServerNotice, Ordering::Relaxed);
-            }
-        });
+        let handle = RUNTIME
+            .spawn(async move {
+                while let Some(category) = categories.next().await {
+                    let Some(inner) = weak.upgrade() else {
+                        break;
+                    };
+                    inner
+                        .is_server_notice_room
+                        .store(category == RoomCategory::ServerNotice, Ordering::Relaxed);
+                }
+            })
+            .abort_handle();
+
+        // The task only looks at its weak reference when the category
+        // changes, which for most rooms is never: a thread, the pinned
+        // events or a focused timeline that was closed left it parked for
+        // as long as the room lived. Dropping the timeline ends it.
+        if let Some(previous) = self
+            .inner
+            .category_watch
+            .lock()
+            .expect("mutex is not poisoned")
+            .replace(handle)
+        {
+            previous.abort();
+        }
     }
 
     /// What this timeline shows.
     #[must_use]
     pub fn focus(&self) -> &TimelineFocusKind {
         &self.inner.focus
+    }
+
+    /// Whether an item with the given unique ID can only be this
+    /// timeline's.
+    ///
+    /// The unique IDs of a thread, of the pinned events and of a timeline
+    /// focused on an event start with a prefix no other timeline has; the
+    /// live timeline's are the SDK's bare numbers. So an ID that crossed
+    /// the FFI on its own can be taken back to the timeline that drew it,
+    /// rather than looked up in the live one, where the same number is
+    /// some other message.
+    #[must_use]
+    pub fn owns_item(&self, unique_id: &str) -> bool {
+        match &self.inner.id_prefix {
+            Some(prefix) => unique_id.starts_with(prefix.as_str()),
+            None => unique_id.bytes().all(|byte| byte.is_ascii_digit()),
+        }
+    }
+
+    /// Whether the event with the given ID is among the loaded items of
+    /// this timeline.
+    ///
+    /// A timeline that was never built holds nothing, and is not built to
+    /// answer.
+    pub async fn holds_event(&self, event_id: &EventId) -> bool {
+        let Some(matrix_timeline) = self.inner.matrix_timeline.get().cloned() else {
+            return false;
+        };
+        let event_id = event_id.to_owned();
+
+        spawn_tokio!(async move {
+            matrix_timeline
+                .items()
+                .await
+                .iter()
+                .filter_map(|item| item.as_event())
+                .any(|event| event.event_id() == Some(&*event_id))
+        })
+        .await
+        .expect("task was not aborted")
     }
 
     /// The loading state of the timeline.
@@ -430,6 +541,7 @@ impl Timeline {
                 match build_sdk_timeline(
                     inner.matrix_room.clone(),
                     inner.focus.clone(),
+                    inner.id_prefix.clone(),
                     inner.is_server_notice_room.clone(),
                 )
                 .await
@@ -492,6 +604,26 @@ impl Timeline {
         Some((values, stream))
     }
 
+    /// Ask the SDK for the event the given one replies to, when the
+    /// timeline does not hold its details.
+    ///
+    /// The application's `Event::fetch_missing_details()`: the reply row
+    /// asks for the replied-to event when it is not loaded, and the SDK
+    /// republishes the item once it has it, so the answer arrives through
+    /// the items stream. A failure leaves the item as it was.
+    pub async fn fetch_reply_details(&self, event_id: OwnedEventId) {
+        let Some(matrix_timeline) = self.matrix_timeline().await else {
+            return;
+        };
+
+        let handle =
+            spawn_tokio!(async move { matrix_timeline.fetch_details_for_event(&event_id).await });
+
+        if let Err(fetch_error) = handle.await.expect("task was not aborted") {
+            tracing::debug!("Could not fetch the details of a reply: {fetch_error}");
+        }
+    }
+
     /// Whether events are being loaded at the start of the timeline.
     #[must_use]
     pub fn is_loading_start(&self) -> bool {
@@ -524,8 +656,11 @@ impl Timeline {
     /// application loads batches until its caller says stop, which is
     /// [`Self::paginate_backwards_while()`]. A failure puts the timeline in
     /// the error state, which the state observable reports.
-    pub async fn paginate_backwards(&self) {
-        self.paginate_backwards_while(|| false).await;
+    ///
+    /// Returns `false` when the request failed: the state is shared with
+    /// the other direction, so it cannot say which of the two did.
+    pub async fn paginate_backwards(&self) -> bool {
+        self.paginate_backwards_while(|| false).await
     }
 
     /// Load events at the start of the timeline, batch after batch, until
@@ -534,13 +669,17 @@ impl Timeline {
     /// Nothing is loaded when the current state does not allow it. The
     /// timeline is loading at its start for the whole of the walk, not
     /// for each batch of it.
-    pub async fn paginate_backwards_while(&self, mut continue_fn: impl FnMut() -> bool) {
+    ///
+    /// Returns `false` when a request of this walk failed, and `true`
+    /// otherwise, including when nothing was loaded.
+    pub async fn paginate_backwards_while(&self, mut continue_fn: impl FnMut() -> bool) -> bool {
         if !self.can_paginate_backwards() {
-            return;
+            return true;
         }
         let Some(matrix_timeline) = self.matrix_timeline().await else {
-            return;
+            return true;
         };
+        let mut succeeded = true;
 
         let inner = &self.inner;
         inner.is_loading_start.set_if_not_eq(true);
@@ -561,6 +700,7 @@ impl Timeline {
                 Err(paginate_error) => {
                     error!("Could not load timeline: {paginate_error}");
                     inner.state.set_if_not_eq(LoadingState::Error);
+                    succeeded = false;
                     break;
                 }
             }
@@ -574,6 +714,8 @@ impl Timeline {
         if inner.state.get() != LoadingState::Error {
             inner.state.set_if_not_eq(LoadingState::Ready);
         }
+
+        succeeded
     }
 
     /// Whether more events can be loaded at the end of the timeline with
@@ -589,17 +731,28 @@ impl Timeline {
             && !self.has_reached_end()
     }
 
+    /// Load one batch of events at the end of the timeline, if the current
+    /// state allows it; what [`Self::paginate_backwards()`] is to the
+    /// start.
+    pub async fn paginate_forwards(&self) -> bool {
+        self.paginate_forwards_while(|| false).await
+    }
+
     /// Load events at the end of the timeline, batch after batch, until
     /// the given function says to stop or the end is reached.
     ///
     /// Nothing is loaded when the current state does not allow it.
-    pub async fn paginate_forwards_while(&self, mut continue_fn: impl FnMut() -> bool) {
+    ///
+    /// Returns `false` when a request of this walk failed, and `true`
+    /// otherwise, including when nothing was loaded.
+    pub async fn paginate_forwards_while(&self, mut continue_fn: impl FnMut() -> bool) -> bool {
         if !self.can_paginate_forwards() {
-            return;
+            return true;
         }
         let Some(matrix_timeline) = self.matrix_timeline().await else {
-            return;
+            return true;
         };
+        let mut succeeded = true;
 
         let inner = &self.inner;
         inner.is_loading_end.set_if_not_eq(true);
@@ -620,6 +773,7 @@ impl Timeline {
                 Err(paginate_error) => {
                     error!("Could not load timeline: {paginate_error}");
                     inner.state.set_if_not_eq(LoadingState::Error);
+                    succeeded = false;
                     break;
                 }
             }
@@ -633,6 +787,8 @@ impl Timeline {
         if inner.state.get() != LoadingState::Error {
             inner.state.set_if_not_eq(LoadingState::Ready);
         }
+
+        succeeded
     }
 
     /// Send the given receipt through this timeline, its type already
@@ -651,6 +807,27 @@ impl Timeline {
             return;
         };
 
+        // In a thread the newest event is not always one the homeserver
+        // takes a receipt on, and the SDK does not look.
+        let position = if let Some(root) = self.thread_root() {
+            let up_to = match &position {
+                ReceiptPosition::End => None,
+                ReceiptPosition::Event(event_id) => Some(event_id),
+            };
+            let Some(target) = self.thread_receipt_target(root, up_to).await else {
+                debug!("Nothing in the thread to send a read receipt on");
+                return;
+            };
+            if target.is_own {
+                self.send_thread_receipt_on_own(receipt_type, root, target.event_id)
+                    .await;
+                return;
+            }
+            ReceiptPosition::Event(target.event_id)
+        } else {
+            position
+        };
+
         let handle = spawn_tokio!(async move {
             match position {
                 ReceiptPosition::End => matrix_timeline.mark_as_read(receipt_type).await,
@@ -664,6 +841,64 @@ impl Timeline {
 
         if let Err(receipt_error) = handle.await.expect("task was not aborted") {
             error!("Could not send read receipt: {receipt_error}");
+        }
+    }
+
+    /// The event a receipt for the thread this timeline shows is to name.
+    async fn thread_receipt_target(
+        &self,
+        root: &EventId,
+        up_to: Option<&OwnedEventId>,
+    ) -> Option<ReceiptTarget> {
+        let matrix_room = self.inner.matrix_room.clone();
+        let root = root.to_owned();
+        let up_to = up_to.cloned();
+
+        spawn_tokio!(
+            async move { thread_receipt_target(&matrix_room, &root, up_to.as_deref()).await }
+        )
+        .await
+        .expect("task was not aborted")
+    }
+
+    /// Send a receipt for the thread this timeline shows on an event of our
+    /// own, which is all there is to name when nobody else has one in it.
+    ///
+    /// The SDK's timeline refuses such a receipt, or points it at whatever
+    /// of somebody else's comes before, be it a removal. It still says
+    /// something: replies this device does not hold yet may lie before ours.
+    /// Once for each event, since nothing here is told that it was sent.
+    async fn send_thread_receipt_on_own(
+        &self,
+        receipt_type: ApiReceiptType,
+        root: &EventId,
+        event_id: OwnedEventId,
+    ) {
+        let previous = self
+            .inner
+            .own_thread_receipt
+            .lock()
+            .expect("mutex is not poisoned")
+            .replace(event_id.clone());
+        if previous.as_ref() == Some(&event_id) {
+            return;
+        }
+
+        let matrix_room = self.inner.matrix_room.clone();
+        let thread = ReceiptThread::Thread(root.to_owned());
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .send_single_receipt(receipt_type, thread, event_id)
+                .await
+        });
+
+        if let Err(receipt_error) = handle.await.expect("task was not aborted") {
+            error!("Could not send read receipt: {receipt_error}");
+            self.inner
+                .own_thread_receipt
+                .lock()
+                .expect("mutex is not poisoned")
+                .take();
         }
     }
 
@@ -756,7 +991,7 @@ impl Timeline {
     /// content, with no relation.
     ///
     /// Sent through a thread timeline, the message carries the thread
-    /// relation; the SDK adds it.
+    /// relation, which is made here: see `thread_relation()`.
     pub async fn send_message(
         &self,
         content: RoomMessageEventContentWithoutRelation,
@@ -766,9 +1001,10 @@ impl Timeline {
             .await
             .ok_or(TimelineError::NoTimeline)?;
 
+        let relation = self.thread_relation(&matrix_timeline).await;
         let handle = spawn_tokio!(async move {
             matrix_timeline
-                .send(content.with_relation(None).into())
+                .send(content.with_relation(relation).into())
                 .await
         });
 
@@ -799,6 +1035,7 @@ impl Timeline {
         handle
             .await
             .expect("task was not aborted")
+            .map(|_send_handle| ())
             .map_err(|send_error| {
                 error!("Could not send reply: {send_error}");
                 TimelineError::from(send_error)
@@ -889,6 +1126,26 @@ impl Timeline {
         mime: mime::Mime,
         measure: MediaMeasure,
     ) -> Result<(), TimelineError> {
+        self.send_attachment_captioned(path, mime, measure, None)
+            .await
+    }
+
+    /// Send the file at the given path as an attachment, with the given
+    /// caption.
+    ///
+    /// The caption goes out the way the specification writes one: it is the
+    /// body of the message, and the name of the file moves to `filename`.
+    /// A blank caption is no caption.
+    pub async fn send_attachment_captioned(
+        &self,
+        path: PathBuf,
+        mime: mime::Mime,
+        measure: MediaMeasure,
+        caption: Option<String>,
+    ) -> Result<(), TimelineError> {
+        // Markdown, as `send_composed()` reads the composer's text: the
+        // Kotlin composer has no switch for it.
+        let caption = caption_content(caption.as_deref(), true);
         let size = std::fs::metadata(&path)
             .ok()
             .and_then(|metadata| UInt::new(metadata.len()));
@@ -931,7 +1188,7 @@ impl Timeline {
             _ => None,
         };
 
-        self.send_attachment_with(AttachmentSource::File(path), mime, info, thumbnail)
+        self.send_attachment_with(AttachmentSource::File(path), mime, info, thumbnail, caption)
             .await
     }
 
@@ -942,13 +1199,16 @@ impl Timeline {
     /// does with its own recorder's file; the bytes are sent under the
     /// given name — the application's translated "Voice message" — since
     /// that is what other clients show. The waveform the toolbar measures
-    /// is the embedder's to add.
+    /// with the desktop's media stack is the embedder's to measure and hand
+    /// over: samples between 0 and 1, which the SDK writes as the
+    /// `org.matrix.msc1767.audio` block's `waveform`.
     pub async fn send_voice(
         &self,
         path: PathBuf,
         mime: mime::Mime,
         duration_ms: u64,
         filename: String,
+        waveform: Option<Vec<f32>>,
     ) -> Result<(), TimelineError> {
         let bytes = std::fs::read(&path);
         if let Err(remove_error) = std::fs::remove_file(&path) {
@@ -961,21 +1221,28 @@ impl Timeline {
         let info = AttachmentInfo::Voice(BaseAudioInfo {
             duration: Some(Duration::from_millis(duration_ms)),
             size: u64::try_from(bytes.len()).ok().and_then(UInt::new),
-            waveform: None,
+            waveform: waveform.filter(|samples| !samples.is_empty()),
         });
 
-        self.send_attachment_with(AttachmentSource::Data { bytes, filename }, mime, info, None)
-            .await
+        self.send_attachment_with(
+            AttachmentSource::Data { bytes, filename },
+            mime,
+            info,
+            None,
+            None,
+        )
+        .await
     }
 
     /// Send the given attachment, after asking the homeserver's upload
     /// limit.
-    async fn send_attachment_with(
+    pub async fn send_attachment_with(
         &self,
         source: AttachmentSource,
         mime: mime::Mime,
         info: AttachmentInfo,
         thumbnail: Option<Thumbnail>,
+        caption: Option<ruma::events::room::message::TextMessageEventContent>,
     ) -> Result<(), TimelineError> {
         let matrix_timeline = self
             .matrix_timeline()
@@ -990,9 +1257,16 @@ impl Timeline {
         };
         check_upload_size(&self.inner.matrix_room.client(), size).await?;
 
+        if let Some(reply_to) = self.thread_reply_target(&matrix_timeline).await {
+            return self
+                .send_thread_attachment(source, mime, info, thumbnail, caption, reply_to)
+                .await;
+        }
+
         let config = AttachmentConfig {
             info: Some(info),
             thumbnail,
+            caption,
             ..Default::default()
         };
 
@@ -1009,6 +1283,139 @@ impl Timeline {
             .map_err(|send_error| {
                 error!("Could not send file: {send_error}");
                 TimelineError::from(send_error)
+            })
+    }
+
+    /// The root of the thread this timeline shows, when it shows one.
+    fn thread_root(&self) -> Option<&OwnedEventId> {
+        match &self.inner.focus {
+            TimelineFocusKind::Thread { root } => Some(root),
+            _ => None,
+        }
+    }
+
+    /// The thread relation of a message sent through this timeline, when
+    /// it shows a thread: the root, and for clients without threads a
+    /// fallback reply to the latest event on screen, or to the root while
+    /// nothing has loaded.
+    ///
+    /// The SDK would add the same relation by itself, but it reads the
+    /// thread's root off the latest event's own relation, and
+    /// `AnyMessageLikeEventContent::relation()` knows of none on a
+    /// sticker, a poll or a removed message. With one of those the newest
+    /// thing in the thread, the SDK took *it* for the root: the homeserver
+    /// refused the message ("Cannot start threads from an event with a
+    /// relation"), and the local echo, belonging to no thread on screen,
+    /// was drawn nowhere. The root is known here, so it is written here.
+    async fn thread_relation(
+        &self,
+        matrix_timeline: &SdkTimeline,
+    ) -> Option<ruma::events::room::message::Relation<RoomMessageEventContentWithoutRelation>> {
+        use ruma::events::room::message::Relation;
+
+        self.thread(matrix_timeline).await.map(Relation::Thread)
+    }
+
+    /// The thread a message sent through this timeline belongs to, when it
+    /// shows one: the root off the focus, and the latest event on screen —
+    /// or the root while nothing has loaded — for the fallback reply.
+    async fn thread(
+        &self,
+        matrix_timeline: &SdkTimeline,
+    ) -> Option<ruma::events::relation::Thread> {
+        let root = self.thread_root()?;
+        let latest = matrix_timeline
+            .items()
+            .await
+            .iter()
+            .rev()
+            .find_map(|item| item.as_event()?.event_id().map(ToOwned::to_owned))
+            .unwrap_or_else(|| root.clone());
+
+        Some(ruma::events::relation::Thread::plain(root.clone(), latest))
+    }
+
+    /// The event an attachment sent through this timeline names in its
+    /// fallback reply, when the timeline shows a thread.
+    ///
+    /// An attachment's relation is made by the SDK's send queue from the
+    /// event it is told to reply to, with the flaw `thread_relation()`
+    /// describes. So it is pointed at the latest event whose relation the
+    /// SDK does read — a message — or at the root, which has none to
+    /// misread. The fallback may then skip a sticker; the thread is right.
+    pub async fn thread_reply_target(&self, matrix_timeline: &SdkTimeline) -> Option<OwnedEventId> {
+        let root = self.thread_root()?;
+
+        Some(
+            matrix_timeline
+                .items()
+                .await
+                .iter()
+                .rev()
+                .find_map(|item| {
+                    let event = item.as_event()?;
+                    event.content().as_message()?;
+                    event.event_id().map(ToOwned::to_owned)
+                })
+                .unwrap_or_else(|| root.clone()),
+        )
+    }
+
+    /// Send the given attachment into the thread this timeline shows,
+    /// with the given event as the target of the fallback reply.
+    ///
+    /// What the SDK's timeline does for an attachment — read the file,
+    /// hand it to the room's send queue — with the reply chosen here.
+    async fn send_thread_attachment(
+        &self,
+        source: AttachmentSource,
+        mime: mime::Mime,
+        info: AttachmentInfo,
+        thumbnail: Option<Thumbnail>,
+        caption: Option<ruma::events::room::message::TextMessageEventContent>,
+        reply_to: OwnedEventId,
+    ) -> Result<(), TimelineError> {
+        use matrix_sdk::room::reply::{EnforceThread, Reply};
+        use matrix_sdk_ui::timeline::Error as SdkError;
+        use ruma::events::room::message::{AddMentions, ReplyWithinThread};
+
+        let (data, filename) = match source {
+            AttachmentSource::Data { bytes, filename } => (bytes, filename),
+            AttachmentSource::File(path) => {
+                let filename = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or(SdkError::InvalidAttachmentFileName)?
+                    .to_owned();
+                (std::fs::read(&path)?, filename)
+            }
+        };
+
+        let mut config = matrix_sdk::attachment::AttachmentConfig::new();
+        config.info = Some(info);
+        config.thumbnail = thumbnail;
+        config.caption = caption;
+        config.reply = Some(Reply {
+            event_id: reply_to,
+            enforce_thread: EnforceThread::Threaded(ReplyWithinThread::No),
+            add_mentions: AddMentions::Yes,
+        });
+
+        let matrix_room = self.inner.matrix_room.clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .send_queue()
+                .send_attachment(filename, mime, data, config)
+                .await
+        });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map(|_send_handle| ())
+            .map_err(|send_error| {
+                error!("Could not send file: {send_error}");
+                TimelineError::from(SdkError::FailedSendingAttachment)
             })
     }
 
@@ -1110,12 +1517,13 @@ impl Timeline {
             .await
             .ok_or(TimelineError::NoTimeline)?;
 
-        let content = RoomMessageEventContent::new(MessageType::Location(
+        let mut content = RoomMessageEventContent::new(MessageType::Location(
             LocationMessageEventContent::new(body, geo_uri),
         ))
         // To avoid triggering legacy pushrules, we must always include the
         // mentions, even if they are empty.
         .add_mentions(Mentions::default());
+        content.relates_to = self.thread_relation(&matrix_timeline).await;
 
         let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
 
@@ -1159,6 +1567,207 @@ impl Timeline {
             .await
             .expect("task was not aborted")
             .inspect_err(|discard_error| error!("Could not discard local event: {discard_error}"))
+    }
+
+    /// The stable polls among the given items of this timeline, with the
+    /// items that are part of one rather than messages.
+    ///
+    /// The SDK aggregates the unstable form of a poll and not the stable
+    /// one, whose responses, ends and edits it holds as items of their own;
+    /// see [`StablePolls`]. The room's power levels are read only when one
+    /// of the items ends a poll, since they are what says whether somebody
+    /// other than its author may.
+    pub async fn stable_polls(&self, items: &Vector<Arc<SdkTimelineItem>>) -> StablePolls {
+        let matrix_room = &self.inner.matrix_room;
+
+        let power_levels = if StablePolls::has_end(items.iter()) {
+            let matrix_room = matrix_room.clone();
+            spawn_tokio!(async move { matrix_room.power_levels().await })
+                .await
+                .expect("task was not aborted")
+                .ok()
+        } else {
+            None
+        };
+
+        StablePolls::collect(items.iter(), Some(matrix_room.own_user_id()), &|user| {
+            power_levels
+                .as_ref()
+                .is_some_and(|power_levels| power_levels.user_can_redact_event_of_other(user))
+        })
+    }
+
+    /// The poll the given event starts, and who sent it, when this timeline
+    /// holds it.
+    pub async fn poll(&self, event_id: &EventId) -> Option<(Poll, ruma::OwnedUserId)> {
+        let matrix_timeline = self.matrix_timeline().await?;
+        let items = spawn_tokio!(async move { matrix_timeline.items().await })
+            .await
+            .expect("task was not aborted");
+
+        let event = items
+            .iter()
+            .filter_map(|item| item.as_event())
+            .find(|event| event.event_id() == Some(event_id))?;
+        if let Some(state) = event.content().as_poll() {
+            return Some((
+                Poll::from_state(state, Some(self.inner.matrix_room.own_user_id())),
+                event.sender().to_owned(),
+            ));
+        }
+
+        let stable = self.stable_polls(&items).await;
+        stable
+            .stable_poll(event_id)
+            .map(|(poll, sender)| (poll.clone(), sender.to_owned()))
+    }
+
+    /// Send the given content through this timeline, for the poll calls.
+    async fn send_poll_content(
+        &self,
+        content: AnyMessageLikeEventContent,
+        action: &'static str,
+    ) -> Result<(), PollError> {
+        let matrix_timeline = self
+            .matrix_timeline()
+            .await
+            .ok_or(TimelineError::NoTimeline)?;
+
+        let handle = spawn_tokio!(async move { matrix_timeline.send(content).await });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map(|_send_handle| ())
+            .map_err(|send_error| {
+                error!("Could not {action}: {send_error}");
+                PollError::from(TimelineError::from(send_error))
+            })
+    }
+
+    /// Send a poll: the unstable `org.matrix.msc3381.poll.start`, which is
+    /// the form every client that draws polls reads, with the question and
+    /// its numbered answers as the text for those that do not.
+    ///
+    /// Sent through a thread timeline, the poll carries the thread
+    /// relation, made here as `thread_relation()` makes a message's.
+    pub async fn send_poll(&self, poll: NewPoll) -> Result<(), PollError> {
+        use ruma::events::{
+            poll::unstable_start::{
+                NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
+                UnstablePollStartContentBlock, UnstablePollStartEventContent,
+            },
+            room::message::RelationWithoutReplacement,
+        };
+
+        let poll = poll.validated()?;
+        let matrix_timeline = self
+            .matrix_timeline()
+            .await
+            .ok_or(TimelineError::NoTimeline)?;
+
+        // The ID of an answer only has to be unique within its poll, and
+        // must not say which answer it is to anything but the poll.
+        let answers = poll
+            .answers
+            .iter()
+            .map(|text| UnstablePollAnswer::new(ruma::TransactionId::new().to_string(), text))
+            .collect::<Vec<_>>();
+        let answers =
+            UnstablePollAnswers::try_from(answers).map_err(|_invalid| PollError::TooManyAnswers)?;
+
+        let mut block = UnstablePollStartContentBlock::new(poll.question.clone(), answers);
+        block.kind = poll.kind.into();
+        block.max_selections = UInt::new(poll.max_selections).unwrap_or_else(|| UInt::from(1u32));
+
+        let mut content = NewUnstablePollStartEventContent::plain_text(poll.fallback_text(), block);
+        content.relates_to = self
+            .thread(&matrix_timeline)
+            .await
+            .map(RelationWithoutReplacement::Thread);
+
+        self.send_poll_content(
+            AnyMessageLikeEventContent::UnstablePollStart(UnstablePollStartEventContent::New(
+                content,
+            )),
+            "send poll",
+        )
+        .await
+    }
+
+    /// Set our own user's vote in the poll the given event starts: the
+    /// given answers, and none to take the vote back.
+    ///
+    /// A response replaces the one before it, so this is the whole of the
+    /// vote, not a change to it. It is checked against the poll first —
+    /// [`Poll::valid_selections()`] — and answered in the form the poll
+    /// came in, since a client that counts one form does not count the
+    /// other.
+    pub async fn vote_poll(
+        &self,
+        event_id: OwnedEventId,
+        selections: Vec<String>,
+    ) -> Result<(), PollError> {
+        use ruma::events::poll::{
+            response::PollResponseEventContent, unstable_response::UnstablePollResponseEventContent,
+        };
+
+        let (poll, _sender) = self.poll(&event_id).await.ok_or(PollError::NotAPoll)?;
+        let selections = poll.valid_selections(&selections)?;
+
+        let content = match poll.form {
+            PollForm::Unstable => AnyMessageLikeEventContent::UnstablePollResponse(
+                UnstablePollResponseEventContent::new(selections, event_id),
+            ),
+            PollForm::Stable => AnyMessageLikeEventContent::PollResponse(
+                PollResponseEventContent::new(selections.into(), event_id),
+            ),
+        };
+
+        self.send_poll_content(content, "send poll response").await
+    }
+
+    /// End the poll the given event starts.
+    ///
+    /// The specification lets a poll be ended by whoever started it and by
+    /// whoever may remove other people's messages, and has every client
+    /// ignore an end from anybody else — so one is not sent.
+    pub async fn end_poll(&self, event_id: OwnedEventId) -> Result<(), PollError> {
+        use ruma::events::poll::{
+            end::PollEndEventContent, unstable_end::UnstablePollEndEventContent,
+        };
+
+        let (poll, sender) = self.poll(&event_id).await.ok_or(PollError::NotAPoll)?;
+        if poll.is_ended {
+            return Err(PollError::Ended);
+        }
+
+        let matrix_room = self.inner.matrix_room.clone();
+        if sender != matrix_room.own_user_id() {
+            let allowed = spawn_tokio!(async move {
+                matrix_room.power_levels().await.is_ok_and(|power_levels| {
+                    power_levels.user_can_redact_event_of_other(matrix_room.own_user_id())
+                })
+            })
+            .await
+            .expect("task was not aborted");
+
+            if !allowed {
+                return Err(PollError::NotAllowed);
+            }
+        }
+
+        let text = poll.end_text();
+        let content = match poll.form {
+            PollForm::Unstable => AnyMessageLikeEventContent::UnstablePollEnd(
+                UnstablePollEndEventContent::new(text, event_id),
+            ),
+            PollForm::Stable => AnyMessageLikeEventContent::PollEnd(
+                PollEndEventContent::with_plain_text(text, event_id),
+            ),
+        };
+
+        self.send_poll_content(content, "end poll").await
     }
 
     /// The pretty-printed JSON source of the given event, if it is in
@@ -1219,6 +1828,7 @@ pub async fn check_upload_size(
 async fn build_sdk_timeline(
     matrix_room: matrix_sdk::room::Room,
     focus: TimelineFocusKind,
+    id_prefix: Option<String>,
     is_server_notice_room: Arc<AtomicBool>,
 ) -> Result<SdkTimeline, matrix_sdk_ui::timeline::Error> {
     let own_user_id = matrix_room.own_user_id().to_owned();
@@ -1259,9 +1869,7 @@ async fn build_sdk_timeline(
                 hide_threaded_events: true,
             },
             TimelineFocusKind::Pinned => TimelineFocus::PinnedEvents,
-            TimelineFocusKind::Thread { root } => TimelineFocus::Thread {
-                root_event_id: root,
-            },
+            TimelineFocusKind::Thread { root } => TimelineFocus::Thread { thread_id: root },
             TimelineFocusKind::Event { target } => TimelineFocus::Event {
                 target,
                 num_context_events: MAX_BATCH_SIZE,
@@ -1271,16 +1879,42 @@ async fn build_sdk_timeline(
             },
         };
 
-        matrix_room
+        let mut builder = matrix_room
             .timeline_builder()
             .event_filter(filter)
             .add_failed_to_parse(true)
-            .with_focus(sdk_focus)
-            .build()
-            .await
+            .with_focus(sdk_focus);
+        if let Some(id_prefix) = id_prefix {
+            builder = builder.with_internal_id_prefix(id_prefix);
+        }
+
+        builder.build().await
     });
 
     handle.await.expect("task was not aborted")
+}
+
+/// The content a caption typed beside an attachment goes out as.
+///
+/// A blank caption is no caption. With `markdown`, the caption is read as
+/// the composer's text is: `**bold**` gets a `formatted_body`, and a caption
+/// with no markup in it stays plain. A caption has no mentions, since the
+/// field it is typed in completes none.
+pub fn caption_content(
+    caption: Option<&str>,
+    markdown: bool,
+) -> Option<ruma::events::room::message::TextMessageEventContent> {
+    use ruma::events::room::message::TextMessageEventContent;
+
+    let caption = caption
+        .map(str::trim)
+        .filter(|caption| !caption.is_empty())?;
+
+    Some(if markdown {
+        TextMessageEventContent::markdown(caption)
+    } else {
+        TextMessageEventContent::plain(caption)
+    })
 }
 
 /// Whether the given event should be shown in the timeline.
@@ -1292,6 +1926,26 @@ fn show_in_timeline(
     own_user_id: &UserId,
     is_server_notice_room: bool,
 ) -> bool {
+    let show_polls = polls_in_timelines();
+
+    // The SDK's filter has no place for the stable form of a poll, which it
+    // does not aggregate; `StablePolls` does, from the items these become.
+    // The responses, ends and edits are let in with the poll because the
+    // timeline's own items are the only place they can be read from, and
+    // are folded into the poll and hidden there.
+    if show_polls
+        && matches!(
+            any,
+            AnySyncTimelineEvent::MessageLike(
+                AnySyncMessageLikeEvent::PollStart(SyncMessageLikeEvent::Original(_))
+                    | AnySyncMessageLikeEvent::PollResponse(SyncMessageLikeEvent::Original(_))
+                    | AnySyncMessageLikeEvent::PollEnd(SyncMessageLikeEvent::Original(_))
+            )
+        )
+    {
+        return true;
+    }
+
     // Make sure we do not show events that cannot be shown.
     if !default_event_filter(any, rules) {
         return false;
@@ -1317,6 +1971,12 @@ fn show_in_timeline(
                     | MessageType::Video(_) => true,
                     _ => false,
                 }
+            }
+            // The unstable form of a poll: the SDK's filter has already
+            // let the start through and kept its edits out, and aggregates
+            // the responses and the end whether or not they are shown.
+            AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(_)) => {
+                show_polls
             }
             AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(_))
             | AnySyncMessageLikeEvent::RoomEncrypted(SyncMessageLikeEvent::Original(_))
@@ -1385,4 +2045,247 @@ pub enum ReceiptPosition {
     End,
     /// We are at the event with the given ID.
     Event(ruma::OwnedEventId),
+}
+
+/// The positions of the items that another item in the same list supersedes,
+/// in ascending order.
+///
+/// Each item is its event ID, if it has one, and whether it is a remote
+/// event rather than a local echo. Of the items that share an event ID, one
+/// stays: the last remote one, or the last of them when none is remote. The
+/// SDK applies whatever happens to an event to the last item it holds under
+/// the event's ID, so the earlier copies are the stale ones; and a local echo
+/// is only ever a stand-in for the event the server sent back. Items without
+/// an event ID — the dividers, the read marker, an echo the server has not
+/// answered — are never superseded.
+///
+/// One pass and one map, and nothing is allocated for the answer unless
+/// there is a duplicate.
+pub fn superseded_positions<'a>(
+    items: impl IntoIterator<Item = (Option<&'a EventId>, bool)>,
+) -> Vec<usize> {
+    let items = items.into_iter();
+    // Event ID → where the copy that stays is, and whether it is remote.
+    let mut kept: HashMap<&EventId, (usize, bool)> = HashMap::with_capacity(items.size_hint().0);
+    let mut superseded = Vec::new();
+
+    for (position, (event_id, is_remote)) in items.enumerate() {
+        let Some(event_id) = event_id else {
+            continue;
+        };
+
+        match kept.entry(event_id) {
+            Entry::Vacant(entry) => {
+                entry.insert((position, is_remote));
+            }
+            Entry::Occupied(mut entry) => {
+                let (kept_position, kept_is_remote) = *entry.get();
+                if is_remote || !kept_is_remote {
+                    // The later copy stays, unless it is an echo and the
+                    // earlier one is the event itself.
+                    superseded.push(kept_position);
+                    entry.insert((position, is_remote));
+                } else {
+                    superseded.push(position);
+                }
+            }
+        }
+    }
+
+    superseded.sort_unstable();
+    superseded
+}
+
+/// Hides the older copies of an event that a timeline holds twice, and says
+/// so in the log.
+///
+/// `matrix-sdk-ui` is meant to hold an event once. Before 0.20 it did not
+/// always: building a timeline while a sync delivered an event appended the
+/// event a second time, as an item of its own that nothing updated again
+/// (fixed upstream in `e3a21fd`, which the pinned SDK has). This is the net
+/// under that and under whatever does the same next; see `doc/guardrails.md`.
+/// The desktop has its own in its `Timeline` object, because its rows are
+/// objects it keeps; this one is for whoever turns the SDK's items into
+/// something else every time they change, which is what the facade does.
+///
+/// One guard belongs to one subscription to a timeline's items, and
+/// remembers what it last reported so that a duplicate is one line in the
+/// log rather than one line an update.
+#[derive(Debug, Default)]
+pub struct DuplicateGuard {
+    /// The event IDs that were held twice at the last look.
+    reported: Vec<OwnedEventId>,
+}
+
+impl DuplicateGuard {
+    /// The unique IDs of the items among the given ones that must not be
+    /// shown, because a newer copy of the same event is in the list.
+    ///
+    /// Empty, and without an allocation of its own, whenever the timeline
+    /// is as it should be.
+    pub fn superseded(
+        &mut self,
+        room_id: &RoomId,
+        items: &Vector<Arc<SdkTimelineItem>>,
+    ) -> HashSet<String> {
+        let positions = superseded_positions(items.iter().map(|item| match item.as_event() {
+            Some(event) => (event.event_id(), event.is_remote_event()),
+            None => (None, false),
+        }));
+
+        if positions.is_empty() {
+            self.reported.clear();
+            return HashSet::new();
+        }
+
+        let mut unique_ids = HashSet::with_capacity(positions.len());
+        let mut event_ids = Vec::with_capacity(positions.len());
+        for position in positions {
+            let item = &items[position];
+            unique_ids.insert(item.unique_id().0.clone());
+            if let Some(event_id) = item.as_event().and_then(|event| event.event_id()) {
+                event_ids.push(event_id.to_owned());
+            }
+        }
+        event_ids.sort_unstable();
+        event_ids.dedup();
+
+        if event_ids != self.reported {
+            warn!(
+                "The timeline of {room_id} holds events twice, hiding the older copies: \
+                 {event_ids:?}",
+            );
+            self.reported = event_ids;
+        }
+
+        unique_ids
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use ruma::{EventId, event_id};
+
+    use super::superseded_positions;
+
+    fn remote(event_id: &EventId) -> (Option<&EventId>, bool) {
+        (Some(event_id), true)
+    }
+
+    fn echo(event_id: &EventId) -> (Option<&EventId>, bool) {
+        (Some(event_id), false)
+    }
+
+    const VIRTUAL: (Option<&EventId>, bool) = (None, false);
+
+    #[test]
+    fn a_sound_timeline_hides_nothing() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+        let c = event_id!("$c");
+
+        assert!(superseded_positions([]).is_empty());
+        assert!(
+            superseded_positions([VIRTUAL, remote(a), remote(b), VIRTUAL, remote(c)]).is_empty()
+        );
+    }
+
+    #[test]
+    fn the_older_copy_of_an_event_is_hidden() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+
+        // What the builder's race left: the event read from the cache, and
+        // the same event replayed after it.
+        assert_eq!(superseded_positions([remote(a), remote(b), remote(a)]), [0]);
+        // Three copies leave the last one.
+        assert_eq!(
+            superseded_positions([remote(a), remote(a), remote(b), remote(a)]),
+            [0, 1]
+        );
+        // Two events twice each.
+        assert_eq!(
+            superseded_positions([remote(a), remote(b), remote(a), remote(b)]),
+            [0, 1]
+        );
+    }
+
+    #[test]
+    fn items_without_an_event_id_are_never_hidden() {
+        let a = event_id!("$a");
+
+        // Dividers, the read marker and echoes the server has not answered
+        // have no event ID, however many of them there are.
+        assert!(
+            superseded_positions([VIRTUAL, VIRTUAL, (None, false), remote(a), (None, false)])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_sent_echo_alone_stays() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+
+        // An echo the server answered has its event ID until the event
+        // itself arrives and replaces it; it is the only copy until then.
+        assert!(superseded_positions([remote(a), echo(b)]).is_empty());
+    }
+
+    #[test]
+    fn the_event_wins_over_its_echo_wherever_each_is() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+
+        // Echoes sit at the end of a timeline, so the echo is the later of
+        // the two; it is still the one to go.
+        assert_eq!(superseded_positions([remote(a), remote(b), echo(a)]), [2]);
+        assert_eq!(superseded_positions([echo(a), remote(b), remote(a)]), [0]);
+        // Two echoes of one event: the later stays.
+        assert_eq!(superseded_positions([echo(a), echo(a)]), [0]);
+        // An echo between two copies of the event.
+        assert_eq!(
+            superseded_positions([remote(a), echo(a), remote(a)]),
+            [0, 1]
+        );
+    }
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::caption_content;
+
+    #[test]
+    fn a_blank_caption_is_no_caption() {
+        assert!(caption_content(None, true).is_none());
+        assert!(caption_content(Some(""), true).is_none());
+        assert!(caption_content(Some("  \n "), false).is_none());
+    }
+
+    #[test]
+    fn markdown_in_a_caption_is_formatted() {
+        let content = caption_content(Some("  a **bold** caption "), true).unwrap();
+
+        assert_eq!(content.body, "a **bold** caption");
+        assert_eq!(
+            content.formatted.unwrap().body,
+            "a <strong>bold</strong> caption"
+        );
+    }
+
+    #[test]
+    fn a_caption_without_markup_stays_plain() {
+        let content = caption_content(Some("just words"), true).unwrap();
+
+        assert_eq!(content.body, "just words");
+        assert!(content.formatted.is_none());
+    }
+
+    #[test]
+    fn markdown_turned_off_is_left_alone() {
+        let content = caption_content(Some("a **bold** caption"), false).unwrap();
+
+        assert_eq!(content.body, "a **bold** caption");
+        assert!(content.formatted.is_none());
+    }
 }

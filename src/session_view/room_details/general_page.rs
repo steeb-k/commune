@@ -69,6 +69,8 @@ mod imp {
         #[template_child]
         members_row: TemplateChild<ButtonCountRow>,
         #[template_child]
+        save_media_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
         notifications: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         notifications_global_row: TemplateChild<CheckLoadingRow>,
@@ -228,6 +230,20 @@ mod imp {
         #[allow(clippy::too_many_lines)]
         fn set_room(&self, room: &Room) {
             let obj = self.obj();
+
+            // What this room says about saving its new media. Set before
+            // the room is, so that the handler below can tell this from a
+            // choice somebody made.
+            if let Some(session) = room.session() {
+                use commune_core::media_save::RoomSaveMode;
+
+                let selected = match session.core().media_saver().room_mode(room.room_id()) {
+                    RoomSaveMode::Default => 0,
+                    RoomSaveMode::Always => 1,
+                    RoomSaveMode::Never => 2,
+                };
+                self.save_media_row.set_selected(selected);
+            }
 
             let membership_handler = room.own_member().connect_membership_notify(clone!(
                 #[weak(rename_to = imp)]
@@ -785,6 +801,30 @@ mod imp {
             }
         }
 
+        /// Keep what was chosen about saving this room's new media.
+        #[template_callback]
+        fn save_media_changed(&self) {
+            use commune_core::media_save::RoomSaveMode;
+
+            // Nothing to keep while the page is being filled in.
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                return;
+            };
+
+            let mode = match self.save_media_row.selected() {
+                1 => RoomSaveMode::Always,
+                2 => RoomSaveMode::Never,
+                _ => RoomSaveMode::Default,
+            };
+            session
+                .core()
+                .media_saver()
+                .set_room_mode(room.room_id(), mode);
+        }
+
         /// Copy the room's permalink to the clipboard.
         #[template_callback]
         async fn copy_permalink(&self) {
@@ -962,10 +1002,10 @@ mod imp {
 
         /// Build the row naming one of the spaces this room is in.
         fn build_parent_space_row(&self, space: &Room) -> adw::ActionRow {
-            let row = adw::ActionRow::builder()
-                .selectable(false)
-                .title(space.display_name())
-                .build();
+            let row = adw::ActionRow::builder().selectable(false).build();
+            // The title is a name, not markup.
+            row.set_use_markup(false);
+            row.set_title(&space.display_name());
 
             let avatar = Avatar::new();
             avatar.set_size(24);

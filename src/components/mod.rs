@@ -11,6 +11,7 @@ mod image_pack_editor;
 mod label_with_widgets;
 mod loading;
 mod media;
+mod media_save_jobs;
 mod offline_banner;
 mod pill;
 mod power_level_selection;
@@ -32,6 +33,7 @@ pub(crate) use self::{
     label_with_widgets::LabelWithWidgets,
     loading::*,
     media::*,
+    media_save_jobs::MediaSaveJobs,
     offline_banner::OfflineBanner,
     pill::*,
     power_level_selection::*,

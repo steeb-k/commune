@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.steeb_k.commune.core.AccountRoomsListener
 import io.github.steeb_k.commune.core.CoreApp
 import io.github.steeb_k.commune.core.FfiCoreConfig
 import io.github.steeb_k.commune.core.FfiDevice
@@ -20,6 +21,7 @@ import io.github.steeb_k.commune.core.FfiGif
 import io.github.steeb_k.commune.core.FfiHistoryEvent
 import io.github.steeb_k.commune.core.FfiHistoryKind
 import io.github.steeb_k.commune.core.FfiMember
+import io.github.steeb_k.commune.core.FfiPagination
 import io.github.steeb_k.commune.core.FfiRoom
 import io.github.steeb_k.commune.core.FfiRecoveryState
 import io.github.steeb_k.commune.core.FfiSasEmoji
@@ -39,7 +41,9 @@ import io.github.steeb_k.commune.core.TimelineListener
 import io.github.steeb_k.commune.core.TypingListener
 import io.github.steeb_k.commune.core.VerificationListener
 import io.github.steeb_k.commune.core.initCore
+import io.github.steeb_k.commune.ui.dividedByLocalDay
 import kotlin.concurrent.thread
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /// Where the app is, at the top level.
@@ -52,14 +56,60 @@ enum class Phase {
     Session,
 }
 
-/// One picture of the gallery the media viewer pages through: what tells
-/// it apart, and how its file is got once its page comes on screen.
-class ViewerPage(val key: String, val load: suspend () -> String?)
+/// Where the file behind one page of the media viewer stands.
+sealed interface MediaLoad {
+    /// Being fetched.
+    data object Loading : MediaLoad
+
+    /// On the device, at `path`.
+    data class Ready(val path: String) : MediaLoad
+
+    /// Not fetched. `gone` when the homeserver answered and refused, so
+    /// asking again is unlikely to help; otherwise it could not be reached.
+    data class Failed(val gone: Boolean) : MediaLoad
+}
+
+/// How far the fetch of a viewer page has got: the bytes that have arrived,
+/// out of `total` when the homeserver said how many there would be.
+/// `resumedFrom` is how many of them an earlier fetch that stopped short had
+/// already brought in, which this one did not ask for again; zero for a
+/// fetch that began at the beginning.
+data class MediaProgress(val received: Long, val total: Long?, val resumedFrom: Long = 0)
+
+/// One page of the media viewer: what tells it apart, what its bar says
+/// about it, the small picture to show while the file is on its way, and
+/// how the file is got once its page comes on screen.
+class ViewerPage(
+    val key: String,
+    /// The file name, for the bar and for a save or a share.
+    val title: String = "",
+    /// Who sent it and when, for the bar.
+    val subtitle: String = "",
+    val mime: String? = null,
+    /// The size the sender declared, in bytes.
+    val size: Long? = null,
+    /// A video or an audio, played rather than shown.
+    val isVideo: Boolean = false,
+    /// The event to record as saved, when the page is saved.
+    val eventId: String? = null,
+    /// When the event was sent, in milliseconds since the Unix epoch: the
+    /// date a saved file is given. Zero when there is no event.
+    val timestamp: Long = 0L,
+    val preview: (suspend () -> String?)? = null,
+    val load: suspend () -> MediaLoad,
+)
 
 class CommuneState(context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val appContext = context.applicationContext
     private val notifier = Notifier(appContext) { app }
+
+    /// Where saved media goes, and the saving of new media on its own.
+    val mediaSaver = MediaSaver(appContext) { app }
+
+    /// The saves of whole rooms, which run in the background and carry on
+    /// across restarts.
+    val saveJobs = MediaSaveJobs(appContext, { app }, mediaSaver)
 
     /// The rooms offered on other apps' share sheets; lazily, since it
     /// needs the core.
@@ -72,6 +122,9 @@ class CommuneState(context: Context) {
         set(value) {
             field = value
             notifier.visibleRoomId = if (value) openRoom?.roomId else null
+            // A window is what allows the save service to be raised, if a
+            // background start of the process could not.
+            if (value) saveJobs.wake()
             // Coming to the front over the room history reads it, as the
             // GTK history sends its receipts when its window turns active.
             if (value) markReadIfActive()
@@ -94,6 +147,11 @@ class CommuneState(context: Context) {
     /// and queues the shot through `queueAttachmentsFromUris` like a pick.
     var takePhoto: (() -> Unit)? = null
 
+    /// Set by the activity: opens the system photo picker for pictures and
+    /// videos, and the camera app for a video.
+    var pickVisualMedia: (() -> Unit)? = null
+    var recordVideo: (() -> Unit)? = null
+
     /// Set by the activity: opens the QR scanner for verification.
     var scanQrCode: (() -> Unit)? = null
 
@@ -113,6 +171,22 @@ class CommuneState(context: Context) {
         private set
     var loginError by mutableStateOf<String?>(null)
         private set
+    /// What the core actually said when `loginError` was set: the raw
+    /// text, for the login pages' "Details".
+    var loginErrorDetail by mutableStateOf<String?>(null)
+        private set
+
+    private fun loginFailed(failure: Exception, stage: LoginStage) {
+        val described = describeLoginFailure(failure, stage)
+        loginError = described.message
+        loginErrorDetail = described.detail
+    }
+
+    /// Leaving a login page takes its error with it.
+    fun clearLoginError() {
+        loginError = null
+        loginErrorDetail = null
+    }
     /// Whether the room list has been delivered for the current
     /// session: an account with no rooms is loaded, not loading.
     var roomsLoaded by mutableStateOf(false)
@@ -134,17 +208,21 @@ class CommuneState(context: Context) {
         private set
     var settings by mutableStateOf<FfiSessionSettings?>(null)
         private set
-    var viewerImagePath by mutableStateOf<String?>(null)
+    /// Whether the media viewer is up. It opens at once, before the file
+    /// it shows has been fetched: `viewerLoads` says where each page is.
+    var viewerOpen by mutableStateOf(false)
         private set
-    var viewerIsVideo by mutableStateOf(false)
-        private set
-    /// The pictures on either side of the one the viewer opened on, in
-    /// the order they sit on the screen they came from; empty when it
-    /// opened on a picture alone.
+    /// The pages of the viewer: the one it opened on and, for a picture,
+    /// the others of the screen it came from, in the order they sit there.
     var viewerPages by mutableStateOf<List<ViewerPage>>(emptyList())
         private set
     var viewerIndex by mutableStateOf(0)
         private set
+    /// Where the file of each viewer page stands, by the page's key.
+    val viewerLoads = mutableStateMapOf<String, MediaLoad>()
+    /// How far the fetch of each page being fetched has got, once the core
+    /// has said. A page the core found on the device never gets an entry.
+    val viewerProgress = mutableStateMapOf<String, MediaProgress>()
     var roomDetailsOpen by mutableStateOf(false)
         private set
     var membersOpen by mutableStateOf(false)
@@ -172,9 +250,141 @@ class CommuneState(context: Context) {
     /// The room-list bridge. The core binds a listener to one session, so
     /// it must be re-armed whenever a new session replaces an old one —
     /// after a fresh login, not just at startup.
-    private val roomListListener = object : RoomListListener {
+    private var savesWoken = false
+
+    /// Where the active session stands with its homeserver, as the core
+    /// last said: what the bar under the room list's header reads, beside
+    /// what the device says about its network.
+    var connection by mutableStateOf(io.github.steeb_k.commune.core.FfiConnectionState.CONNECTING)
+        private set
+
+    private val connectionListener = object : io.github.steeb_k.commune.core.ConnectionListener {
+        override fun onConnectionState(state: io.github.steeb_k.commune.core.FfiConnectionState) {
+            main.post {
+                connection = state
+                if (state == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE) retryConnection()
+            }
+        }
+    }
+
+    /// The text of an edit that was refused and undone, with what to say
+    /// about it: shown until it is dismissed, so the words can be kept.
+    var refusedEdit by mutableStateOf<Pair<String, String>?>(null)
+        private set
+
+    fun dismissRefusedEdit() {
+        refusedEdit = null
+    }
+
+    /// A reaction, an edit or the like that the homeserver refused is taken
+    /// back by the core, and nothing in the timeline says so: this does.
+    private val refusedSendListener = object : io.github.steeb_k.commune.core.RefusedSendListener {
+        override fun onRefused(refused: io.github.steeb_k.commune.core.FfiRefusedSend) {
+            val message = refusedSendMessage(refused)
+            val text = refused.text
+            if (text == null) {
+                toast(message)
+            } else {
+                main.post { refusedEdit = message to text }
+            }
+        }
+    }
+
+    private fun refusedSendMessage(refused: io.github.steeb_k.commune.core.FfiRefusedSend): String {
+        val notAllowed = refused.reason == io.github.steeb_k.commune.core.FfiSendFailure.NOT_ALLOWED
+        return when (refused.action) {
+            io.github.steeb_k.commune.core.FfiRefusedAction.REACTION ->
+                if (notAllowed) "You do not have permission to react in this room"
+                else "Your reaction was not sent"
+            io.github.steeb_k.commune.core.FfiRefusedAction.EDIT -> when (refused.reason) {
+                io.github.steeb_k.commune.core.FfiSendFailure.NOT_ALLOWED ->
+                    "You do not have permission to edit messages in this room."
+                io.github.steeb_k.commune.core.FfiSendFailure.TOO_LARGE ->
+                    "The message is too long."
+                else -> "The server refused it."
+            }
+            io.github.steeb_k.commune.core.FfiRefusedAction.REMOVAL -> "Could not remove the message"
+            io.github.steeb_k.commune.core.FfiRefusedAction.POLL ->
+                if (notAllowed) "You do not have permission to answer polls in this room"
+                else "Your poll answer was not sent"
+            io.github.steeb_k.commune.core.FfiRefusedAction.OTHER -> "Something you did was not sent"
+        }
+    }
+
+    /// Whether our own member may send messages in the open room. Yes until
+    /// the core says otherwise, so the composer does not blink on opening.
+    var canSendMessages by mutableStateOf(true)
+        private set
+
+    /// Whether a message of the open room that was not sent is holding back
+    /// the ones written after it.
+    var sendsBlocked by mutableStateOf(false)
+        private set
+
+    private var retryingConnection = false
+
+    /// While the homeserver cannot be reached, ask it every few seconds
+    /// whether it can be now. The core retries a failed sync on a backoff
+    /// that reaches half a minute, and the bar that says "retrying" stayed
+    /// up for that long after the link was back; the first answer to this
+    /// starts the sync again and takes the bar down. Only while a window
+    /// is up: in the background the backoff is the right pace.
+    private fun retryConnection() {
+        if (retryingConnection) return
+        retryingConnection = true
+        thread {
+            try {
+                while (uiVisible &&
+                    connection == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE
+                ) {
+                    Thread.sleep(CONNECTION_RETRY_MS)
+                    val back = try {
+                        runBlocking { app.retryConnection() }
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (back) break
+                }
+            } finally {
+                main.post {
+                    retryingConnection = false
+                    // Still offline with a window up: the answer raced a
+                    // new failure, or the window came back meanwhile.
+                    if (uiVisible &&
+                        connection == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE
+                    ) {
+                        main.postDelayed({ if (connection == io.github.steeb_k.commune.core.FfiConnectionState.OFFLINE) retryConnection() }, CONNECTION_RETRY_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Follow the connection of the session that is active now. Like the
+    /// room-list listener, the core's task follows one session, so this is
+    /// called again whenever the account changes.
+    private fun watchConnection() {
+        connection = io.github.steeb_k.commune.core.FfiConnectionState.CONNECTING
+        app.setConnectionListener(connectionListener)
+        app.setRefusedSendListener(refusedSendListener)
+    }
+
+    /// Which arming of the room-list listener is the current one. A
+    /// delivery says nothing of the account it is about, and one from the
+    /// previous account's task that was already on its way when the
+    /// listener was armed again could land after the new account's first
+    /// list, and show the old account's rooms under the new one.
+    private val roomListArming = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /// A listener for the room list, to arm the core with: a fresh one for
+    /// every arming, which is what lets a late delivery to the last one be
+    /// told from this one's.
+    private fun roomListListener(): RoomListListener = object : RoomListListener {
+        private val arming = roomListArming.incrementAndGet()
+
         override fun onUpdate(rooms: List<FfiRoom>) {
             main.post {
+                if (arming != roomListArming.get()) return@post
                 this@CommuneState.rooms = rooms
                 // The open room rides along with its list entry, so a
                 // category flip (accepted invite) reaches the screen.
@@ -191,12 +401,73 @@ class CommuneState(context: Context) {
                 // both have been too early.
                 if (profileName == null) loadProfile()
                 if (securityState == null) checkSessionSetup()
-                notifier.enabled = settings?.notificationsEnabled != false
-                notifier.update(rooms)
                 shareShortcuts.update(rooms)
+                mediaSaver.onRooms(rooms)
+                // The session is ready, so a save that was cut off by the
+                // last end of the process can carry on.
+                if (!savesWoken) {
+                    savesWoken = true
+                    saveJobs.wake()
+                }
             }
         }
     }
+
+    /// Every account's rooms, for the notifier: the listener above follows
+    /// the account on screen, and a notifier fed by it was silent for
+    /// every other account signed in. Armed once; the core adds an account
+    /// that signs in later and says when one leaves.
+    private val accountRoomsListener = object : AccountRoomsListener {
+        override fun onUpdate(
+            sessionId: String,
+            userId: String,
+            notificationsEnabled: Boolean,
+            rooms: List<FfiRoom>,
+        ) {
+            main.post {
+                notifier.update(userId, notificationsEnabled, rooms)
+                // A session is up: an endpoint that changed while none
+                // was, or an account that has no pusher yet, gets to the
+                // homeserver now. One read when there is nothing to do.
+                PushManager.reconcile(appContext)
+            }
+        }
+
+        override fun onNotification(notification: io.github.steeb_k.commune.core.FfiSyncNotification) {
+            main.post { notifier.announce(notification) }
+        }
+
+        override fun onGone(sessionId: String, userId: String) {
+            main.post {
+                notifier.accountGone(userId)
+                PushManager.accountLeft(appContext, userId)
+                // The account on screen, gone without being asked to: its
+                // token revoked from another device, say. The core then
+                // resolves every call to the first session left, so the
+                // room still on screen would send as the other account.
+                // Leave it the way a logout does.
+                if (userId == ownUserId && phase == Phase.Session && !leaving) {
+                    toast("$userId was signed out")
+                    thread {
+                        val next = remainingSession(sessionId)
+                        main.post {
+                            if (userId == ownUserId) {
+                                closeRoom()
+                                leftSession(next)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the stored sessions have been read, so that an account can
+    /// be found by its user ID.
+    private var sessionsRestored = false
+
+    /// A notification tapped before then: its account and its room.
+    private var pendingNotification: Triple<String, String, String?>? = null
 
     init {
         Native.seed(context.applicationContext)
@@ -238,17 +509,42 @@ class CommuneState(context: Context) {
 
         app = CoreApp()
 
-        app.setRoomListListener(roomListListener)
+        // The account that was on screen when the application last ran.
+        // Named before anything asks for "the" session; a session that is
+        // gone, or not restored yet, falls back to the first that is.
+        val lastActive = AppPrefs.activeSession(appContext)
+        lastActive?.let { app.setActiveSession(it) }
+
+        app.setRoomListListener(roomListListener())
+        app.setAccountRoomsListener(accountRoomsListener)
+
+        watchConnection()
 
         thread {
             runBlocking {
                 app.restoreSessions()
                 main.post {
+                    sessionsRestored = true
                     phase = if (app.hasSessions()) Phase.Session else Phase.Login
                     if (phase == Phase.Session) {
+                        if (lastActive != null) {
+                            // The listeners armed above follow whichever
+                            // session was ready first, which need not be
+                            // the chosen one: arm them again now that
+                            // every session has been restored.
+                            app.setRoomListListener(roomListListener())
+                            watchConnection()
+                        }
+                        // Known as soon as a session is ready, which is
+                        // usually now; the room list fills it in otherwise.
+                        if (ownUserId == null) ownUserId = app.sessionUserId()
                         watchVerifications()
                         watchCalls()
                         loadProfile()
+                        pendingNotification?.let { (account, roomId, threadRoot) ->
+                            pendingNotification = null
+                            openRoomById(roomId, account, threadRoot)
+                        }
                     }
                 }
             }
@@ -267,7 +563,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = failure.message ?: "Could not log in"
+                        loginFailed(failure, LoginStage.Login)
                     }
                 }
             }
@@ -286,11 +582,19 @@ class CommuneState(context: Context) {
         private set
     private var setupDismissed = false
 
+    /// Set once a recovery key has been produced for this session in this
+    /// process. The SDK settles its recovery state a moment after the key
+    /// exists, so a check made straight away can still read "not set up" —
+    /// and the setup page that came back on the strength of that offered
+    /// "Set Up Recovery" again, which made a second key and killed the one
+    /// just written down.
+    private var recoveryJustEnabled = false
+
     /// Read the encryption state and decide whether to ask, mirroring
     /// the application's session_setup_view: verified plus recovery
     /// enabled needs nothing, and an unknown state waits rather than
     /// nagging.
-    fun checkSessionSetup() {
+    fun checkSessionSetup(confirmation: Int = 0) {
         thread {
             runBlocking {
                 val security = try {
@@ -302,16 +606,51 @@ class CommuneState(context: Context) {
                     securityState = security
                     val verified = security?.verification ==
                         io.github.steeb_k.commune.core.FfiVerificationState.VERIFIED
-                    val recovered = security?.recovery ==
+                    val recovered = recoveryJustEnabled || security?.recovery ==
                         io.github.steeb_k.commune.core.FfiRecoveryState.ENABLED
                     val unknown = security == null ||
                         security.verification ==
                         io.github.steeb_k.commune.core.FfiVerificationState.UNKNOWN
-                    setupNeeded = !(verified && recovered) && !unknown && !setupDismissed
+                    val wanted = !(verified && recovered) && !unknown && !setupDismissed
+                    // A login a moment old reads "not verified" while the
+                    // SDK is still making the account's identity: a
+                    // brand-new account, which has no cross-signing on the
+                    // server, is given one and comes out verified a second
+                    // or two later. Deciding on the first answer asked
+                    // somebody who had registered a minute before for a
+                    // recovery key that does not exist. So after a login,
+                    // and only then, "not verified" is asked a few more
+                    // times before the page says so. A launch decides at
+                    // once, as it always has.
+                    if (wanted && !verified && !setupNeeded && settlingLogin &&
+                        confirmation < SETUP_CONFIRMATIONS
+                    ) {
+                        main.postDelayed({ checkSessionSetup(confirmation + 1) }, SETUP_CONFIRM_MS)
+                        return@post
+                    }
+                    settlingLogin = false
+                    setupNeeded = wanted
+                    // What the page says is read again while it is up, so
+                    // that it follows a state that settles under it — it
+                    // then offers to set up recovery, or goes away — instead
+                    // of holding on to the first answer for good.
+                    if (wanted && !setupWatching) {
+                        setupWatching = true
+                        main.postDelayed({
+                            setupWatching = false
+                            if (setupNeeded && !setupBusy && !recoveryBusy) {
+                                checkSessionSetup(SETUP_CONFIRMATIONS)
+                            }
+                        }, SETUP_WATCH_MS)
+                    }
                 }
             }
         }
     }
+
+    /// Set by a login until its first decision about the setup page.
+    private var settlingLogin = false
+    private var setupWatching = false
 
     fun skipSessionSetup() {
         setupDismissed = true
@@ -360,13 +699,29 @@ class CommuneState(context: Context) {
         profileAvatarPath = null
         settings = null
         savedScroll.clear()
+        sidebarList = androidx.compose.foundation.lazy.LazyListState()
+        thread { AppPrefs.changeActiveSession(appContext, activeSessionId()) }
+        // The new account's backlog is not news (see `settling`).
+        try {
+            AnnouncedMessages.beginSettling(appContext, app.sessionUserId().orEmpty())
+        } catch (_: Exception) {
+        }
+        // The device's endpoint needs a pusher for this account too; not
+        // left to the once-a-minute pace of the unforced reconciliation.
+        PushManager.reconcile(appContext, force = true)
         // The old listener task died with the old session.
-        app.setRoomListListener(roomListListener)
+        app.setRoomListListener(roomListListener())
+        watchConnection()
         watchVerifications()
         watchCalls()
         loadProfile()
         refreshAccounts()
         setupDismissed = false
+        recoveryJustEnabled = false
+        // A new login is asked how it wants its notifications, whatever an
+        // earlier one answered.
+        AppPrefs.changePushOnboardingDeferred(appContext, false)
+        settlingLogin = true
         checkSessionSetup()
     }
 
@@ -417,6 +772,7 @@ class CommuneState(context: Context) {
         closeAccountSwitcher()
         closeRoom()
         app.setActiveSession(sessionId)
+        AppPrefs.changeActiveSession(appContext, sessionId)
         // Everything session-scoped belongs to the account that was
         // active; the new one's arrives with its first room list.
         rooms = emptyList()
@@ -426,12 +782,15 @@ class CommuneState(context: Context) {
         profileAvatarPath = null
         settings = null
         savedScroll.clear()
-        app.setRoomListListener(roomListListener)
+        sidebarList = androidx.compose.foundation.lazy.LazyListState()
+        app.setRoomListListener(roomListListener())
+        watchConnection()
         watchVerifications()
         watchCalls()
         loadProfile()
         refreshAccounts()
         setupDismissed = false
+        recoveryJustEnabled = false
         securityState = null
         setupNeeded = false
         checkSessionSetup()
@@ -465,7 +824,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = coreMessage(failure, "Could not reach the homeserver")
+                        loginFailed(failure, LoginStage.Discover)
                         onDone(false)
                     }
                 }
@@ -512,10 +871,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = coreMessage(
-                            failure,
-                            "Could not log in",
-                        )
+                        loginFailed(failure, LoginStage.Login)
                     }
                 }
             }
@@ -533,7 +889,7 @@ class CommuneState(context: Context) {
                 } catch (failure: Exception) {
                     main.post {
                         loginBusy = false
-                        loginError = coreMessage(failure, "Could not create account")
+                        loginFailed(failure, LoginStage.Register)
                     }
                 }
             }
@@ -584,7 +940,25 @@ class CommuneState(context: Context) {
     var spaceLoading by mutableStateOf(false)
         private set
 
+    /// The spaces the open one was reached through, outermost first, so
+    /// that Back from a subspace is its parent and not the room list.
+    private val spaceTrail = ArrayList<FfiRoom>()
+
     fun openSpace(space: FfiRoom) {
+        openSpace?.let { current ->
+            if (current.roomId != space.roomId) spaceTrail.add(current)
+        }
+        showSpace(space)
+    }
+
+    /// Back from a space: to the space it was opened from, when there is
+    /// one, and out of the space view otherwise.
+    fun spaceBack() {
+        val parent = spaceTrail.removeLastOrNull()
+        if (parent == null) closeSpace() else showSpace(parent)
+    }
+
+    private fun showSpace(space: FfiRoom) {
         openSpace = space
         spaceChildren = emptyList()
         spaceLoading = true
@@ -608,6 +982,7 @@ class CommuneState(context: Context) {
     fun closeSpace() {
         openSpace = null
         spaceChildren = emptyList()
+        spaceTrail.clear()
     }
 
     /// The open room's members, for the composer's mention completion.
@@ -619,21 +994,20 @@ class CommuneState(context: Context) {
     /// the bottom has no entry and opens at the newest message.
     val savedScroll = mutableMapOf<String, Pair<String, Int>>()
 
-    /// Set while a notification tap wants the room opened at the oldest
-    /// unread message; cleared once the timeline has made the jump.
-    var jumpToUnread by mutableStateOf(false)
-        private set
-
-    /// Set for the whole of a notification-opened visit: marking read
-    /// would remove the read-marker line (and the timeline anchor with
-    /// it) while the user is still reading up. The room is marked read
-    /// when it is left instead.
-    private var suppressMarkRead = false
-
-    /// The unread jump landed (or gave up).
-    fun completeUnreadJump() {
-        jumpToUnread = false
+    /// Where the open room's timeline is scrolled to, and whether it is
+    /// holding the newest message. It lives here and not in the screen
+    /// because the screen leaves composition whenever something covers
+    /// it — the picture viewer above all — and a screen that came back
+    /// with a new list would land at the bottom again, however far up the
+    /// reader had been. A room opens with a new one, at the newest message.
+    class TimelineScroll {
+        val list = androidx.compose.foundation.lazy.LazyListState()
+        var stickToBottom by mutableStateOf(true)
+        var positioned by mutableStateOf(false)
     }
+
+    var timelineScroll by mutableStateOf(TimelineScroll())
+        private set
 
     /// Whether the room screen is the one on the display: set by the
     /// screen itself as it enters and leaves composition. A member list,
@@ -650,42 +1024,190 @@ class CommuneState(context: Context) {
     }
 
     /// Whether looking at the open room counts as reading it right now.
-    private fun roomHistoryActive(): Boolean = uiVisible && roomScreenMapped
+    ///
+    /// Not while the screen shows a window into the history around a
+    /// message that was gone to: what arrives at the bottom of the room
+    /// meanwhile is not on the display.
+    private fun roomHistoryActive(): Boolean =
+        uiVisible && roomScreenMapped && focusedEventId == null
 
     private fun markReadIfActive() {
         val room = openRoom ?: return
-        if (!suppressMarkRead && roomHistoryActive()) markRead(room.roomId)
+        if (roomHistoryActive()) markRead(room.roomId)
     }
 
-    private var paginatingOlder = false
+    /// Whether a page of older history is being fetched for the open room.
+    /// The timeline reads it: it draws the spinner at the top, and asks for
+    /// the next page when this one ends and the top is still in view — a
+    /// page can hold nothing the timeline shows, a run of thread replies
+    /// for one, and stopping there looked like the start of the room.
+    var paginatingOlder by mutableStateOf(false)
+        private set
+
+    /// Whether there is nothing older to ask for: the start of the room is
+    /// loaded, or the last request failed and is not to be repeated at
+    /// once.
+    var olderExhausted by mutableStateOf(false)
+        private set
+
+    /// How many requests for a page of history have ended — the room's, a
+    /// focused timeline's in either direction and a thread's alike,
+    /// whatever they came to.
+    ///
+    /// A timeline asks for the next page when one ends with its top still
+    /// in view, and it cannot learn that a page ended from `paginatingOlder`
+    /// and its like going up and coming down again: a page that the event
+    /// cache answers from the device is over within a millisecond, before
+    /// anything watching the flag has been run to see it up, and when such a
+    /// page also adds no row — an edit, a reaction — nothing on screen
+    /// changes at all. This changes with every page, seen or not.
+    var pagesEnded by mutableStateOf(0)
+        private set
+
+    /// Whether `olderExhausted` is the pause after a failed request rather
+    /// than the start of the room: only its timer ends that.
+    private var olderBackingOff = false
+
+    /// Which opening of a room the request in flight belongs to, so that
+    /// one that ends after the room was left changes nothing.
+    private var roomVisit = 0
 
     /// Pull one more page of history into the open room's timeline.
     fun paginateOlder() {
         val room = openRoom ?: return
-        if (paginatingOlder) return
+        if (paginatingOlder || olderExhausted) return
         paginatingOlder = true
+        val visit = roomVisit
         thread {
-            runBlocking { app.paginateBackwards(room.roomId) }
-            paginatingOlder = false
+            val outcome = try {
+                runBlocking { app.paginateBackwards(room.roomId) }
+            } catch (_: Exception) {
+                FfiPagination.FAILED
+            }
+            main.post {
+                if (visit != roomVisit) return@post
+                paginatingOlder = false
+                pagesEnded++
+                when (outcome) {
+                    FfiPagination.MORE -> {}
+                    FfiPagination.REACHED_START -> olderExhausted = true
+                    FfiPagination.FAILED -> {
+                        // Not again at once: the timeline would ask for
+                        // the same page for as long as the top is in view.
+                        olderExhausted = true
+                        olderBackingOff = true
+                        main.postDelayed({
+                            if (visit == roomVisit) {
+                                olderBackingOff = false
+                                olderExhausted = false
+                            }
+                        }, 5_000)
+                    }
+                }
+            }
         }
     }
 
-    fun openRoom(room: FfiRoom, toUnread: Boolean = false) {
+    /// One step of the way back from a room that a link led to: the room
+    /// that was open, and the thread over it when there was one.
+    private class Place(val roomId: String, val threadRoot: String?)
+
+    /// The rooms links were followed out of, oldest first. Following a
+    /// link from one room into another used to forget the first: Back went
+    /// to the linked room and then to the room list, and the conversation
+    /// the link was read in had to be found again. Short on purpose — it
+    /// is a way back, not a history.
+    private val roomBackStack = ArrayDeque<Place>()
+
+    /// What Back does on the room screen: back to the search results a
+    /// message was gone to from, then out of the history around a message,
+    /// then to where the room was read before a message in it was gone to,
+    /// then to the room a link was followed out of, then to the room list.
+    fun roomBack() {
+        if (returnToSearch()) return
+        if (leaveFocus()) return
+        if (returnFromJump()) return
+        val previous = roomBackStack.removeLastOrNull()
+        val room = previous?.let { place -> rooms.find { it.roomId == place.roomId } }
+        if (room == null) {
+            closeRoom()
+            return
+        }
+        openRoom(room, keepBackStack = true)
+        previous.threadRoot?.let { openThread(it) }
+    }
+
+    /// What Back does on the thread screen: the thread closes, onto the
+    /// search results when it was opened from one of them.
+    fun threadBack() {
+        if (returnToSearch()) return
+        closeThread()
+    }
+
+    /// The place the application was in when its process was last ended
+    /// under it, handed back by the window that was rebuilt: the room, and
+    /// the thread over it. Opened once the room list has the room.
+    private var restoreThread: Place? = null
+
+    fun restorePlace(account: String?, roomId: String, threadRoot: String?) {
+        if (openRoom != null) return
+        openRoomById(roomId, account, threadRoot)
+    }
+
+    /// The account, room and thread on screen, for the window to save.
+    fun currentPlace(): Triple<String?, String, String?>? {
+        val room = openRoom ?: return null
+        return Triple(ownUserId, room.roomId, openThreadRoot)
+    }
+
+    fun openRoom(room: FfiRoom, keepBackStack: Boolean = false) {
         if (room.category == FfiRoomCategory.SPACE) {
             openSpace(room)
             return
         }
+        if (!keepBackStack) roomBackStack.clear()
+        if (openRoom?.roomId != room.roomId) forgetSearchReturn()
         // A room opened from inside a space must replace the space view,
         // which outranks the room in the routing chain.
         closeSpace()
+        if (openRoom?.roomId != room.roomId) {
+            replyingTo = null
+            editing = null
+            // The pages over a room are that room's. A notification or a
+            // link that opened another room used to leave them up: the
+            // old room's thread drawn under the new room's ID, where a
+            // reply was lost and Remove, Pin and Kick went to the wrong
+            // room.
+            if (openThreadRoot != null) closeThread()
+            if (pinnedOpen) closePinned()
+            if (membersOpen) closeMembers()
+            if (roomSearchOpen) closeRoomSearch()
+            if (roomDetailsOpen) closeRoomDetails()
+            actionSheetEvent = null
+            clearSelection()
+            // Nor a poll being written, nor a vote still on its way.
+            closePollComposer()
+            pendingPollVotes.clear()
+        }
         openRoom = room
-        jumpToUnread = toUnread
-        suppressMarkRead = toUnread
+        timelineScroll = TimelineScroll()
+        forgetJumpReturns()
+        roomVisit++
+        paginatingOlder = false
+        olderExhausted = false
+        olderBackingOff = false
         roomNotifMode = FfiRoomNotificationMode.DEFAULT
         loadRoomNotificationMode()
         timeline = emptyList()
         timelineLoading = true
         composerMembers = emptyList()
+        messagePermissions = null
+        loadMessagePermissions()
+        closeFocus()
+        pendingJump = null
+        jumpTarget = null
+        jumpSeeking = false
+        highlightedEventId = null
         thread {
             runBlocking {
                 val members = app.roomMembers(room.roomId)
@@ -700,10 +1222,44 @@ class CommuneState(context: Context) {
             room.roomId,
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
+                    @Suppress("NAME_SHADOWING")
+                    val items = dividedByLocalDay(items)
                     main.post {
                         if (openRoom?.roomId == room.roomId) {
+                            // Something of ours is on its way out — a
+                            // message, a file, a voice message — and it is
+                            // at the bottom of the room, which a window
+                            // into the history does not show.
+                            val newest = items.lastOrNull() as? FfiTimelineItem.Event
+                            if (focusedEventId != null && newest != null && newest.isOwn &&
+                                newest.sendState ==
+                                io.github.steeb_k.commune.core.FfiSendState.SENDING &&
+                                (timeline.lastOrNull() as? FfiTimelineItem.Event)?.uniqueId !=
+                                newest.uniqueId
+                            ) {
+                                jumpToLatest()
+                            }
                             timeline = items
                             timelineLoading = false
+                            // A message that was to be gone to as the room
+                            // opened — a link to it was followed — is
+                            // looked for now that there is a list to look
+                            // in.
+                            pendingJump?.let { eventId ->
+                                pendingJump = null
+                                resolveJump(eventId, room.roomId)
+                            }
+                            // The SDK starts a timeline over after a gap
+                            // it could not fill, and its start is unknown
+                            // again; the start item is how it says so.
+                            // Not during the pause after a failure, which
+                            // every event received would otherwise end,
+                            // each with a request that fails again.
+                            if (!olderBackingOff && items.isNotEmpty() &&
+                                items.first() !is FfiTimelineItem.TimelineStart
+                            ) {
+                                olderExhausted = false
+                            }
                             // The room is on screen: reading it is what
                             // looking at it means — except during a
                             // notification-opened visit, which keeps
@@ -716,6 +1272,26 @@ class CommuneState(context: Context) {
                 }
             },
         )
+
+        canSendMessages = true
+        sendsBlocked = false
+        try {
+            app.setRoomSendListener(
+                room.roomId,
+                object : io.github.steeb_k.commune.core.RoomSendListener {
+                    override fun onUpdate(canSendMessage: Boolean, isBlocked: Boolean) {
+                        main.post {
+                            if (openRoom?.roomId == room.roomId) {
+                                canSendMessages = canSendMessage
+                                sendsBlocked = isBlocked
+                            }
+                        }
+                    }
+                },
+            )
+        } catch (_: Exception) {
+            // The room is gone; the homeserver will say what is refused.
+        }
 
         app.setTypingListener(
             room.roomId,
@@ -731,20 +1307,36 @@ class CommuneState(context: Context) {
         // Pull a first page of history in behind the cached events.
         paginateOlder()
         loadComposerEmoticons()
+
+        restoreThread?.let { place ->
+            restoreThread = null
+            if (place.roomId == room.roomId) place.threadRoot?.let { openThread(it) }
+        }
     }
 
     fun closeRoom() {
         openRoom?.let { room ->
             app.sendTyping(room.roomId, false)
-            // A notification-opened visit marks read on the way out.
-            if (suppressMarkRead) markRead(room.roomId)
         }
-        suppressMarkRead = false
         openRoom = null
-        jumpToUnread = false
+        roomBackStack.clear()
+        forgetJumpReturns()
+        forgetSearchReturn()
+        roomVisit++
+        paginatingOlder = false
+        olderBackingOff = false
+        // Nothing shows them now, and the core would go on converting
+        // every update of the room for a listener that drops it — and,
+        // across an account switch or a logout, keep that account's
+        // session alive to do it.
+        app.clearTimelineListener()
+        app.clearTypingListener()
+        app.clearRoomSendListener()
         notifier.visibleRoomId = null
         timeline = emptyList()
         typingUsers = emptyList()
+        pendingJump = null
+        closeFocus()
         closeThread()
         closeMembers()
         closePinned()
@@ -752,6 +1344,14 @@ class CommuneState(context: Context) {
         closeHistory()
         clearSelection()
         closeEventSource()
+        // Files picked for this room are not carried into the next one.
+        cancelPendingAttachments()
+        cancelJump()
+        if (recordingVoice) stopVoiceRecording(send = false)
+        // Nor is a reply or an edit begun here: it named a message of this
+        // room, and the next room's composer was offering to answer it.
+        replyingTo = null
+        editing = null
         closeAddresses()
         closeServerAcl()
         closePermissions()
@@ -789,34 +1389,511 @@ class CommuneState(context: Context) {
     var roomSearchBusy by mutableStateOf(false)
         private set
 
+
+    /// The term the results on screen were found for: what the result rows
+    /// highlight, and what tells "nothing searched yet" from "nothing
+    /// found". Null until a search has come back.
+    var roomSearchTerm by mutableStateOf<String?>(null)
+        private set
+
+    /// What went wrong with the last search, when something did.
+    var roomSearchError by mutableStateOf<String?>(null)
+        private set
+
+    /// What is typed in the search field, and where the results are
+    /// scrolled to: the state's, so that the page comes back as it was
+    /// left when a result has been looked at.
+    var roomSearchQuery by mutableStateOf("")
+    var roomSearchList by mutableStateOf(androidx.compose.foundation.lazy.LazyListState())
+        private set
+
+    /// Whether the room is showing a message that was gone to from the
+    /// search results, which Back then returns to.
+    private var searchReturn = false
+
     fun openRoomSearch() {
         roomSearchOpen = true
+        searchReturn = false
         roomSearchResults = emptyList()
+        roomSearchTerm = null
+        roomSearchError = null
+        roomSearchQuery = ""
+        roomSearchList = androidx.compose.foundation.lazy.LazyListState()
     }
 
     fun closeRoomSearch() {
         roomSearchOpen = false
+        searchReturn = false
         roomSearchResults = emptyList()
+        roomSearchTerm = null
+        roomSearchError = null
+        roomSearchBusy = false
+        roomSearchQuery = ""
+    }
+
+    /// Go to a search result's message, keeping the results for the way
+    /// back. They used to be thrown away by the tap, so that looking at a
+    /// second hit meant searching again.
+    fun openSearchResult(eventId: String) {
+        roomSearchOpen = false
+        searchReturn = true
+        // Back from a result is the results, which is all the way back
+        // there needs to be.
+        jumpToEvent(eventId, remember = false)
+    }
+
+    /// Back to the search results from the message one of them led to.
+    /// False when the room was not reached that way.
+    private fun returnToSearch(): Boolean {
+        if (!searchReturn || openRoom == null) return false
+        searchReturn = false
+        if (openThreadRoot != null) closeThread()
+        closeFocus()
+        cancelJump()
+        roomSearchOpen = true
+        return true
+    }
+
+    private fun forgetSearchReturn() {
+        if (!searchReturn) return
+        searchReturn = false
+        roomSearchResults = emptyList()
+        roomSearchTerm = null
+        roomSearchQuery = ""
     }
 
     fun searchRoom(query: String) {
         val room = openRoom ?: return
+        if (query.isBlank()) return
         roomSearchBusy = true
+        roomSearchError = null
         thread {
             runBlocking {
+                var failure: String? = null
                 val results = try {
                     app.searchRoom(room.roomId, query)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    failure = coreMessage(e, "The search did not work")
                     emptyList()
                 }
                 main.post {
                     if (roomSearchOpen) {
                         roomSearchResults = results
+                        roomSearchList = androidx.compose.foundation.lazy.LazyListState()
+                        roomSearchTerm = query
+                        roomSearchError = failure
                         roomSearchBusy = false
                     }
                 }
             }
         }
+    }
+
+    // Going to a message: from a search result, the pinned list, the quote
+    // of a reply, a link to the message.
+    //
+    // A message the room's own timeline has loaded is scrolled to there,
+    // which is the desktop's preference too (`doc/search.md`): that
+    // timeline is the one that goes on receiving. Any other is opened in a
+    // timeline of its own, focused on it — a window into the history with
+    // the message in the middle, which loads further in both directions as
+    // it is scrolled and is left by "Jump to latest".
+
+    /// The event the timeline on screen is to scroll to, once it holds it.
+    var jumpTarget by mutableStateOf<String?>(null)
+        private set
+
+    /// Whether the timeline around a message is being fetched.
+    var jumpSeeking by mutableStateOf(false)
+        private set
+
+    /// The message drawn highlighted, for a moment after it was gone to.
+    var highlightedEventId by mutableStateOf<String?>(null)
+        private set
+
+    /// The message to go to once the room that was just opened has a
+    /// timeline to look for it in.
+    private var pendingJump: String? = null
+
+    /// The event the room screen's focused timeline is centered on; null
+    /// when the screen shows the room's own timeline.
+    var focusedEventId by mutableStateOf<String?>(null)
+        private set
+
+    /// The items of the focused timeline.
+    var focusItems by mutableStateOf<List<FfiTimelineItem>>(emptyList())
+        private set
+
+    /// Where the focused timeline is scrolled to; see `TimelineScroll`.
+    /// A new one with each focus, which never holds the bottom.
+    var focusScroll by mutableStateOf(TimelineScroll())
+        private set
+
+    /// The focused timeline's `paginatingOlder` and `olderExhausted`, and
+    /// the same two for its other end.
+    var paginatingFocusOlder by mutableStateOf(false)
+        private set
+    var focusOlderExhausted by mutableStateOf(false)
+        private set
+    var paginatingFocusNewer by mutableStateOf(false)
+        private set
+    var focusNewerExhausted by mutableStateOf(false)
+        private set
+
+    /// Which focus the request in flight belongs to.
+    private var focusVisit = 0
+
+    /// The call that is building the focused timeline, for Cancel.
+    private var focusJob: kotlinx.coroutines.Job? = null
+
+    /// What the room screen lists: the focused timeline while there is
+    /// one, the room's own otherwise.
+    val roomItems: List<FfiTimelineItem>
+        get() = if (focusedEventId != null) focusItems else timeline
+
+    /// `remember` is whether Back should come back to where the room was
+    /// being read: yes for a tap on something in the room, no for a jump
+    /// that has its own way back.
+    fun jumpToEvent(eventId: String, remember: Boolean = true) {
+        val room = openRoom ?: return
+        if (roomSearchOpen) closeRoomSearch()
+        if (pinnedOpen) closePinned()
+        if (openThreadRoot != null) closeThread()
+        if (timelineLoading) {
+            // The room has only just been opened. Its first items decide
+            // whether the message is among them.
+            pendingJump = eventId
+            return
+        }
+        resolveJump(eventId, room.roomId, remember)
+    }
+
+    /// A place in the room's own timeline: the key of the item at the top
+    /// of the list and how far it was scrolled past, or the bottom.
+    class ScrollPlace(val anchor: Any?, val offset: Int, val atBottom: Boolean)
+
+    /// Where the room's own timeline was each time a message it holds was
+    /// gone to, oldest first. A message the timeline has loaded is
+    /// scrolled to in place, with no focused timeline to leave, and Back
+    /// used to have nothing to undo: it left the room from wherever the
+    /// quote of a reply had taken the reader. The more history the device
+    /// keeps, the more jumps are of this kind.
+    private val jumpReturns = ArrayDeque<ScrollPlace>()
+
+    /// The place the room's own timeline is to scroll back to; the list
+    /// takes it and says so with `scrollRestored()`.
+    var scrollRestore by mutableStateOf<ScrollPlace?>(null)
+        private set
+
+    fun scrollRestored(place: ScrollPlace) {
+        if (scrollRestore === place) scrollRestore = null
+    }
+
+    private fun rememberJumpOrigin() {
+        val scroll = timelineScroll
+        val first = scroll.list.layoutInfo.visibleItemsInfo.firstOrNull()
+        val place = ScrollPlace(
+            anchor = first?.key,
+            offset = scroll.list.firstVisibleItemScrollOffset,
+            atBottom = scroll.stickToBottom || first == null,
+        )
+        jumpReturns.addLast(place)
+        while (jumpReturns.size > ROOM_BACK_STACK) jumpReturns.removeFirst()
+    }
+
+    /// Back to where the room was being read before the last jump inside
+    /// its own timeline. False when there was none.
+    private fun returnFromJump(): Boolean {
+        val place = jumpReturns.removeLastOrNull() ?: return false
+        jumpTarget = null
+        highlightedEventId = null
+        scrollRestore = place
+        if (place.atBottom) markReadIfActive()
+        return true
+    }
+
+    /// The reader went to the newest message themselves, or left the
+    /// room: there is nowhere to go back to.
+    fun forgetJumpReturns() {
+        jumpReturns.clear()
+        scrollRestore = null
+    }
+
+    /// Counts the jumps asked for, so that the answer to an older one —
+    /// its thread lookup can be a request to the homeserver — does not
+    /// open a thread or a focus after the reader has gone somewhere else.
+    private var jumpVisit = 0
+
+    /// Go to the event wherever it is shown: in the list on screen, in its
+    /// thread, or in a timeline built around it.
+    private fun resolveJump(eventId: String, roomId: String, remember: Boolean = false) {
+        jumpVisit++
+        val visit = jumpVisit
+        if (holds(timeline, eventId) || holds(focusItems, eventId)) {
+            goToEvent(eventId, roomId, remember)
+            return
+        }
+        // A reply in a thread is in neither: the room's timelines leave
+        // those to the thread, so that is where it is gone to. Asking
+        // costs one lookup, of an event the device usually holds.
+        val opened = roomVisit
+        thread {
+            val root = try {
+                runBlocking { app.eventThreadRoot(roomId, eventId) }
+            } catch (_: Exception) {
+                null
+            }
+            main.post {
+                if (visit != jumpVisit || opened != roomVisit) return@post
+                if (openRoom?.roomId != roomId) return@post
+                if (root != null) {
+                    closeFocus()
+                    openThread(root)
+                    threadJump = eventId
+                    jumpTarget = eventId
+                    seekInThread()
+                } else {
+                    goToEvent(eventId, roomId)
+                }
+            }
+        }
+    }
+
+    /// The reply the open thread was opened to show, until the thread's
+    /// list holds it: a long thread arrives a page at a time, newest
+    /// first, and the reply may be pages back.
+    private var threadJump: String? = null
+
+    /// Keep paging the thread back until the reply it was opened for is
+    /// in it, or the thread is whole and it is not.
+    private fun seekInThread() {
+        val target = threadJump ?: return
+        when {
+            openThreadRoot == null || jumpTarget != target -> threadJump = null
+            holds(threadItems, target) -> threadJump = null
+            // The thread is whole, by the pagination's account — which
+            // can arrive before the list update that carries its last
+            // page. Giving up here at once lost the race every time in a
+            // thread of one page, so the list gets a moment to catch up.
+            threadExhausted -> main.postDelayed({
+                if (threadJump == target && !holds(threadItems, target)) {
+                    threadJump = null
+                    jumpMissed(target)
+                }
+            }, 2_000)
+            else -> paginateThread()
+        }
+    }
+
+    fun cancelJump() {
+        jumpVisit++
+        focusJob?.cancel()
+        focusJob = null
+        if (jumpSeeking) focusVisit++
+        jumpSeeking = false
+        jumpTarget = null
+        pendingJump = null
+    }
+
+    private fun holds(items: List<FfiTimelineItem>, eventId: String): Boolean =
+        items.any { it is FfiTimelineItem.Event && it.eventId == eventId }
+
+    private fun goToEvent(eventId: String, roomId: String, remember: Boolean = false) {
+        if (openRoom?.roomId != roomId) return
+        if (focusedEventId != null && holds(focusItems, eventId)) {
+            // Somewhere else in the window that is already open.
+            jumpTarget = eventId
+            return
+        }
+        if (holds(timeline, eventId)) {
+            closeFocus()
+            if (remember) rememberJumpOrigin()
+            scrollRestore = null
+            // Let go of the bottom before the list is drawn again: a list
+            // that was holding it would go there first.
+            timelineScroll.stickToBottom = false
+            jumpTarget = eventId
+            return
+        }
+        openFocus(eventId, roomId)
+    }
+
+    /// Open the timeline focused on the given event in place of the
+    /// room's own. The bar over the composer says it is being fetched, and
+    /// its Cancel stops the fetch.
+    private fun openFocus(eventId: String, roomId: String) {
+        // The core keeps one focused timeline, and opening the next lets
+        // go of the last; so does this side, rather than show a list that
+        // nothing feeds while the next is fetched.
+        closeFocus()
+        focusVisit++
+        val visit = focusVisit
+        jumpSeeking = true
+        // What the listener was given before the call returned: the first
+        // items can arrive either side of it.
+        var early: List<FfiTimelineItem>? = null
+        val listener = object : TimelineListener {
+            override fun onUpdate(items: List<FfiTimelineItem>) {
+                @Suppress("NAME_SHADOWING")
+                val items = dividedByLocalDay(items)
+                main.post {
+                    if (visit != focusVisit) return@post
+                    if (focusedEventId == eventId && !jumpSeeking) {
+                        focusItems = items
+                    } else {
+                        early = items
+                    }
+                }
+            }
+        }
+        focusJob = viewerScope.launch {
+            val failure = try {
+                app.openFocusedTimeline(roomId, eventId, listener)
+                null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // The call can have finished in the core just as it was
+                // canceled here, and then nothing below runs: let go of
+                // the timeline it opened, unless a newer focus is using
+                // the slot or about to.
+                main.post {
+                    if (focusedEventId == null && !jumpSeeking) app.clearFocusedListener()
+                }
+                throw e
+            } catch (e: Exception) {
+                coreMessage(e, "Could not load that message")
+            }
+            main.post {
+                if (visit != focusVisit) {
+                    // Canceled, or the room was left, while the call was
+                    // on its way back: a newer focus owns the core's slot
+                    // if there is one, and otherwise nothing should.
+                    if (focusedEventId == null && !jumpSeeking) app.clearFocusedListener()
+                    return@post
+                }
+                jumpSeeking = false
+                if (failure != null) {
+                    // Whatever a canceled call before this one left open.
+                    app.clearFocusedListener()
+                    toast(failure)
+                    return@post
+                }
+                focusScroll = TimelineScroll().apply { stickToBottom = false }
+                paginatingFocusOlder = false
+                focusOlderExhausted = false
+                paginatingFocusNewer = false
+                focusNewerExhausted = false
+                focusItems = early ?: emptyList()
+                focusedEventId = eventId
+                jumpTarget = eventId
+                clearSelection()
+            }
+        }
+    }
+
+    /// Leave the focused timeline for the room's own: what "Jump to
+    /// latest" does from inside one, and what sending a message does,
+    /// since the message lands at the bottom of the room.
+    fun closeFocus() {
+        focusJob?.cancel()
+        focusJob = null
+        focusVisit++
+        jumpSeeking = false
+        // Whether or not this side got as far as showing one: a fetch
+        // canceled as it finished leaves a timeline open in the core that
+        // nothing here knows of.
+        app.clearFocusedListener()
+        if (focusedEventId == null) return
+        focusedEventId = null
+        focusItems = emptyList()
+        jumpTarget = null
+        paginatingFocusOlder = false
+        paginatingFocusNewer = false
+        clearSelection()
+    }
+
+    /// What Back does in the focused timeline: leave it for the room's own,
+    /// which is where it was before the message was gone to. False when
+    /// there was no focused timeline to leave.
+    fun leaveFocus(): Boolean {
+        if (focusedEventId == null) return false
+        closeFocus()
+        markReadIfActive()
+        return true
+    }
+
+    /// Back to the newest message of the room from the focused timeline.
+    fun jumpToLatest() {
+        closeFocus()
+        timelineScroll.stickToBottom = true
+        markReadIfActive()
+    }
+
+    /// Pull one more page into the focused timeline, at its start or at
+    /// its end.
+    fun paginateFocus(newer: Boolean) {
+        val room = openRoom ?: return
+        val eventId = focusedEventId ?: return
+        if (newer) {
+            if (paginatingFocusNewer || focusNewerExhausted) return
+            paginatingFocusNewer = true
+        } else {
+            if (paginatingFocusOlder || focusOlderExhausted) return
+            paginatingFocusOlder = true
+        }
+        val visit = focusVisit
+        thread {
+            val outcome = try {
+                runBlocking {
+                    if (newer) {
+                        app.paginateFocusedForwards(room.roomId, eventId)
+                    } else {
+                        app.paginateFocusedBackwards(room.roomId, eventId)
+                    }
+                }
+            } catch (_: Exception) {
+                FfiPagination.FAILED
+            }
+            main.post {
+                if (visit != focusVisit) return@post
+                if (newer) paginatingFocusNewer = false else paginatingFocusOlder = false
+                pagesEnded++
+                when (outcome) {
+                    FfiPagination.MORE -> {}
+                    // The end of the history in the direction asked.
+                    FfiPagination.REACHED_START ->
+                        if (newer) focusNewerExhausted = true else focusOlderExhausted = true
+                    FfiPagination.FAILED -> {
+                        // Not again at once, as `paginateOlder()`.
+                        if (newer) focusNewerExhausted = true else focusOlderExhausted = true
+                        main.postDelayed({
+                            if (visit == focusVisit) {
+                                if (newer) {
+                                    focusNewerExhausted = false
+                                } else {
+                                    focusOlderExhausted = false
+                                }
+                            }
+                        }, 5_000)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The timeline on screen will not be showing the message it was
+    /// asked to scroll to.
+    fun jumpMissed(eventId: String) {
+        if (jumpTarget == eventId) jumpTarget = null
+    }
+
+    /// The timeline scrolled to the message it was asked to: highlight it
+    /// for three seconds, as the desktop history does.
+    fun jumpLanded(eventId: String) {
+        if (jumpTarget == eventId) jumpTarget = null
+        highlightedEventId = eventId
+        main.postDelayed({
+            if (highlightedEventId == eventId) highlightedEventId = null
+        }, 3_000)
     }
 
     // The GIF picker — searches KLIPY through the core, previews cached
@@ -833,6 +1910,32 @@ class CommuneState(context: Context) {
     private var gifPage = 0
     val gifPreviews = mutableStateMapOf<String, ByteArray>()
 
+    /// The term the results on screen were found for; null until a search
+    /// has come back, which is what tells "search for something" from
+    /// "nothing found".
+    var gifSearchedTerm by mutableStateOf<String?>(null)
+        private set
+
+    /// What went wrong with the last GIF search, when something did.
+    var gifError by mutableStateOf<String?>(null)
+        private set
+
+    /// The tab the picker was last on — 0 stickers, 1 GIFs — or null when
+    /// it has never been opened, kept across launches. The picker decides
+    /// what null means once it knows whether there are any sticker packs.
+    var pickerTab by mutableStateOf(
+        appContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+            .getInt("picker_tab", -1).takeIf { it >= 0 }
+    )
+        private set
+
+    fun rememberPickerTab(tab: Int) {
+        if (pickerTab == tab) return
+        pickerTab = tab
+        appContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+            .edit().putInt("picker_tab", tab).apply()
+    }
+
     fun openGifPicker() {
         gifPickerOpen = true
     }
@@ -843,13 +1946,19 @@ class CommuneState(context: Context) {
         gifHasNext = false
         gifQuery = ""
         gifPage = 0
+        gifBusy = false
+        gifSearchedTerm = null
+        gifError = null
         gifPreviews.clear()
     }
 
     fun searchGifs(query: String) {
+        if (query.isBlank()) return
         gifQuery = query
         gifPage = 1
         gifResults = emptyList()
+        gifSearchedTerm = null
+        gifError = null
         gifPreviews.clear()
         fetchGifPage(replace = true)
     }
@@ -866,9 +1975,12 @@ class CommuneState(context: Context) {
         gifBusy = true
         thread {
             runBlocking {
+                var failure: String? = null
                 val result = try {
                     app.searchGifs(query, page.toUInt())
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    android.util.Log.w("Commune", "GIF search failed", e)
+                    failure = "Could not reach the GIF service. Check the connection and try again."
                     null
                 }
                 main.post {
@@ -876,7 +1988,13 @@ class CommuneState(context: Context) {
                         if (result != null) {
                             gifResults = if (replace) result.gifs else gifResults + result.gifs
                             gifHasNext = result.hasNext
+                        } else {
+                            // A page that failed is not asked for again by
+                            // the grid's last row coming back into view.
+                            gifHasNext = false
                         }
+                        gifSearchedTerm = query
+                        gifError = failure
                         gifBusy = false
                     }
                 }
@@ -997,20 +2115,58 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun saveEventMedia(event: FfiTimelineItem.Event) {
+    /// The name of the file a media message carries: the event's
+    /// `filename` where it has one — the body is then a caption — and the
+    /// body otherwise.
+    fun mediaFileName(event: FfiTimelineItem.Event): String =
+        (event.kind as? FfiEventKind.Media)?.filename?.takeIf { it.isNotBlank() } ?: event.body
+
+    /// A save that was asked for of something already saved, waiting on
+    /// the answer to "again?". The save folder got a second copy, named
+    /// "… (1)", for every press of Save and said "Saved" each time as
+    /// though it were the first.
+    var saveAgain by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    fun confirmSaveAgain() {
+        val save = saveAgain ?: return
+        saveAgain = null
+        save()
+    }
+
+    fun cancelSaveAgain() {
+        saveAgain = null
+    }
+
+    /// Run a save, or ask first when the event's file was saved before.
+    private fun saveOnce(eventId: String?, save: () -> Unit) {
+        if (eventId != null && mediaSaver.wasSaved(eventId)) {
+            saveAgain = save
+        } else {
+            save()
+        }
+    }
+
+    fun saveEventMedia(event: FfiTimelineItem.Event) = saveOnce(event.eventId) {
+        saveEventMediaNow(event)
+    }
+
+    private fun saveEventMediaNow(event: FfiTimelineItem.Event) {
         val room = openRoom ?: return
         thread {
             runBlocking {
-                beginSave(event.body, 0, 1)
+                val name = mediaFileName(event)
+                beginSave(name, 0, 1)
                 val path = try {
                     app.getTimelineMedia(room.roomId, event.uniqueId)
                 } catch (_: Exception) {
                     null
                 }
-                val saved = path != null && saveToDownloads(path, event.body, null)
+                val saved = path != null &&
+                    mediaSaver.save(path, name, null, event.eventId, event.timestamp.toLong())
                 endSave()
                 if (saved) {
-                    toast("Saved to Downloads")
+                    toast("Saved to ${mediaSaver.folderLabel}")
                 } else {
                     toast("Could not save the file")
                 }
@@ -1018,10 +2174,11 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// Where a save to Downloads stands: how many files are done, how
-    /// many there are, and which one is being fetched. Null when nothing
-    /// is saving. A single file counts as one of one, and its bar moves
-    /// without a fraction, so a long fetch is visibly alive.
+    /// Where a save stands: how many files are done, how many there are,
+    /// and which one is being fetched. Null when nothing is saving. A
+    /// single file counts as one of one, and its bar moves without a
+    /// fraction, so a long fetch is visibly alive. A whole room is not
+    /// saved through this: that is a job in `saveJobs`.
     data class SaveProgress(val done: Int, val total: Int, val name: String)
 
     var saveProgress by mutableStateOf<SaveProgress?>(null)
@@ -1069,7 +2226,7 @@ class CommuneState(context: Context) {
     }
 
     /// The selected events, in timeline order.
-    fun selectedEvents(): List<FfiTimelineItem.Event> = timeline
+    fun selectedEvents(): List<FfiTimelineItem.Event> = roomItems
         .filterIsInstance<FfiTimelineItem.Event>()
         .filter { it.uniqueId in selectedIds }
 
@@ -1085,13 +2242,17 @@ class CommuneState(context: Context) {
     }
 
     fun removeSelected() {
+        // The room they were selected in, read once: read on each turn of
+        // the loop, a switch of rooms half way sent the rest of the
+        // removals to the new room.
+        val roomId = openRoom?.roomId ?: return
         val ids = selectedEvents().mapNotNull { it.eventId }
         clearSelection()
         thread {
             runBlocking {
                 for (eventId in ids) {
                     try {
-                        app.redactEvent(openRoom?.roomId ?: return@runBlocking, eventId)
+                        app.redactEvent(roomId, eventId)
                     } catch (e: Exception) {
                         toast(coreMessage(e, "Could not remove a message"))
                     }
@@ -1120,11 +2281,16 @@ class CommuneState(context: Context) {
 
     fun sendGif(gif: FfiGif) {
         val room = openRoom ?: return
+        val threadRoot = openThreadRoot
         closeGifPicker()
         thread {
             runBlocking {
                 try {
-                    app.sendGif(room.roomId, gif)
+                    if (threadRoot != null) {
+                        app.sendThreadGif(room.roomId, threadRoot, gif)
+                    } else {
+                        app.sendGif(room.roomId, gif)
+                    }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the GIF"))
                 }
@@ -1182,45 +2348,25 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// Media paths for history events, filled as thumbnails download.
-    val historyMedia = mutableStateMapOf<String, String>()
-
-    fun fetchHistoryMedia(eventId: String, onDone: ((String?) -> Unit)? = null) {
-        val room = openRoom ?: return
-        if (historyMedia.containsKey(eventId)) {
-            onDone?.invoke(historyMedia[eventId])
-            return
-        }
-        thread {
-            runBlocking {
-                val path = try {
-                    app.getHistoryMedia(room.roomId, eventId)
-                } catch (_: Exception) {
-                    null
-                }
-                main.post {
-                    if (path != null) historyMedia[eventId] = path
-                    onDone?.invoke(path)
-                }
-            }
-        }
-    }
-
-    /// The pictures video events carry, by event ID, once fetched; an
-    /// event without one is remembered as absent so it is not asked twice.
+    /// The small pictures the media grid draws, by event ID, once fetched:
+    /// a scaled copy of an image, the still a video carries. A video
+    /// without one is remembered as absent so it is not asked twice; an
+    /// image that failed is asked for again the next time its cell shows.
     val historyThumbnails = mutableStateMapOf<String, String?>()
 
-    fun fetchHistoryThumbnail(eventId: String) {
+    fun fetchHistoryThumbnail(eventId: String, isVideo: Boolean = true) {
         val room = openRoom ?: return
         if (historyThumbnails.containsKey(eventId)) return
         thread {
             runBlocking {
                 val path = try {
-                    app.getHistoryMediaThumbnail(room.roomId, eventId, 360u)
+                    app.getHistoryMediaPreview(room.roomId, eventId, 360u)
                 } catch (_: Exception) {
                     null
                 }
-                main.post { historyThumbnails[eventId] = path }
+                main.post {
+                    if (path != null || isVideo) historyThumbnails[eventId] = path
+                }
             }
         }
     }
@@ -1281,7 +2427,7 @@ class CommuneState(context: Context) {
 
     /// Join a room from the directory, flipping its row when the server
     /// confirms.
-    fun joinExploreRoom(room: FfiPublicRoom) {
+    fun joinExploreRoom(room: FfiPublicRoom, onFailed: () -> Unit = {}) {
         thread {
             runBlocking {
                 try {
@@ -1291,7 +2437,9 @@ class CommuneState(context: Context) {
                             if (it.roomId == room.roomId) it.copy(isJoined = true) else it
                         }
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not join the room"))
+                    main.post { onFailed() }
                 }
             }
         }
@@ -1302,59 +2450,50 @@ class CommuneState(context: Context) {
         thread { runBlocking { try { app.retrySends() } catch (_: Exception) {} } }
     }
 
-    /// Save the given history events into the device's Downloads, fetching
-    /// any that are not cached yet. Calls back with how many were saved.
-    fun downloadHistoryEvents(events: List<FfiHistoryEvent>, onDone: (Int) -> Unit) {
+    /// Save the given history events into the save folder. Calls back
+    /// with how many were saved and how many could not be.
+    ///
+    /// Every file is asked of the core, which hands back the cached copy
+    /// when it is really there and fetches it again when it is not. This
+    /// used to trust the paths in `historyMedia`; the system had trimmed
+    /// the cache, they named files that were gone, and a selection "saved"
+    /// as a row of empty pending files in Downloads and a toast that
+    /// counted none of it.
+    fun downloadHistoryEvents(
+        events: List<FfiHistoryEvent>,
+        onDone: (saved: Int, failed: Int) -> Unit,
+    ) {
         val room = openRoom ?: return
         thread {
             var saved = 0
+            var failed = 0
             saveCancelled = false
             runBlocking {
                 for ((index, event) in events.withIndex()) {
                     if (saveCancelled) break
                     beginSave(event.body, index, events.size)
-                    val path = historyMedia[event.eventId] ?: try {
-                        app.getHistoryMedia(room.roomId, event.eventId)
+                    val fetched = try {
+                        app.fetchHistoryMediaForSave(room.roomId, event.eventId)
                     } catch (_: Exception) {
                         null
-                    } ?: continue
-                    if (saveToDownloads(path, event.body, event.mimeType)) saved += 1
+                    }
+                    if (fetched !is io.github.steeb_k.commune.core.FfiMediaFetch.Fetched) {
+                        failed += 1
+                        continue
+                    }
+                    val sent = event.timestamp.toLong()
+                    if (mediaSaver.save(fetched.path, event.body, event.mimeType, event.eventId, sent)) {
+                        saved += 1
+                    } else {
+                        failed += 1
+                    }
+                    // Fetched for this alone, so not left behind.
+                    if (fetched.temporary) java.io.File(fetched.path).delete()
                 }
             }
             endSave()
-            main.post { onDone(saved) }
+            main.post { onDone(saved, failed) }
         }
-    }
-
-    /// Copy one media file into MediaStore's Downloads collection — the
-    /// scoped-storage way, no permission needed on our minSdk.
-    private fun saveToDownloads(path: String, name: String, mime: String?): Boolean = try {
-        val values = android.content.ContentValues().apply {
-            put(
-                android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
-                name.ifBlank { "commune-media" },
-            )
-            mime?.let { put(android.provider.MediaStore.MediaColumns.MIME_TYPE, it) }
-            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val resolver = appContext.contentResolver
-        val uri = resolver.insert(
-            android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            values,
-        )
-        if (uri == null) {
-            false
-        } else {
-            resolver.openOutputStream(uri)!!.use { out ->
-                java.io.File(path).inputStream().use { it.copyTo(out) }
-            }
-            values.clear()
-            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            true
-        }
-    } catch (_: Exception) {
-        false
     }
 
     // How notifications arrive: UnifiedPush (ntfy) preferred, the
@@ -1367,38 +2506,43 @@ class CommuneState(context: Context) {
     var pushBusy by mutableStateOf(false)
         private set
 
+    /// Whether the battery page is up: once, unasked, after a delivery
+    /// method is chosen while something is still battery-restricted, and
+    /// whenever [showPushBatteryPrompt] asks for it. See ui/PushBattery.kt.
+    var pushBatteryPrompt by mutableStateOf(PushManager.batteryPromptDue(context.applicationContext))
+        private set
+
+    fun showPushBatteryPrompt() {
+        pushBatteryPrompt = true
+    }
+
+    fun dismissPushBatteryPrompt() {
+        PushManager.setBatteryPromptSeen(appContext)
+        pushBatteryPrompt = false
+    }
+
     fun refreshPushMode() {
         pushMode = PushManager.mode(appContext)
     }
 
-    /// Register with the distributor, then point the homeserver at its
-    /// Matrix gateway.
+    /// Register with the distributor; [PushManager] points the homeserver
+    /// at its Matrix gateway when the endpoint arrives, as it does for
+    /// every later endpoint whether or not this page is there to hear.
     fun connectUnifiedPush() {
         pushBusy = true
         pushError = null
-        PushManager.onEndpoint = { endpoint ->
-            thread {
-                runBlocking {
-                    val result = try {
-                        val url = java.net.URL(endpoint)
-                        val gateway = "${url.protocol}://${url.authority}/_matrix/push/v1/notify"
-                        app.setPushGateway(gateway, endpoint)
-                        null
-                    } catch (failure: Exception) {
-                        failure.message ?: "Could not set up the pusher"
-                    }
-                    main.post {
-                        pushBusy = false
-                        if (result == null) {
-                            PushManager.setMode(appContext, PushManager.MODE_UNIFIEDPUSH)
-                            pushMode = PushManager.MODE_UNIFIEDPUSH
-                            appContext.stopService(
-                                android.content.Intent(appContext, SyncService::class.java)
-                            )
-                        } else {
-                            pushError = result
-                        }
-                    }
+        PushManager.onRegistered = { error ->
+            main.post {
+                pushBusy = false
+                if (error == null) {
+                    PushManager.setMode(appContext, PushManager.MODE_UNIFIEDPUSH)
+                    pushMode = PushManager.MODE_UNIFIEDPUSH
+                    appContext.stopService(
+                        android.content.Intent(appContext, SyncService::class.java)
+                    )
+                    pushBatteryPrompt = PushManager.batteryPromptDue(appContext)
+                } else {
+                    pushError = error
                 }
             }
         }
@@ -1413,8 +2557,12 @@ class CommuneState(context: Context) {
 
     /// Keep the foreground sync; it is already running.
     fun chooseBackgroundSync() {
+        // A Connect that got an endpoint and then failed leaves a
+        // registration with the distributor that nothing will use.
+        if (PushManager.endpoint(appContext) != null) PushManager.disconnect(appContext)
         PushManager.setMode(appContext, PushManager.MODE_SYNC)
         pushMode = PushManager.MODE_SYNC
+        pushBatteryPrompt = PushManager.batteryPromptDue(appContext)
     }
 
     /// Re-open the onboarding page, from settings. Leaving UnifiedPush
@@ -1422,14 +2570,7 @@ class CommuneState(context: Context) {
     fun reopenPushOnboarding() {
         val endpoint = PushManager.endpoint(appContext)
         if (pushMode == PushManager.MODE_UNIFIEDPUSH && endpoint != null) {
-            thread {
-                runBlocking {
-                    try {
-                        app.removePushGateway(endpoint)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
+            thread { PushManager.removePushers(app, endpoint) }
             PushManager.disconnect(appContext)
             SyncService.start(appContext)
         }
@@ -1796,37 +2937,107 @@ class CommuneState(context: Context) {
 
     /// Log out: pusher first (its removal needs the access token that
     /// logout invalidates), then the session, then back to the login page.
+    /// A logout or a deactivation the user asked for is under way, and
+    /// will leave the session itself when it is done.
+    private var leaving = false
+
     fun logout() {
+        leaving = true
+        // They name rooms of the session that is about to go.
+        saveJobs.cancelAll()
         thread {
             runBlocking {
+                val gone = activeSessionId()
+                val others = remainingSession(gone) != null
                 PushManager.endpoint(appContext)?.let { endpoint ->
                     try {
                         app.removePushGateway(endpoint)
                     } catch (_: Exception) {
                     }
                 }
-                if (pushMode == PushManager.MODE_UNIFIEDPUSH) {
-                    PushManager.disconnect(appContext)
-                }
                 try {
                     app.logout()
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    // The session is still here: the core keeps one whose
+                    // logout the homeserver did not answer. Going to the
+                    // Welcome page regardless left it syncing and
+                    // notifying behind a page that said nobody was signed
+                    // in, and signed in again at the next start.
+                    val why = failure.message?.removePrefix("msg=")
+                    main.post {
+                        leaving = false
+                        // The core's own sentence for this is "Could not
+                        // log the session out", and the toast used to put
+                        // "Could not log out: " in front of it.
+                        toast(
+                            if (why == null || why.startsWith("Could not log")) {
+                                "Could not log out — the homeserver did not answer"
+                            } else {
+                                "Could not log out: $why"
+                            }
+                        )
+                    }
+                    PushManager.reconcile(appContext, force = true)
+                    return@runBlocking
                 }
-                main.post {
-                    PushManager.setMode(appContext, PushManager.MODE_UNSET)
-                    pushMode = PushManager.MODE_UNSET
-                    appContext.stopService(
-                        android.content.Intent(appContext, SyncService::class.java)
-                    )
-                    openRoom = null
-                    rooms = emptyList()
-                    shareShortcuts.clear()
-                    timeline = emptyList()
-                    settingsOpen = false
-                    phase = Phase.Login
+                // The distributor's registration is the device's, and
+                // another account still signed in goes on using it. After
+                // the logout, which may fail and leave everything as it
+                // was.
+                if (!others && pushMode == PushManager.MODE_UNIFIEDPUSH) {
+                    PushManager.disconnect(appContext)
                 }
+                val next = remainingSession(gone)
+                main.post { leftSession(next) }
             }
         }
+    }
+
+    private fun activeSessionId(): String? = try {
+        app.sessions().firstOrNull { it.active }?.sessionId
+    } catch (_: Exception) {
+        null
+    }
+
+    /// The session to fall back on once the one with the given ID is
+    /// gone, if the device is signed in to another account.
+    private fun remainingSession(gone: String?): String? = try {
+        app.sessions().firstOrNull { it.sessionId != gone }?.sessionId
+    } catch (_: Exception) {
+        null
+    }
+
+    /// The active session has been logged out or its account deactivated.
+    ///
+    /// With another account on the device the application goes to it, and
+    /// what belongs to the device stays as it was: the delivery choice, the
+    /// distributor, the sync service. Logging out of one of two accounts
+    /// used to reset the delivery choice, stop the service the other
+    /// account's notifications came from, and show the Welcome page as if
+    /// nobody were signed in. Only the last account leaving does that.
+    private fun leftSession(next: String?) {
+        leaving = false
+        shareShortcuts.clear()
+        timeline = emptyList()
+        settingsOpen = false
+        if (next != null) {
+            switchAccount(next)
+            return
+        }
+        PushManager.setMode(appContext, PushManager.MODE_UNSET)
+        pushMode = PushManager.MODE_UNSET
+        appContext.stopService(
+            android.content.Intent(appContext, SyncService::class.java)
+        )
+        // The last account is gone, and a listener left armed would keep
+        // its session alive behind the login page.
+        app.clearTimelineListener()
+        app.clearTypingListener()
+        app.clearRoomSendListener()
+        openRoom = null
+        rooms = emptyList()
+        ownUserId = null
+        phase = Phase.Login
     }
 
     /// Invite a user to the open room.
@@ -2117,7 +3328,12 @@ class CommuneState(context: Context) {
                     dir.mkdirs()
                     val file = java.io.File(dir, "commune-keys.txt")
                     app.exportRoomKeys(file.absolutePath, passphrase)
-                    if (!saveToDownloads(file.absolutePath, "commune-keys.txt", "text/plain")) {
+                    if (!mediaSaver.saveToDownloads(
+                            file.absolutePath,
+                            "commune-keys.txt",
+                            "text/plain",
+                        )
+                    ) {
                         throw RuntimeException("Could not write to Downloads")
                     }
                     file.delete()
@@ -2203,12 +3419,18 @@ class CommuneState(context: Context) {
 
     fun sendSticker(sticker: FfiSticker) {
         val room = openRoom ?: return
+        val threadRoot = openThreadRoot
         closeGifPicker()
         thread {
             runBlocking {
                 try {
-                    app.sendSticker(room.roomId, sticker)
-                } catch (_: Exception) {
+                    if (threadRoot != null) {
+                        app.sendThreadSticker(room.roomId, threadRoot, sticker)
+                    } else {
+                        app.sendSticker(room.roomId, sticker)
+                    }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not send the sticker"))
                 }
             }
         }
@@ -2227,15 +3449,40 @@ class CommuneState(context: Context) {
     /// back with whether it is granted.
     var ensureMicPermission: ((onResult: (Boolean) -> Unit) -> Unit)? = null
 
+    /// The loudness of the recording so far, sampled ten times a second
+    /// from the recorder: what the waveform of the message is folded from.
+    private val recordingLevels = mutableListOf<Float>()
+
+    /// Whether the microphone has been asked for and the answer is still
+    /// out: a second tap on the button must not ask twice.
+    private var voiceStarting = false
+
+    private val sampleRecordingLevel = object : Runnable {
+        override fun run() {
+            val active = recorder ?: return
+            val amplitude = try {
+                active.maxAmplitude
+            } catch (_: Exception) {
+                0
+            }
+            recordingLevels += (amplitude / 32767f).coerceIn(0f, 1f)
+            main.postDelayed(this, 100)
+        }
+    }
+
     fun startVoiceRecording() {
-        if (recordingVoice) return
-        val begin = {
+        if (recordingVoice || voiceStarting) return
+        val begin = begin@{
+            voiceStarting = false
+            if (recordingVoice) return@begin
+            var newRecorder: android.media.MediaRecorder? = null
+            var file: java.io.File? = null
             try {
                 val dir = java.io.File(appContext.cacheDir, "outgoing")
                 dir.mkdirs()
-                val file = java.io.File(dir, "voice-${System.currentTimeMillis()}.ogg")
+                file = java.io.File(dir, "voice-${System.currentTimeMillis()}.ogg")
                 @Suppress("DEPRECATION")
-                val newRecorder = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                newRecorder = if (android.os.Build.VERSION.SDK_INT >= 31) {
                     android.media.MediaRecorder(appContext)
                 } else {
                     android.media.MediaRecorder()
@@ -2252,50 +3499,138 @@ class CommuneState(context: Context) {
                 recorder = newRecorder
                 recordingFile = file
                 recordingStarted = android.os.SystemClock.elapsedRealtime()
+                recordingLevels.clear()
                 recordingVoice = true
-            } catch (_: Exception) {
+                main.postDelayed(sampleRecordingLevel, 100)
+            } catch (e: Exception) {
+                android.util.Log.w("Commune", "Could not start the voice recording", e)
+                try {
+                    newRecorder?.release()
+                } catch (_: Exception) {
+                }
+                file?.delete()
                 recorder = null
                 recordingFile = null
+                toast("Could not start recording. Is the microphone in use?")
             }
         }
         val ask = ensureMicPermission
-        if (ask != null) {
-            ask { granted -> if (granted) begin() }
-        } else {
+        if (ask == null) {
             begin()
+            return
         }
+        voiceStarting = true
+        ask { granted ->
+            if (!granted) {
+                voiceStarting = false
+                toast("Recording a voice message needs the microphone permission")
+                return@ask
+            }
+            // The answer to the permission prompt is delivered while the
+            // window is still on its way back to the front, and a recorder
+            // started in that moment is started by an application the
+            // system does not yet count as being in the foreground: the
+            // first recording after the prompt came out unusable. Posting
+            // lets the window finish resuming; a permission that was
+            // already there is answered at once and loses nothing by it.
+            main.post {
+                if (uiVisible) {
+                    begin()
+                } else {
+                    main.postDelayed({ begin() }, 300)
+                }
+            }
+        }
+    }
+
+    /// Fold the sampled loudness into at most a hundred samples, each the
+    /// loudest of its stretch, scaled so that the loudest of all is 1 — the
+    /// shape the desktop's `normalize_waveform` hands the SDK.
+    private fun voiceWaveform(levels: List<Float>): List<Float> {
+        if (levels.isEmpty()) return emptyList()
+        val buckets = minOf(100, maxOf(30, levels.size))
+        val folded = List(buckets) { bucket ->
+            val from = bucket * levels.size / buckets
+            val to = maxOf(from + 1, (bucket + 1) * levels.size / buckets)
+            var loudest = 0f
+            for (index in from until minOf(to, levels.size)) {
+                loudest = maxOf(loudest, levels[index])
+            }
+            // Fewer samples than buckets: the nearest one stands in.
+            if (from >= levels.size) levels.last() else loudest
+        }
+        val peak = folded.max()
+        return if (peak <= 0f) folded else folded.map { it / peak }
     }
 
     fun stopVoiceRecording(send: Boolean) {
         val activeRecorder = recorder ?: return
         val file = recordingFile
         val durationMs = android.os.SystemClock.elapsedRealtime() - recordingStarted
+        main.removeCallbacks(sampleRecordingLevel)
+        val waveform = voiceWaveform(recordingLevels.toList())
+        recordingLevels.clear()
         recorder = null
         recordingFile = null
         recordingVoice = false
         try {
             activeRecorder.stop()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // The recorder throws from `stop()` when it was given no sound
+            // at all, and what it wrote is then not a file to send.
+            android.util.Log.w("Commune", "The voice recording did not finish", e)
             activeRecorder.release()
             file?.delete()
+            if (send) toast("The recording could not be saved, so nothing was sent")
             return
         }
         activeRecorder.release()
 
-        val room = openRoom
-        if (!send || room == null || file == null || durationMs < 500) {
+        if (!send) {
             file?.delete()
             return
         }
+        val room = openRoom
+        if (room == null || file == null) {
+            file?.delete()
+            toast("The voice message was not sent: the room is no longer open")
+            return
+        }
+        if (durationMs < 500) {
+            file.delete()
+            toast("That was too short to send. Hold on a little longer.")
+            return
+        }
+        if (!file.exists() || file.length() == 0L) {
+            file.delete()
+            toast("The recording came out empty, so nothing was sent")
+            return
+        }
+        // A recording made on a thread's page is a reply in that thread.
+        // The thread cannot have changed under it: opening or leaving one
+        // discards a recording, as leaving the room does.
+        val threadRoot = openThreadRoot
         thread {
             runBlocking {
                 try {
-                    app.sendVoiceMessage(
-                        room.roomId,
-                        file.absolutePath,
-                        "audio/ogg",
-                        durationMs.toULong(),
-                    )
+                    if (threadRoot != null) {
+                        app.sendThreadVoiceMessage(
+                            room.roomId,
+                            threadRoot,
+                            file.absolutePath,
+                            "audio/ogg",
+                            durationMs.toULong(),
+                            waveform,
+                        )
+                    } else {
+                        app.sendVoiceMessageWithWaveform(
+                            room.roomId,
+                            file.absolutePath,
+                            "audio/ogg",
+                            durationMs.toULong(),
+                            waveform,
+                        )
+                    }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the voice message"))
                 }
@@ -2334,8 +3669,15 @@ class CommuneState(context: Context) {
         app.clearMemberListListener()
     }
 
+    /// Which opening of the pinned list a delivery belongs to, as
+    /// `threadVisit` is for a thread: one from the list of the room before
+    /// must not fill this room's.
+    private var pinnedVisit = 0
+
     fun openPinned() {
         val room = openRoom ?: return
+        pinnedVisit++
+        val visit = pinnedVisit
         pinnedOpen = true
         pinnedItems = emptyList()
 
@@ -2343,8 +3685,10 @@ class CommuneState(context: Context) {
             room.roomId,
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
+                    @Suppress("NAME_SHADOWING")
+                    val items = dividedByLocalDay(items)
                     main.post {
-                        if (pinnedOpen) pinnedItems = items
+                        if (pinnedOpen && visit == pinnedVisit) pinnedItems = items
                     }
                 }
             },
@@ -2352,38 +3696,393 @@ class CommuneState(context: Context) {
     }
 
     fun closePinned() {
+        pinnedVisit++
         pinnedOpen = false
+        // A sheet armed in the pinned list must not open over the room on
+        // the way back, as `closeThread()` already saw to for threads.
+        actionSheetEvent = null
         pinnedItems = emptyList()
         app.clearPinnedListener()
     }
 
+    /// Whether the open thread has shown nothing yet and is still being
+    /// fetched: the thread screen draws its loading face on it.
+    var threadLoading by mutableStateOf(false)
+        private set
+
+    /// Whether the open thread could not be fetched at all.
+    var threadFailed by mutableStateOf(false)
+        private set
+
+    /// The thread's own `paginatingOlder` and `olderExhausted`.
+    var paginatingThread by mutableStateOf(false)
+        private set
+    var threadExhausted by mutableStateOf(false)
+        private set
+
+    /// Which opening of a thread the request in flight belongs to.
+    private var threadVisit = 0
+
+    /// Open the thread rooted at the given event — or, for a message that
+    /// has no replies yet, the view a first reply starts one from.
     fun openThread(rootEventId: String) {
         val room = openRoom ?: return
+        dropComposerWork()
+        threadVisit++
+        val visit = threadVisit
         openThreadRoot = rootEventId
         threadItems = emptyList()
+        threadLoading = true
+        threadFailed = false
+        paginatingThread = false
+        threadExhausted = false
 
         app.setThreadListener(
             room.roomId,
             rootEventId,
             object : TimelineListener {
                 override fun onUpdate(items: List<FfiTimelineItem>) {
+                    @Suppress("NAME_SHADOWING")
+                    val items = dividedByLocalDay(items)
                     main.post {
-                        if (openThreadRoot == rootEventId) threadItems = items
+                        if (visit == threadVisit) {
+                            threadItems = items
+                            if (items.isNotEmpty()) threadLoading = false
+                            seekInThread()
+                        }
                     }
                 }
             },
         )
+
+        // A thread's timeline starts with what the device already holds of
+        // it, which for a thread never opened is nothing: its replies, and
+        // after the oldest of them its root, come from asking.
+        paginateThread()
+    }
+
+    /// Pull one more page of the open thread in, older replies first and
+    /// the root after the oldest of them.
+    fun paginateThread() {
+        val room = openRoom ?: return
+        val root = openThreadRoot ?: return
+        if (paginatingThread || threadExhausted) return
+        paginatingThread = true
+        val visit = threadVisit
+        thread {
+            val outcome = try {
+                runBlocking { app.paginateThreadBackwards(room.roomId, root) }
+            } catch (_: Exception) {
+                FfiPagination.FAILED
+            }
+            main.post {
+                if (visit != threadVisit) return@post
+                paginatingThread = false
+                pagesEnded++
+                when (outcome) {
+                    // With nothing on screen there is no list to scroll
+                    // and so nothing to ask for the next page.
+                    FfiPagination.MORE ->
+                        if (threadItems.isEmpty()) paginateThread() else seekInThread()
+                    FfiPagination.REACHED_START -> {
+                        threadExhausted = true
+                        threadLoading = false
+                        seekInThread()
+                    }
+                    FfiPagination.FAILED -> {
+                        threadExhausted = true
+                        threadLoading = false
+                        threadFailed = true
+                        main.postDelayed({
+                            if (visit == threadVisit) threadExhausted = false
+                        }, 5_000)
+                    }
+                }
+            }
+        }
+    }
+
+    private var markingThreadRead = false
+    private var threadReadAgain = false
+
+    /// The open thread's newest reply is on the display: send the
+    /// thread's read receipt, which is its own — the room's receipt is for
+    /// the room's timeline, and without this one the server went on
+    /// counting a thread's replies as unread however often it was read.
+    /// Not while the application is in the background, as the room's is
+    /// not. Bursts are coalesced, and a reply that arrives while a receipt
+    /// is on its way gets one of its own after it.
+    fun threadReadToEnd() {
+        val room = openRoom ?: return
+        val root = openThreadRoot ?: return
+        if (!uiVisible) return
+        if (markingThreadRead) {
+            threadReadAgain = true
+            return
+        }
+        markingThreadRead = true
+        thread {
+            runBlocking {
+                try {
+                    app.markThreadRead(room.roomId, root)
+                } catch (_: Exception) {
+                    // The next reply, or the next visit, tries again.
+                }
+            }
+            main.post {
+                markingThreadRead = false
+                if (threadReadAgain) {
+                    threadReadAgain = false
+                    threadReadToEnd()
+                }
+            }
+        }
+    }
+
+    /// Drop what a composer was in the middle of — files on the preview
+    /// page, a location being confirmed, a recording, the sticker picker
+    /// — when the page it belongs to is left: the room's composer and a
+    /// thread's send to different places, and neither takes over what was
+    /// started on the other.
+    private fun dropComposerWork() {
+        cancelPendingAttachments()
+        cancelPendingLocation()
+        closePollComposer()
+        closeGifPicker()
+        if (recordingVoice) stopVoiceRecording(send = false)
     }
 
     fun closeThread() {
+        dropComposerWork()
+        threadVisit++
         openThreadRoot = null
+        if (threadJump != null) {
+            threadJump = null
+            jumpTarget = null
+        }
+        // The sheet, and an edit armed from it, are the thread's: neither
+        // follows the reader back to the room.
+        actionSheetEvent = null
+        if (editing != null) cancelComposerAction()
         threadItems = emptyList()
+        threadLoading = false
+        threadFailed = false
+        paginatingThread = false
         app.clearThreadListener()
     }
 
     fun showActionSheet(event: FfiTimelineItem.Event) {
         actionSheetEvent = event
         refreshQuickReactions()
+        // Power levels change; the sheet asks again each time it opens and
+        // draws from the last answer meanwhile.
+        loadMessagePermissions()
+    }
+
+    /// What our own member may do to messages in the open room: null until
+    /// the core has answered, and the sheet then offers only what was
+    /// always allowed.
+    var messagePermissions by mutableStateOf<
+        io.github.steeb_k.commune.core.FfiMessagePermissions?
+    >(null)
+        private set
+
+    fun loadMessagePermissions() {
+        val room = openRoom ?: return
+        thread {
+            runBlocking {
+                val answer = try {
+                    app.messagePermissions(room.roomId)
+                } catch (_: Exception) {
+                    return@runBlocking
+                }
+                main.post {
+                    if (openRoom?.roomId == room.roomId) messagePermissions = answer
+                }
+            }
+        }
+    }
+
+    /// Whether the given message is one we may remove.
+    fun canRemove(event: FfiTimelineItem.Event): Boolean {
+        if (event.eventId == null) return false
+        if (event.kind is FfiEventKind.Redacted) return false
+        val permissions = messagePermissions
+        return if (event.isOwn) {
+            permissions?.canRedactOwn ?: true
+        } else {
+            permissions?.canRedactOther ?: false
+        }
+    }
+
+    /// Whether the given message is a poll we may end: one that is still
+    /// open, and either our own or in a room that lets us remove other
+    /// people's messages — the specification's test, and the core's.
+    fun canEndPoll(event: FfiTimelineItem.Event): Boolean {
+        val poll = (event.kind as? FfiEventKind.Poll)?.poll ?: return false
+        if (event.eventId == null || poll.isEnded) return false
+        return event.isOwn || messagePermissions?.canRedactOther == true
+    }
+
+    fun endPoll(eventId: String) {
+        val room = openRoom ?: return
+        thread {
+            runBlocking {
+                try {
+                    app.endPoll(room.roomId, eventId)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not end the poll"))
+                }
+            }
+        }
+    }
+
+    /// Who voted for each answer of the given poll of the open room, by the
+    /// ID of the answer; null when the core could not say. The lists are
+    /// empty while the poll's results are kept back.
+    suspend fun pollVoters(eventId: String): Map<String, List<String>>? {
+        val room = openRoom ?: return null
+        return try {
+            app.pollVoters(room.roomId, eventId).associate { it.answerId to it.userIds }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /// Our own votes that are on their way, by the event ID of the poll:
+    /// the answers chosen, shown as chosen before the server has counted
+    /// them. An entry goes when the count catches up, when the send fails,
+    /// or after a while whatever happened.
+    val pendingPollVotes = androidx.compose.runtime.mutableStateMapOf<String, List<String>>()
+
+    /// Which press on a poll an entry above belongs to, so that the end of
+    /// an earlier send does not clear a later one.
+    private val pollVoteTurns = HashMap<String, Int>()
+
+    /// An answer of a poll was tapped: choose it, or take it back if it was
+    /// chosen. The core's rule decides what the selections become — one
+    /// answer replaces another in a single-choice poll, and a
+    /// multiple-choice poll takes answers until it is full — and the whole
+    /// of them is sent, since a vote replaces the one before it.
+    fun pressPollAnswer(
+        event: FfiTimelineItem.Event,
+        poll: io.github.steeb_k.commune.core.FfiPoll,
+        answerId: String,
+    ) {
+        val room = openRoom ?: return
+        val eventId = event.eventId ?: return
+        val current = pendingPollVotes[eventId]
+            ?: poll.answers.filter { it.isOwnVote }.map { it.id }
+        val next = io.github.steeb_k.commune.core.pollSelectionsAfterPress(
+            poll,
+            current,
+            answerId,
+        )
+        if (next == null) {
+            if (!poll.isEnded) {
+                toast("This poll takes up to ${poll.maxSelections} answers")
+            }
+            return
+        }
+
+        pendingPollVotes[eventId] = next
+        val turn = (pollVoteTurns[eventId] ?: 0) + 1
+        pollVoteTurns[eventId] = turn
+        thread {
+            runBlocking {
+                try {
+                    app.votePoll(room.roomId, eventId, next)
+                } catch (e: Exception) {
+                    main.post {
+                        if (pollVoteTurns[eventId] == turn) pendingPollVotes.remove(eventId)
+                    }
+                    toast(coreMessage(e, "Could not send the vote"))
+                    return@runBlocking
+                }
+                // The vote is in the send queue. If the count never comes
+                // back with it — the send failed later, or somebody ended
+                // the poll first — the poll goes back to what the server
+                // says rather than show a vote that was not counted.
+                main.postDelayed({
+                    if (pollVoteTurns[eventId] == turn) pendingPollVotes.remove(eventId)
+                }, 15_000)
+            }
+        }
+    }
+
+    /// The server's count has the vote that was on its way.
+    fun pollVoteSettled(eventId: String) {
+        pendingPollVotes.remove(eventId)
+    }
+
+    /// Whether the page a poll is written on is open, and whether the poll
+    /// written on it is being sent.
+    var pollComposerOpen by mutableStateOf(false)
+        private set
+    var pollSending by mutableStateOf(false)
+        private set
+
+    fun openPollComposer() {
+        if (openRoom == null) return
+        pollComposerOpen = true
+    }
+
+    fun closePollComposer() {
+        pollComposerOpen = false
+    }
+
+    /// Send the poll written on the page to the open room, or into the
+    /// open thread when the page was opened from one. The page closes when
+    /// the core has taken the poll, and stays, with what was written, when
+    /// it has not.
+    fun sendPoll(question: String, answers: List<String>, disclosed: Boolean, multiple: Boolean) {
+        val room = openRoom ?: return
+        val threadRoot = openThreadRoot
+        if (pollSending) return
+        // "Multiple" is as many as there are answers: the page asks whether
+        // more than one may be chosen, not how many.
+        val written = answers.count { it.isNotBlank() }
+        val maxSelections = if (multiple) written.toULong() else 1uL
+        pollSending = true
+        thread {
+            runBlocking {
+                try {
+                    if (threadRoot != null) {
+                        app.createThreadPoll(
+                            room.roomId,
+                            threadRoot,
+                            question,
+                            answers,
+                            disclosed,
+                            maxSelections,
+                        )
+                    } else {
+                        app.createPoll(room.roomId, question, answers, disclosed, maxSelections)
+                    }
+                    main.post {
+                        pollSending = false
+                        pollComposerOpen = false
+                    }
+                } catch (e: Exception) {
+                    main.post { pollSending = false }
+                    toast(coreMessage(e, "Could not send the poll"))
+                }
+            }
+        }
+    }
+
+    /// The current state of the message with the given ID, in whichever
+    /// list is on screen: the sheet holds the event as it was when it was
+    /// pressed, and its reactions and pin may have moved since.
+    fun currentEvent(event: FfiTimelineItem.Event): FfiTimelineItem.Event {
+        val list = when {
+            openThreadRoot != null -> threadItems
+            pinnedOpen -> pinnedItems
+            else -> roomItems
+        }
+        return list.firstOrNull {
+            it is FfiTimelineItem.Event && it.uniqueId == event.uniqueId
+        } as? FfiTimelineItem.Event ?: event
     }
 
     fun dismissActionSheet() {
@@ -2427,14 +4126,70 @@ class CommuneState(context: Context) {
         replyingTo = event
     }
 
+    /// What the composer is given to edit, while a message is being
+    /// edited: its body with each mention written the way the composer
+    /// writes one, `@Name`.
+    var editText by mutableStateOf<String?>(null)
+        private set
+
+    /// The mentions the message being edited already carried, by the name
+    /// `editText` gives them.
+    private var editMentions: List<io.github.steeb_k.commune.core.FfiMention> = emptyList()
+
     fun startEdit(event: FfiTimelineItem.Event) {
         replyingTo = null
+        val (text, mentions) = editSource(event)
+        editText = text
+        editMentions = mentions
         editing = event
+    }
+
+    /// The text to edit a message from, and the mentions found in it.
+    ///
+    /// A mention is a pill in the message and only its name in the plain
+    /// body, with nothing to tell it from the same word typed. So the
+    /// names of the message's pills are looked for in the body, in order,
+    /// and each is rewritten `@Name` — what the composer's completion
+    /// writes, and what `send` and `sendEdit` find a mention by. It is the
+    /// GTK composer's `set_edit_source`, and as unreliable in the same
+    /// place: a pill whose name also stands earlier in the text as a plain
+    /// word puts the mention on that word.
+    private fun editSource(
+        event: FfiTimelineItem.Event,
+    ): Pair<String, List<io.github.steeb_k.commune.core.FfiMention>> {
+        var text = event.body
+        val mentions = mutableListOf<io.github.steeb_k.commune.core.FfiMention>()
+        var from = 0
+        for (block in event.rich) {
+            for (inline in block.inlines) {
+                val pill = inline as? io.github.steeb_k.commune.core.FfiRichInline.Mention
+                    ?: continue
+                val user = pill.kind as? io.github.steeb_k.commune.core.FfiRichMention.User
+                    ?: continue
+                if (pill.name.isEmpty()) continue
+                // Other clients write the ID, or its localpart, where this
+                // one writes the name.
+                val found = listOf(pill.name, user.userId, user.userId.removePrefix("@").substringBefore(':'))
+                    .firstNotNullOfOrNull { written ->
+                        text.indexOf(written, from).takeIf { it >= 0 }?.let { it to written }
+                    } ?: continue
+                val (at, written) = found
+                val start =
+                    if (at > 0 && text[at - 1] == '@' && !written.startsWith("@")) at - 1 else at
+                val named = "@" + pill.name
+                text = text.substring(0, start) + named + text.substring(at + written.length)
+                from = start + named.length
+                mentions += io.github.steeb_k.commune.core.FfiMention(user.userId, pill.name)
+            }
+        }
+        return text to mentions
     }
 
     fun cancelComposerAction() {
         replyingTo = null
         editing = null
+        editText = null
+        editMentions = emptyList()
     }
 
     /// Send the composer's text: as a reply or edit when one is armed,
@@ -2442,10 +4197,11 @@ class CommuneState(context: Context) {
     fun sendFromComposer(body: String) {
         val reply = replyingTo
         val edit = editing
+        val kept = editMentions
         cancelComposerAction()
         when {
             reply?.eventId != null -> sendReply(reply.eventId!!, body)
-            edit?.eventId != null -> sendEdit(edit.eventId!!, body)
+            edit?.eventId != null -> sendEdit(edit.eventId!!, body, kept)
             else -> send(body)
         }
     }
@@ -2456,34 +4212,51 @@ class CommuneState(context: Context) {
             runBlocking {
                 try {
                     app.sendReply(room.roomId, inReplyTo, body)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not send the reply"))
                 }
             }
         }
     }
 
-    private fun sendEdit(eventId: String, body: String) {
+    /// Send an edit. Its mentions are the ones still written in the text:
+    /// those the message carried before, which may name somebody who is
+    /// not among the room's members any more, and any the completion
+    /// added since — as `send` finds them.
+    private fun sendEdit(
+        eventId: String,
+        body: String,
+        kept: List<io.github.steeb_k.commune.core.FfiMention>,
+    ) {
         val room = openRoom ?: return
+        val mentions = (
+            kept + composerMembers.map {
+                io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName)
+            }
+            )
+            .filter { body.contains("@" + it.displayName) || body.contains(it.userId) }
+            .distinctBy { it.userId }
+        val emoticons = composerEmoticons
+            .filter { body.contains(":" + it.shortcode + ":") }
         thread {
             runBlocking {
                 try {
-                    app.editMessage(room.roomId, eventId, body)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                    app.editMessage(room.roomId, eventId, body, mentions, emoticons)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not edit the message"))
                 }
             }
         }
     }
 
-    fun redact(eventId: String) {
+    fun redact(eventId: String, reason: String? = null) {
         val room = openRoom ?: return
         thread {
             runBlocking {
                 try {
-                    app.redactEvent(room.roomId, eventId)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                    app.redactEventBecause(room.roomId, eventId, reason)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not remove the message"))
                 }
             }
         }
@@ -2578,28 +4351,19 @@ class CommuneState(context: Context) {
     fun deactivateAccount(currentPassword: String, onDone: (String?) -> Unit) {
         thread {
             runBlocking {
+                val gone = activeSessionId()
                 val error = try {
                     app.deactivateAccount(currentPassword)
                     null
                 } catch (failure: Exception) {
                     failure.message?.removePrefix("msg=") ?: "Could not deactivate account"
                 }
+                val next = if (error == null) remainingSession(gone) else null
                 main.post {
                     onDone(error)
                     if (error == null) {
                         toast("Account successfully deactivated")
-                        PushManager.setMode(appContext, PushManager.MODE_UNSET)
-                        pushMode = PushManager.MODE_UNSET
-                        appContext.stopService(
-                            android.content.Intent(appContext, SyncService::class.java)
-                        )
-                        openRoom = null
-                        rooms = emptyList()
-                        shareShortcuts.clear()
-                        timeline = emptyList()
-                        settingsOpen = false
-                        ownUserId = null
-                        phase = Phase.Login
+                        leftSession(next)
                     }
                 }
             }
@@ -2710,7 +4474,23 @@ class CommuneState(context: Context) {
                 closeExplore()
                 closeAccountSwitcher()
                 pendingLink = null
-                openRoom(room)
+                val eventId = link.eventId
+                // A link followed out of one room into another: Back
+                // returns to the room, and the thread, it was read in.
+                val from = openRoom?.takeIf { it.roomId != room.roomId }
+                if (from != null) {
+                    roomBackStack.addLast(Place(from.roomId, openThreadRoot))
+                    while (roomBackStack.size > ROOM_BACK_STACK) roomBackStack.removeFirst()
+                }
+                if (eventId == null) {
+                    if (openRoom?.roomId != room.roomId) openRoom(room, keepBackStack = true)
+                } else {
+                    // A link to a message: the room it is in, at the
+                    // message. The room that is already open is not opened
+                    // again, which would put its timeline back at the end.
+                    if (openRoom?.roomId != room.roomId) openRoom(room, keepBackStack = true)
+                    jumpToEvent(eventId)
+                }
                 return true
             }
         }
@@ -2795,7 +4575,18 @@ class CommuneState(context: Context) {
     /// created rooms arrive with the next sync.
     /// Open the room with the given ID as soon as the list carries it —
     /// how a notification tap lands in its room.
-    fun openRoomById(roomId: String) {
+    ///
+    /// `account` is the user ID of the account the notification was for.
+    /// When that is not the one on screen the window goes to it first, as
+    /// the GTK application's does when a notification names another
+    /// session, and the room opens there.
+    ///
+    /// `threadRoot` is the thread to open over the room: the one a
+    /// notification's reply is in, or the one the application was ended
+    /// in. The tap on a thread reply's notification used to open the room,
+    /// where the reply is not shown and its thread stayed unread.
+    fun openRoomById(roomId: String, account: String? = null, threadRoot: String? = null) {
+        restoreThread = threadRoot?.let { Place(roomId, it) }
         // A notification tap outranks whatever page happens to be open:
         // the routing chain is first-match, so those have to close.
         closeSettings()
@@ -2804,16 +4595,35 @@ class CommuneState(context: Context) {
         closeDevices()
         closeExplore()
         closeAccountSwitcher()
-        // A notification names unread messages: land on the oldest one.
-        openRoomWhenListed(roomId, toUnread = true)
+        if (!account.isNullOrEmpty()) {
+            if (!sessionsRestored) {
+                // The tap started the process; nobody knows the accounts
+                // yet. The restore picks this up when it does.
+                pendingNotification = Triple(account, roomId, threadRoot)
+                return
+            }
+            if (account != app.sessionUserId()) {
+                val target = try {
+                    app.sessions().firstOrNull { it.userId == account }?.sessionId
+                } catch (_: Exception) {
+                    null
+                }
+                // An account that has since left the device has no room
+                // to open; opening the same room in whoever is on screen
+                // would be the wrong account's.
+                if (target == null) return
+                switchAccount(target)
+            }
+        }
+        openRoomWhenListed(roomId)
     }
 
-    private fun openRoomWhenListed(roomId: String, attempt: Int = 0, toUnread: Boolean = false) {
+    private fun openRoomWhenListed(roomId: String, attempt: Int = 0) {
         val room = rooms.find { it.roomId == roomId }
         when {
-            room != null -> openRoom(room, toUnread)
+            room != null -> openRoom(room)
             attempt < 20 ->
-                main.postDelayed({ openRoomWhenListed(roomId, attempt + 1, toUnread) }, 500)
+                main.postDelayed({ openRoomWhenListed(roomId, attempt + 1) }, 500)
         }
     }
 
@@ -2830,14 +4640,17 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun acceptInvite() {
+    fun acceptInvite(onFailed: () -> Unit = {}) {
         val room = openRoom ?: return
         thread {
             runBlocking {
                 try {
                     app.changeRoomCategory(room.roomId, FfiTargetRoomCategory.NORMAL)
-                } catch (_: Exception) {
-                    // The sidebar reflects what actually happened.
+                } catch (e: Exception) {
+                    // The sidebar reflects what actually happened; the
+                    // invitation page is told, so it can offer Accept again.
+                    toast(coreMessage(e, "Could not accept the invitation"))
+                    main.post { onFailed() }
                 }
             }
         }
@@ -2857,14 +4670,146 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun toggleReaction(eventId: String, key: String) {
-        val room = openRoom ?: return
+    // Room actions that are not tied to the open room: the room list's
+    // long-press menu, Room Details, the invite page and the member
+    // profile all reach these.
+
+    /// Leave the given room, or space, closing whichever view shows it.
+    fun leaveRoom(roomId: String) {
+        if (openRoom?.roomId == roomId) closeRoom()
+        if (openSpace?.roomId == roomId) spaceBack()
         thread {
             runBlocking {
                 try {
-                    app.toggleReaction(room.roomId, eventId, key)
-                } catch (_: Exception) {
-                    // The next update reflects reality either way.
+                    app.changeRoomCategory(roomId, FfiTargetRoomCategory.LEFT)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not leave the room"))
+                }
+            }
+        }
+    }
+
+    /// Mark the given room as unread; reading it takes the mark off.
+    fun markUnread(roomId: String) {
+        thread { runBlocking { try { app.markRoomUnread(roomId) } catch (_: Exception) {} } }
+    }
+
+    /// Put a matrix.to link to the given room on the clipboard.
+    fun copyRoomLink(roomId: String) {
+        thread {
+            runBlocking {
+                try {
+                    val link = app.roomPermalink(roomId)
+                    main.post { copyText("Room link", link, "Room link copied to clipboard") }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not build the link"))
+                }
+            }
+        }
+    }
+
+    /// Put the given text on the clipboard and say so.
+    fun copyText(label: String, text: String, notice: String) {
+        appContext.getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        toast(notice)
+    }
+
+    /// Hand a link to the given room to the system share sheet.
+    fun shareRoomLink(roomId: String) {
+        thread {
+            runBlocking {
+                try {
+                    val link = app.roomPermalink(roomId)
+                    main.post {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, link)
+                        appContext.startActivity(
+                            android.content.Intent.createChooser(send, null)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not build the link"))
+                }
+            }
+        }
+    }
+
+    /// Report the given room to the homeserver's administrator.
+    fun reportRoom(roomId: String, reason: String) {
+        thread {
+            runBlocking {
+                try {
+                    app.reportRoom(roomId, reason)
+                    toast("Room reported")
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not report the room"))
+                }
+            }
+        }
+    }
+
+    /// Report the given user to the homeserver's administrator.
+    fun reportUser(userId: String, reason: String) {
+        thread {
+            runBlocking {
+                try {
+                    app.reportUser(userId, reason)
+                    toast("User reported")
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not report the user"))
+                }
+            }
+        }
+    }
+
+    /// Set the notification mode of a room that need not be the open one.
+    fun setNotificationModeOf(roomId: String, mode: FfiRoomNotificationMode) {
+        if (openRoom?.roomId == roomId) roomNotifMode = mode
+        thread {
+            runBlocking {
+                try {
+                    app.setRoomNotificationMode(roomId, mode)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not change the notifications"))
+                }
+            }
+        }
+    }
+
+    /// Open the given room's details straight from the room list. Back
+    /// from them lands in the room, which is where they belong to.
+    fun openRoomDetailsOf(room: FfiRoom) {
+        openRoom(room)
+        roomDetailsOpen = true
+    }
+
+    /// Decline the open invite and ignore whoever sent it, which also
+    /// hides every other invite of theirs.
+    fun declineInviteAndIgnore(inviterId: String) {
+        declineInvite()
+        ignoreUser(inviterId)
+    }
+
+    fun toggleReaction(eventId: String, key: String) {
+        val room = openRoom ?: return
+        // A reply in a thread is not in the room's own timeline, and the
+        // SDK reacts through a timeline that holds the event.
+        // The pinned list is neither: the facade finds the timeline that
+        // holds the event among the ones that are open, its own included.
+        val threadRoot = openThreadRoot.takeIf { !pinnedOpen }
+        thread {
+            runBlocking {
+                try {
+                    if (threadRoot != null) {
+                        app.toggleThreadReaction(room.roomId, threadRoot, eventId, key)
+                    } else {
+                        app.toggleReaction(room.roomId, eventId, key)
+                    }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not send the reaction"))
                 }
             }
         }
@@ -2880,6 +4825,9 @@ class CommuneState(context: Context) {
     fun queueAttachmentsFromUris(uris: List<android.net.Uri>) {
         if (openRoom == null) return
         val resolver = appContext.contentResolver
+        // Where the files were picked for: the room, or the thread whose
+        // page the picker was opened from.
+        val threadRoot = openThreadRoot
 
         thread {
             val picked = mutableListOf<PendingAttachment>()
@@ -2901,7 +4849,9 @@ class CommuneState(context: Context) {
                     // while both wait in the queue.
                     var file = java.io.File(dir, name)
                     var attempt = 1
-                    while (file.exists() || picked.any { it.path == file.absolutePath }) {
+                    while (file.exists() || picked.any { it.path == file.absolutePath } ||
+                        file.isDirectory
+                    ) {
                         file = java.io.File(dir, "${attempt++}-$name")
                     }
                     resolver.openInputStream(uri)?.use { input ->
@@ -2921,8 +4871,13 @@ class CommuneState(context: Context) {
 
             // Show the preview first; sending is its confirm.
             main.post {
-                attachmentQueue = attachmentQueue + picked
-                pendingAttachment = attachmentQueue.firstOrNull()
+                if (openThreadRoot == threadRoot) {
+                    pendingAttachments = pendingAttachments + picked
+                } else {
+                    // The page they were picked on was left while they
+                    // were being copied; its preview page went with it.
+                    picked.forEach { java.io.File(it.path).delete() }
+                }
             }
         }
     }
@@ -2997,6 +4952,9 @@ class CommuneState(context: Context) {
         closeDevices()
         closeExplore()
         closeAccountSwitcher()
+        // The viewer too, when the share came from its own Share button:
+        // it stayed over the room, and over the preview page.
+        closeViewer()
         closeRoom()
         openRoom(room)
         if (share.uris.isNotEmpty()) queueAttachmentsFromUris(share.uris)
@@ -3008,13 +4966,21 @@ class CommuneState(context: Context) {
         pendingShareTarget = null
     }
 
+    /// Send the composer's text as a reply in the open thread, with the
+    /// mentions and emoticons written in it, as `send` finds them.
     fun sendInThread(body: String) {
         val room = openRoom ?: return
         val root = openThreadRoot ?: return
+        val mentions = composerMembers
+            .filter { body.contains("@" + it.displayName) || body.contains(it.userId) }
+            .map { io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName) }
+        val emoticons = composerEmoticons
+            .filter { body.contains(":" + it.shortcode + ":") }
+        setTyping(false)
         thread {
             runBlocking {
                 try {
-                    app.sendThreadMessage(room.roomId, root, body)
+                    app.sendThreadMessage(room.roomId, root, body, mentions, emoticons)
                 } catch (_: Exception) {
                     // The next update reflects reality either way.
                 }
@@ -3198,6 +5164,7 @@ class CommuneState(context: Context) {
                     val key = app.enableRecovery()
                     main.post {
                         recoveryBusy = false
+                        recoveryJustEnabled = true
                         recoveryKey = key
                     }
                 } catch (failure: Exception) {
@@ -3236,81 +5203,459 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// The key has been saved. Recovery is set up from here on, so the
+    /// setup page is asked again whether it still has anything to say —
+    /// it used to be left believing what it believed before the key
+    /// existed, and came straight back offering to make another one.
     fun dismissRecoveryKey() {
         recoveryKey = null
+        if (setupNeeded) {
+            val verified = securityState?.verification ==
+                io.github.steeb_k.commune.core.FfiVerificationState.VERIFIED
+            if (verified && recoveryJustEnabled) setupNeeded = false
+            checkSessionSetup()
+        }
     }
 
-    fun openSettings() {
+    /// Put the recovery key on the clipboard, marked sensitive so the
+    /// system's clipboard preview does not print it across the screen.
+    fun copyRecoveryKey(key: String) {
+        val clipboard = appContext.getSystemService(android.content.ClipboardManager::class.java)
+        val clip = android.content.ClipData.newPlainText("Recovery key", key)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        clipboard.setPrimaryClip(clip)
+        // Android 13 and later show their own confirmation for a copy;
+        // earlier versions show nothing, and nothing is what the button
+        // used to appear to do.
+        if (android.os.Build.VERSION.SDK_INT < 33) toast("Recovery key copied")
+    }
+
+    /// Where Account Settings is scrolled to, kept while a page opened
+    /// from it is in front; a fresh visit starts at the top.
+    var settingsScroll by mutableStateOf(androidx.compose.foundation.ScrollState(0))
+        private set
+
+    /// Where the room list is scrolled to. Kept here because the list is
+    /// not composed while a room is open; a different account's list
+    /// starts at its top.
+    var sidebarList by mutableStateOf(androidx.compose.foundation.lazy.LazyListState())
+        private set
+
+    /// Whether Account Settings was opened from the Settings page, which
+    /// is then where Back from it goes.
+    private var settingsFromApp = false
+
+    /// Account Settings, for the selected account.
+    fun openSettings(fromAppSettings: Boolean = false) {
+        settingsScroll = androidx.compose.foundation.ScrollState(0)
         settings = app.sessionSettings()
         settingsOpen = true
+        settingsFromApp = fromAppSettings
         refreshRecoveryState()
+        refreshSecurityState()
     }
 
     fun closeSettings() {
         settingsOpen = false
+        settingsFromApp = false
     }
 
-    fun openViewer(path: String, isVideo: Boolean = false) {
-        viewerIsVideo = isVideo
-        viewerPages = emptyList()
-        viewerIndex = 0
-        viewerImagePath = path
+    /// What Back does on Account Settings: to the Settings page when that
+    /// is where it was opened from, and to the room list otherwise. It
+    /// used to be the room list either way, which from Settings is two
+    /// pages back for one press.
+    fun settingsBack() {
+        val toApp = settingsFromApp
+        closeSettings()
+        if (toApp) openAppSettings()
+    }
+
+    /// Read the encryption state again without deciding anything about
+    /// the setup page: Account Settings shows it and must not be replaced
+    /// by that page for having looked.
+    private fun refreshSecurityState() {
+        thread {
+            runBlocking {
+                val security = try {
+                    app.securityState()
+                } catch (_: Exception) {
+                    return@runBlocking
+                }
+                main.post { securityState = security }
+            }
+        }
+    }
+
+    // The application's own settings — the ones that belong to the device
+    // and not to an account (doc/android-settings.md) — and the
+    // notification delivery page that hangs off them.
+    var appSettingsOpen by mutableStateOf(false)
+        private set
+    var pushSettingsOpen by mutableStateOf(false)
+        private set
+
+    fun openAppSettings() {
+        appSettingsOpen = true
+    }
+
+    fun closeAppSettings() {
+        appSettingsOpen = false
+        pushSettingsOpen = false
+    }
+
+    /// Open the delivery page from Settings. Opening it changes nothing:
+    /// it used to tear the current delivery down first, which left the
+    /// page with no way out except choosing again.
+    fun openPushSettings() {
+        pushError = null
+        pushSettingsOpen = true
+    }
+
+    fun closePushSettings() {
+        pushSettingsOpen = false
+    }
+
+    /// "Decide Later" on the first-run notifications page. The mode stays
+    /// unset, which runs the background sync; Settings is where it is
+    /// chosen for good.
+    fun deferPushOnboarding() {
+        AppPrefs.changePushOnboardingDeferred(appContext, true)
+    }
+
+    /// Choose background sync from the delivery page, whatever was chosen
+    /// before: leaving UnifiedPush removes the pusher and starts the sync
+    /// again first, as `reopenPushOnboarding` did on the way in.
+    fun useBackgroundSync() {
+        val endpoint = PushManager.endpoint(appContext)
+        if (pushMode == PushManager.MODE_UNIFIEDPUSH) {
+            if (endpoint != null) {
+                thread { PushManager.removePushers(app, endpoint) }
+            }
+            PushManager.disconnect(appContext)
+            SyncService.start(appContext)
+        }
+        chooseBackgroundSync()
+    }
+
+    /// Set by the activity: asks for the notification permission if it
+    /// has not been granted. Called when a delivery method is chosen,
+    /// which is the moment the question means something.
+    var ensureNotificationPermission: (() -> Unit)? = null
+
+    /// Open the viewer on a file that is already on the device.
+    fun openViewer(path: String, isVideo: Boolean = false, title: String = "") {
+        showViewer(
+            listOf(
+                ViewerPage(path, title = title, isVideo = isVideo) { MediaLoad.Ready(path) }
+            ),
+            0,
+        )
     }
 
     /// Open a picture of the timeline, with the timeline's other pictures
     /// a swipe away on either side, in the order the list shows them.
-    fun openTimelineImage(items: List<FfiTimelineItem>, uniqueId: String, path: String) {
+    ///
+    /// It opens at once, on the small picture the bubble was already
+    /// showing, and each page fetches its own file once it comes on
+    /// screen. It used to be handed the path of a file already fetched,
+    /// which is why a picture could not be opened until all of it was
+    /// there.
+    fun openTimelineImage(items: List<FfiTimelineItem>, event: FfiTimelineItem.Event) {
         val roomId = openRoom?.roomId ?: return
         val pages = items
             .filterIsInstance<FfiTimelineItem.Event>()
-            .filter { (it.kind as? FfiEventKind.Media)?.kind == FfiMediaKind.IMAGE }
-            .map { event ->
-                ViewerPage(event.uniqueId) {
-                    if (event.uniqueId == uniqueId) {
-                        path
-                    } else {
-                        try {
-                            app.getTimelineMedia(roomId, event.uniqueId)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                }
+            // A sticker is drawn like a picture and is not one of the
+            // room's pictures: it made "1 of 5" of a room with two.
+            .filter {
+                val media = it.kind as? FfiEventKind.Media
+                media?.kind == FfiMediaKind.IMAGE && !media.isSticker
             }
-        openGallery(pages, uniqueId, path)
+            .map { timelinePage(roomId, it) }
+        val index = pages.indexOfFirst { it.key == event.uniqueId }
+        if (index >= 0) {
+            showViewer(pages, index)
+        } else {
+            // A bubble drawn outside a list of its own: the picture alone.
+            showViewer(listOf(timelinePage(roomId, event)), 0)
+        }
+    }
+
+    /// Fetch the file of a message some list shows, streamed to the cache.
+    ///
+    /// By its unique ID first, which the core takes back to the timeline
+    /// that drew it — the room's, a thread's, the pinned messages' or the
+    /// one focused on a message — and where an encrypted file comes with
+    /// its keys at no cost. That timeline can be gone by the time the file
+    /// is asked for: a viewer outlives the list it was opened from. The
+    /// message is then fetched by its event ID, from the event cache or
+    /// the homeserver.
+    private suspend fun fetchEventMedia(
+        roomId: String,
+        event: FfiTimelineItem.Event,
+        listener: io.github.steeb_k.commune.core.MediaProgressListener?,
+    ): io.github.steeb_k.commune.core.FfiMediaFetch {
+        val fetched = app.fetchTimelineMediaStreamed(roomId, event.uniqueId, listener)
+        val eventId = event.eventId
+        return if (fetched is io.github.steeb_k.commune.core.FfiMediaFetch.Gone && eventId != null) {
+            app.fetchHistoryMediaStreamed(roomId, eventId, listener)
+        } else {
+            fetched
+        }
+    }
+
+    /// The viewer page of one media event of the timeline.
+    private fun timelinePage(roomId: String, event: FfiTimelineItem.Event): ViewerPage {
+        val media = event.kind as? FfiEventKind.Media
+        val uniqueId = event.uniqueId
+        return ViewerPage(
+            key = uniqueId,
+            title = mediaFileName(event),
+            subtitle = viewerSubtitle(
+                event.senderDisplayName ?: event.sender,
+                event.timestamp.toLong(),
+            ),
+            mime = media?.mimeType,
+            size = media?.size?.toLong(),
+            isVideo = media?.kind == FfiMediaKind.VIDEO || media?.kind == FfiMediaKind.AUDIO,
+            eventId = event.eventId,
+            timestamp = event.timestamp.toLong(),
+            preview = {
+                try {
+                    app.getTimelineMediaPreview(roomId, uniqueId, 720u)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            },
+        ) {
+            mediaLoad {
+                fetchEventMedia(roomId, event, viewerProgressListener(uniqueId))
+            }
+        }
     }
 
     /// Open a picture of the media history, with the grid's other pictures
     /// a swipe away on either side, in the order the grid shows them.
-    fun openHistoryImage(eventId: String, path: String) {
+    fun openHistoryImage(eventId: String) {
         val roomId = openRoom?.roomId ?: return
         val pages = historyEvents
             .filter { it.kind == FfiHistoryKind.MEDIA && !it.isVideo }
-            .map { event ->
-                ViewerPage(event.eventId) {
-                    historyMedia[event.eventId] ?: try {
-                        app.getHistoryMedia(roomId, event.eventId)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            }
-        openGallery(pages, eventId, path)
+            .map { historyPage(roomId, it) }
+        val index = pages.indexOfFirst { it.key == eventId }
+        if (index >= 0) showViewer(pages, index)
     }
 
-    /// Open the viewer on the page of `pages` keyed `key` — or on `path`
-    /// alone when no page is.
-    private fun openGallery(pages: List<ViewerPage>, key: String, path: String) {
-        val index = pages.indexOfFirst { it.key == key }
-        viewerIsVideo = false
-        if (index < 0) {
-            viewerPages = emptyList()
-            viewerIndex = 0
-        } else {
-            viewerPages = pages
-            viewerIndex = index
+    /// Open a video or an audio of the media history to play, fetching it
+    /// with the viewer already up.
+    fun openHistoryPlayer(event: FfiHistoryEvent) {
+        val roomId = openRoom?.roomId ?: return
+        showViewer(listOf(historyPage(roomId, event, isVideo = true)), 0)
+    }
+
+    /// The viewer page of one event of the media history.
+    private fun historyPage(
+        roomId: String,
+        event: FfiHistoryEvent,
+        isVideo: Boolean = event.isVideo,
+    ): ViewerPage {
+        val eventId = event.eventId
+        return ViewerPage(
+            key = eventId,
+            title = event.body,
+            // The history names its senders by ID alone; the room's
+            // members say what they are called, so that the viewer reads
+            // the same from the grid as from the timeline.
+            subtitle = viewerSubtitle(
+                composerMembers.firstOrNull { it.userId == event.sender }
+                    ?.displayName?.takeIf { it.isNotBlank() }
+                    ?: event.sender,
+                event.timestamp.toLong(),
+            ),
+            mime = event.mimeType,
+            size = event.size?.toLong(),
+            isVideo = isVideo,
+            eventId = eventId,
+            timestamp = event.timestamp.toLong(),
+            preview = {
+                historyThumbnails[eventId] ?: try {
+                    app.getHistoryMediaPreview(roomId, eventId, 360u)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            },
+        ) {
+            mediaLoad {
+                app.fetchHistoryMediaStreamed(roomId, eventId, viewerProgressListener(eventId))
+            }
         }
-        viewerImagePath = path
+    }
+
+    /// What the core tells how far the fetch of the viewer page `key` has
+    /// got. It calls from a thread of its own, about a hundred times for a
+    /// file of any size; a call that arrives after the page's fetch was
+    /// stopped is dropped.
+    ///
+    /// The first call says where the fetch begins, which is not zero when
+    /// the core goes on from what an earlier fetch of the same file left
+    /// on the device (doc/media-saving.md, "Resuming a download").
+    private fun viewerProgressListener(
+        key: String,
+    ) = object : io.github.steeb_k.commune.core.MediaProgressListener {
+        private val generation = viewerGeneration
+
+        @Volatile
+        private var begin: Long? = null
+
+        override fun onProgress(received: ULong, total: ULong?) {
+            val start = begin ?: received.toLong().also { begin = it }
+            // A file that was already whole on the device begins at its
+            // end, and resumed nothing anybody would wait for.
+            val resumedFrom = if (total != null && start >= total.toLong()) 0 else start
+            main.post {
+                if (generation == viewerGeneration && viewerLoads[key] == MediaLoad.Loading) {
+                    viewerProgress[key] =
+                        MediaProgress(received.toLong(), total?.toLong(), resumedFrom)
+                }
+            }
+        }
+    }
+
+    /// Who sent a viewer page and when, as its bar says it.
+    private fun viewerSubtitle(sender: String, timestamp: Long): String {
+        val name = if (sender.startsWith("@")) {
+            sender.removePrefix("@").substringBefore(':')
+        } else {
+            sender
+        }
+        val time = io.github.steeb_k.commune.ui.Clock.dated("MMM d, yyyy", timestamp)
+        return "$name · $time"
+    }
+
+    /// One checked fetch of the core, as the viewer reads it.
+    private suspend fun mediaLoad(
+        fetch: suspend () -> io.github.steeb_k.commune.core.FfiMediaFetch,
+    ): MediaLoad = try {
+        when (val fetched = fetch()) {
+            is io.github.steeb_k.commune.core.FfiMediaFetch.Fetched ->
+                MediaLoad.Ready(fetched.path)
+            is io.github.steeb_k.commune.core.FfiMediaFetch.Gone ->
+                MediaLoad.Failed(gone = true)
+            is io.github.steeb_k.commune.core.FfiMediaFetch.Unreachable ->
+                MediaLoad.Failed(gone = false)
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        MediaLoad.Failed(gone = false)
+    }
+
+    // The fetches behind the viewer's pages. They belong to the viewer and
+    // not to the page that asked: a page that scrolls out of the pager and
+    // back, or a screen rebuilt underneath, finds the fetch it started
+    // rather than starting another, and closing the viewer stops every one
+    // of them — the core's checked fetch ends when its call is cancelled —
+    // so nothing arrives for a viewer that is no longer there.
+    private val viewerScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+    private val viewerJobs = HashMap<String, kotlinx.coroutines.Job>()
+    /// Counts the viewers there have been, so that a fetch that ends
+    /// after its viewer closed is not taken for one of the next viewer's.
+    private var viewerGeneration = 0
+
+    private fun showViewer(pages: List<ViewerPage>, index: Int) {
+        stopViewerLoads()
+        viewerPages = pages
+        viewerIndex = index
+        viewerOpen = true
+    }
+
+    private fun stopViewerLoads() {
+        viewerGeneration += 1
+        viewerJobs.values.forEach { it.cancel() }
+        viewerJobs.clear()
+        viewerLoads.clear()
+        viewerProgress.clear()
+    }
+
+    /// Fetch the file of a viewer page, unless it is being fetched or is
+    /// already there. A page that failed stays failed until `retry` asks.
+    /// Main thread only.
+    fun loadViewerPage(page: ViewerPage, retry: Boolean = false) {
+        if (!viewerOpen) return
+        if (viewerJobs[page.key]?.isActive == true) return
+        when (val current = viewerLoads[page.key]) {
+            is MediaLoad.Ready -> if (java.io.File(current.path).exists()) return
+            is MediaLoad.Failed -> if (!retry) return
+            else -> {}
+        }
+        viewerLoads[page.key] = MediaLoad.Loading
+        viewerProgress.remove(page.key)
+        val generation = viewerGeneration
+        viewerJobs[page.key] = viewerScope.launch {
+            val result = page.load()
+            main.post {
+                if (generation == viewerGeneration) {
+                    viewerLoads[page.key] = result
+                    viewerProgress.remove(page.key)
+                }
+            }
+        }
+    }
+
+    /// Save the file of a viewer page to the save folder.
+    fun saveViewerPage(page: ViewerPage, path: String) = saveOnce(page.eventId) {
+        thread {
+            val saved = mediaSaver.save(
+                path,
+                page.title,
+                page.mime ?: MediaFiles.mimeOf(page.title),
+                page.eventId,
+                page.timestamp,
+            )
+            toast(
+                if (saved) "Saved to ${mediaSaver.folderLabel}" else "Could not save the file"
+            )
+        }
+    }
+
+    // A file of the timeline, opened in whatever the system has for it.
+
+    /// The files being fetched to be opened, by unique ID: what a file
+    /// bubble shows a spinner for, and what keeps a second tap from
+    /// starting a second fetch.
+    val openingFiles = mutableStateMapOf<String, Boolean>()
+
+    /// Fetch the file of the given timeline event into the cache and hand
+    /// it to the system to open. Main thread only.
+    fun openTimelineFile(event: FfiTimelineItem.Event) {
+        val roomId = openRoom?.roomId ?: return
+        val uniqueId = event.uniqueId
+        if (openingFiles.containsKey(uniqueId)) return
+        openingFiles[uniqueId] = true
+        val mime = (event.kind as? FfiEventKind.Media)?.mimeType
+        viewerScope.launch {
+            // Streamed to the cache rather than held in memory first; the
+            // bubble shows a spinner, so nobody is told how far it has got.
+            val load = mediaLoad { fetchEventMedia(roomId, event, null) }
+            val problem = when (load) {
+                is MediaLoad.Ready -> MediaFiles.view(appContext, load.path, mediaFileName(event), mime)
+                is MediaLoad.Failed ->
+                    if (load.gone) {
+                        "This file is no longer available"
+                    } else {
+                        "Could not download the file"
+                    }
+                MediaLoad.Loading -> null
+            }
+            main.post { openingFiles.remove(uniqueId) }
+            problem?.let { toast(it) }
+        }
     }
 
     /// Fetch the media behind the given timeline item, then open it as
@@ -4059,28 +6404,20 @@ class CommuneState(context: Context) {
         }
     }
 
-    fun openMediaPlayer(uniqueId: String) {
-        val room = openRoom ?: return
-        thread {
-            runBlocking {
-                try {
-                    val path = app.getTimelineMedia(room.roomId, uniqueId)
-                    if (path != null) {
-                        main.post {
-                            viewerIsVideo = true
-                            viewerImagePath = path
-                        }
-                    }
-                } catch (_: Exception) {
-                    // Nothing to show.
-                }
-            }
-        }
+    /// Open a video or an audio of the timeline to play.
+    ///
+    /// The viewer comes up at once and shows the fetch — the still, a
+    /// spinner, the size, a way out — where this used to wait for the
+    /// whole file in silence and then put a player up over whatever was
+    /// on screen by then.
+    fun openMediaPlayer(event: FfiTimelineItem.Event) {
+        val roomId = openRoom?.roomId ?: return
+        showViewer(listOf(timelinePage(roomId, event)), 0)
     }
 
     fun closeViewer() {
-        viewerImagePath = null
-        viewerIsVideo = false
+        stopViewerLoads()
+        viewerOpen = false
         viewerPages = emptyList()
         viewerIndex = 0
     }
@@ -4088,6 +6425,8 @@ class CommuneState(context: Context) {
     fun setNotificationsEnabled(enabled: Boolean) {
         app.setNotificationsEnabled(enabled)
         settings = app.sessionSettings()
+        // This account's alone: the others keep their own switch.
+        app.sessionUserId()?.let { notifier.setEnabled(it, enabled) }
     }
 
     fun setPublicReadReceiptsEnabled(enabled: Boolean) {
@@ -4118,6 +6457,31 @@ class CommuneState(context: Context) {
         settings = app.sessionSettings()
     }
 
+    /// The phone went to another time zone: the lists on display get their
+    /// days divided where they now are. The lists that come from the core
+    /// after this are divided as they arrive.
+    fun followTimeZone() {
+        timeline = dividedByLocalDay(timeline)
+        focusItems = dividedByLocalDay(focusItems)
+        threadItems = dividedByLocalDay(threadItems)
+        pinnedItems = dividedByLocalDay(pinnedItems)
+    }
+
+    /// Mark the given room as read with every thread in it: what the badge
+    /// in the room list counts, and so what its Mark as Read has to be
+    /// about. Opening a room reads the room's own timeline alone.
+    fun markRoomAndThreadsRead(roomId: String) {
+        thread {
+            runBlocking {
+                try {
+                    app.markRoomAndThreadsRead(roomId)
+                } catch (_: Exception) {
+                    // The room stays unread, which is the truth.
+                }
+            }
+        }
+    }
+
     private var markingRead = false
 
     /// Send a read receipt for the given room, coalescing bursts.
@@ -4139,7 +6503,7 @@ class CommuneState(context: Context) {
     fun send(body: String) {
         val room = openRoom ?: return
         val mentions = composerMembers
-            .filter { body.contains("@" + it.displayName) }
+            .filter { body.contains("@" + it.displayName) || body.contains(it.userId) }
             .map { io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName) }
         // A completed emoticon reads `:shortcode:` in the draft; the core
         // turns each one into the application's image tag.
@@ -4176,17 +6540,11 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// The pending attachment preview: picked, not yet sent — the first of
-    /// the queue.
-    var pendingAttachment by mutableStateOf<PendingAttachment?>(null)
+    /// What has been picked and not yet sent, in the order picked: the
+    /// preview page shows all of it, and nothing goes until it is
+    /// confirmed there.
+    var pendingAttachments by mutableStateOf<List<PendingAttachment>>(emptyList())
         private set
-
-    /// Everything picked and not yet sent, the previewed one first.
-    private var attachmentQueue by mutableStateOf<List<PendingAttachment>>(emptyList())
-
-    /// How many files wait behind the previewed one.
-    val remainingAttachments: Int
-        get() = (attachmentQueue.size - 1).coerceAtLeast(0)
 
     data class PendingAttachment(
         val path: String,
@@ -4195,33 +6553,70 @@ class CommuneState(context: Context) {
         val size: Long,
     )
 
-    /// Send the previewed file, or with `all` every file waiting behind it
-    /// too, in order — each awaited before the next so the messages land
-    /// in the order the files were picked.
-    fun confirmPendingAttachment(all: Boolean = false) {
+    /// Take one file back out of what is about to be sent.
+    fun removePendingAttachment(path: String) {
+        pendingAttachments = pendingAttachments.filterNot { it.path == path }
+        java.io.File(path).delete()
+    }
+
+    /// Send everything on the preview page, in order — each awaited before
+    /// the next so the messages land in the order the files were picked.
+    /// The caption goes on the first of them: a caption is a field of one
+    /// message, and the first is the one a reader meets it on.
+    fun confirmPendingAttachments(caption: String) {
         val room = openRoom ?: return
-        val batch = if (all) attachmentQueue else attachmentQueue.take(1)
+        val threadRoot = openThreadRoot
+        val batch = pendingAttachments
         if (batch.isEmpty()) return
-        attachmentQueue = attachmentQueue.drop(batch.size)
-        pendingAttachment = attachmentQueue.firstOrNull()
+        pendingAttachments = emptyList()
+        val words = caption.trim().takeIf { it.isNotEmpty() }
         thread {
-            for (pending in batch) {
+            batch.forEachIndexed { index, pending ->
                 try {
                     // What the GTK toolbar measures before sending —
                     // dimensions, a video's still — measured here.
                     val info = MediaMeasure.measure(appContext, pending.path, pending.mime, pending.size)
-                    runBlocking { app.sendAttachment(room.roomId, pending.path, pending.mime, info) }
+                    val caption = if (index == 0) words else null
+                    runBlocking {
+                        if (threadRoot != null) {
+                            app.sendThreadAttachment(
+                                room.roomId,
+                                threadRoot,
+                                pending.path,
+                                pending.mime,
+                                info,
+                                caption,
+                            )
+                        } else {
+                            app.sendAttachmentCaptioned(
+                                room.roomId,
+                                pending.path,
+                                pending.mime,
+                                info,
+                                caption,
+                            )
+                        }
+                    }
                 } catch (e: Exception) {
-                    toast(coreMessage(e, "Could not send the file"))
+                    toast(coreMessage(e, "Could not send ${pending.name}"))
+                } finally {
+                    // The core has read the file by the time the call is
+                    // back — the send queue keeps its own copy — so the one
+                    // under the cache goes. Left behind, it also took its
+                    // name: the next pick of the same picture was copied
+                    // to "1-name.jpg", and that is the name it was sent
+                    // under.
+                    java.io.File(pending.path).delete()
                 }
             }
         }
     }
 
-    /// Drop the previewed file and everything waiting behind it.
-    fun cancelPendingAttachment() {
-        attachmentQueue = emptyList()
-        pendingAttachment = null
+    /// Drop everything on the preview page.
+    fun cancelPendingAttachments() {
+        val dropped = pendingAttachments
+        pendingAttachments = emptyList()
+        thread { dropped.forEach { java.io.File(it.path).delete() } }
     }
 
     /// Set by the activity: asks for the location permission.
@@ -4282,11 +6677,16 @@ class CommuneState(context: Context) {
     fun confirmPendingLocation() {
         val geoUri = pendingLocation?.takeIf { it.isNotBlank() } ?: return
         val room = openRoom ?: return
+        val threadRoot = openThreadRoot
         pendingLocation = null
         thread {
             runBlocking {
                 try {
-                    app.sendLocation(room.roomId, geoUri)
+                    if (threadRoot != null) {
+                        app.sendThreadLocation(room.roomId, threadRoot, geoUri)
+                    } else {
+                        app.sendLocation(room.roomId, geoUri)
+                    }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not send the location"))
                 }
@@ -4298,3 +6698,19 @@ class CommuneState(context: Context) {
         pendingLocation = null
     }
 }
+
+/// How many more times a login asks whether its session is verified
+/// before believing that it is not, and how long it waits between them.
+private const val SETUP_CONFIRMATIONS = 3
+private const val SETUP_CONFIRM_MS = 1_500L
+
+/// How often the setup page reads the encryption state again while it is
+/// on screen.
+private const val SETUP_WATCH_MS = 4_000L
+
+/// How many rooms the way back from followed links remembers.
+private const val ROOM_BACK_STACK = 8
+
+/// How often the homeserver is asked whether it is back while the offline
+/// bar is up.
+private const val CONNECTION_RETRY_MS = 4_000L

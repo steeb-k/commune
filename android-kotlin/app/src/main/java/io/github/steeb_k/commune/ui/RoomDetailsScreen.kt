@@ -1,19 +1,31 @@
-// Room details: the avatar header with the room's name, then rows to the
-// detail pages — Members first, as the GTK details sheet has it.
+// Room details: the avatar header with the room's name, the things done
+// to a room most often as a strip of buttons, then rows to the detail
+// pages — Members first, as the GTK details sheet has it — and at the foot
+// the ways out and the room's ID.
 package io.github.steeb_k.commune.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import io.github.steeb_k.commune.core.FfiRoomCategory
+import io.github.steeb_k.commune.core.FfiTargetRoomCategory
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Block
@@ -29,7 +41,6 @@ import androidx.compose.material.icons.filled.Visibility
 import io.github.steeb_k.commune.core.FfiHistoryKind
 import io.github.steeb_k.commune.core.FfiRoomNotificationMode
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,56 +55,79 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.steeb_k.commune.CommuneState
+import io.github.steeb_k.commune.MediaSaver
+import io.github.steeb_k.commune.R
+import androidx.compose.ui.res.painterResource
 import io.github.steeb_k.commune.core.FfiRoom
+
+/// Which dialog of the details page is open.
+private enum class DetailsDialog { None, Edit, Invite, Leave, Report }
 
 @Composable
 fun RoomDetailsScreen(state: CommuneState, room: FfiRoom) {
-    var editOpen by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf(DetailsDialog.None) }
+    val isFavorite = room.category == FfiRoomCategory.FAVORITE
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { state.closeRoomDetails() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Text("Room Details", style = MaterialTheme.typography.titleMedium)
-        }
-
+    // The bar stays put and the page scrolls under it; it used to be the
+    // first row of the scroll.
+    SettingsPage(title = "Room Details", onBack = { state.closeRoomDetails() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 16.dp),
+                .padding(top = 16.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            RoomAvatar(state, room, size = 88.dp)
+            RoomListAvatar(state, room, size = 88.dp)
             Spacer(Modifier.size(12.dp))
-            Text(roomName(room), style = MaterialTheme.typography.titleLarge)
+            Text(
+                roomName(room),
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
             room.topic?.let { topic ->
                 Text(
                     topic,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 24.dp),
                 )
             }
-            Text(
-                room.roomId,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(onClick = { editOpen = true }) { Text("Edit Details") }
+            TextButton(onClick = { dialog = DetailsDialog.Edit }) { Text("Edit Details") }
         }
 
-        if (editOpen) {
-            EditDetailsDialog(state, room, onDismiss = { editOpen = false })
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+        ) {
+            QuickAction(Icons.Filled.PersonAdd, "Invite") { dialog = DetailsDialog.Invite }
+            QuickAction(
+                if (isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                if (isFavorite) "Favorited" else "Favorite",
+            ) {
+                state.changeRoomCategory(
+                    room.roomId,
+                    if (isFavorite) FfiTargetRoomCategory.NORMAL else FfiTargetRoomCategory.FAVORITE,
+                )
+            }
+            QuickAction(Icons.Filled.Link, "Copy Link") { state.copyRoomLink(room.roomId) }
+            QuickAction(Icons.Filled.Share, "Share") { state.shareRoomLink(room.roomId) }
+        }
+        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+
+        when (dialog) {
+            DetailsDialog.None -> {}
+            DetailsDialog.Edit ->
+                EditDetailsDialog(state, room, onDismiss = { dialog = DetailsDialog.None })
+            DetailsDialog.Invite -> InviteDialog(state, onDismiss = { dialog = DetailsDialog.None })
+            DetailsDialog.Leave ->
+                LeaveRoomDialog(state, room, onDismiss = { dialog = DetailsDialog.None })
+            DetailsDialog.Report ->
+                ReportRoomDialog(state, room, onDismiss = { dialog = DetailsDialog.None })
         }
 
         DetailsRow(
@@ -116,6 +150,23 @@ fun RoomDetailsScreen(state: CommuneState, room: FfiRoom) {
         )
         if (notifOpen) {
             NotificationModeDialog(state, onDismiss = { notifOpen = false })
+        }
+        var autoSaveOpen by remember { mutableStateOf(false) }
+        val saver = state.mediaSaver
+        DetailsRow(
+            icon = {
+                Icon(painterResource(R.drawable.ic_save_symbolic), contentDescription = null)
+            },
+            title = "Save New Media",
+            value = when (saver.roomMode(room.roomId)) {
+                MediaSaver.RoomMode.DEFAULT -> if (saver.autoAll) "Default (on)" else "Default (off)"
+                MediaSaver.RoomMode.ALWAYS -> "Always"
+                MediaSaver.RoomMode.NEVER -> "Never"
+            },
+            onClick = { autoSaveOpen = true },
+        )
+        if (autoSaveOpen) {
+            AutoSaveDialog(saver, room.roomId, onDismiss = { autoSaveOpen = false })
         }
         DetailsRow(
             icon = { Icon(Icons.Filled.Image, contentDescription = null) },
@@ -213,6 +264,54 @@ fun RoomDetailsScreen(state: CommuneState, room: FfiRoom) {
         if (upgradeOpen) {
             UpgradeRoomDialog(state, onDismiss = { upgradeOpen = false })
         }
+
+        SettingsDivider()
+        SettingsActionRow(
+            title = "Report Room",
+            caption = "Tell your homeserver's administrator about this room",
+            action = "Report…",
+            danger = true,
+            onClick = { dialog = DetailsDialog.Report },
+        )
+        SettingsActionRow(
+            title = "Leave Room",
+            caption = null,
+            action = "Leave…",
+            danger = true,
+            onClick = { dialog = DetailsDialog.Leave },
+        )
+        // What a room is called is its name and its address. The ID is for
+        // a bug report or a bridge's configuration: last, and one tap to
+        // copy.
+        SettingsActionRow(
+            title = "Room ID",
+            caption = room.roomId,
+            action = "Copy",
+            onClick = { state.copyText("Room ID", room.roomId, "Room ID copied to clipboard") },
+        )
+    }
+}
+
+/// One of the buttons under the header: an icon over a word, a quarter of
+/// the width each.
+@Composable
+private fun RowScope.QuickAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.size(4.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -289,6 +388,57 @@ private fun DetailsRow(
     }
 }
 
+
+/// Pick whether this room's new pictures and videos save themselves.
+@Composable
+private fun AutoSaveDialog(saver: MediaSaver, roomId: String, onDismiss: () -> Unit) {
+    val options = listOf(
+        MediaSaver.RoomMode.DEFAULT to
+            if (saver.autoAll) "Default (save)" else "Default (do not save)",
+        MediaSaver.RoomMode.ALWAYS to "Always save",
+        MediaSaver.RoomMode.NEVER to "Never save",
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save New Media") },
+        text = {
+            Column {
+                Text(
+                    "Pictures and videos other people send here from now on are saved " +
+                        "to ${saver.folderLabel} as they arrive. The folder and the " +
+                        "default are in Settings, under Media.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for ((mode, label) in options) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                saver.setRoomMode(roomId, mode)
+                                onDismiss()
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(
+                            selected = saver.roomMode(roomId) == mode,
+                            onClick = {
+                                saver.setRoomMode(roomId, mode)
+                                onDismiss()
+                            },
+                        )
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
+}
 
 /// Pick how this room notifies.
 @Composable

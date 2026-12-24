@@ -1,6 +1,9 @@
 use adw::{prelude::*, subclass::prelude::*};
+use commune_core::session::{RefusedAction, RefusedSend, SendFailureReason};
+use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use ruma::{OwnedEventId, OwnedUserId, RoomId, RoomOrAliasId};
+use tokio::sync::broadcast::error::RecvError;
 use tracing::{error, warn};
 
 // The call view is WebRTC over GStreamer, absent on Android; see
@@ -67,12 +70,14 @@ mod imp {
         #[template_child]
         sidebar: TemplateChild<Sidebar>,
         #[template_child]
-        content: TemplateChild<Content>,
+        pub(super) content: TemplateChild<Content>,
         #[template_child]
         media_viewer: TemplateChild<MediaViewer>,
         /// The current session.
         #[property(get, set = Self::set_session, explicit_notify, nullable)]
         session: glib::WeakRef<Session>,
+        /// The task showing what was refused in this session.
+        refused_sends_handle: RefCell<Option<glib::JoinHandle<()>>>,
         window_active_handler_id: RefCell<Option<glib::SignalHandlerId>>,
         /// The window of the call that is happening, if it is still open.
         #[cfg(not(target_os = "android"))]
@@ -307,6 +312,10 @@ mod imp {
         }
 
         fn dispose(&self) {
+            if let Some(handle) = self.refused_sends_handle.take() {
+                handle.abort();
+            }
+
             if let Some(handler_id) = self.window_active_handler_id.take()
                 && let Some(window) = self.parent_window()
             {
@@ -332,7 +341,78 @@ mod imp {
                 self.watch_calls(session);
             }
 
+            if let Some(handle) = self.refused_sends_handle.take() {
+                handle.abort();
+            }
+            if let Some(session) = session {
+                self.watch_refused_sends(session);
+            }
+
             self.obj().notify_session();
+        }
+
+        /// Say so when a reaction, an edit or the like is refused and undone,
+        /// since nothing in the timeline does.
+        fn watch_refused_sends(&self, session: &Session) {
+            let mut receiver = session.core().subscribe_refused_sends();
+
+            let handle = spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    loop {
+                        match receiver.recv().await {
+                            Ok(refused) => imp.show_refused_send(refused),
+                            Err(RecvError::Lagged(_)) => {}
+                            Err(RecvError::Closed) => break,
+                        }
+                    }
+                }
+            ));
+            self.refused_sends_handle.replace(Some(handle));
+        }
+
+        /// Show a toast about the given refused request.
+        fn show_refused_send(&self, refused: RefusedSend) {
+            let message = match (refused.action, refused.reason) {
+                (RefusedAction::Reaction, SendFailureReason::NotAllowed) => {
+                    gettext("You do not have permission to react in this room")
+                }
+                (RefusedAction::Reaction, _) => gettext("Your reaction was not sent"),
+                (RefusedAction::Edit, SendFailureReason::NotAllowed) => {
+                    gettext("Your edit was not saved: you do not have permission")
+                }
+                (RefusedAction::Edit, SendFailureReason::TooLarge) => {
+                    gettext("Your edit was not saved: the message is too long")
+                }
+                (RefusedAction::Edit, _) => gettext("Your edit was not saved"),
+                (RefusedAction::Removal, _) => gettext("Could not remove message"),
+                (RefusedAction::Poll, SendFailureReason::NotAllowed) => {
+                    gettext("You do not have permission to answer polls in this room")
+                }
+                (RefusedAction::Poll, _) => gettext("Your poll answer was not sent"),
+                (RefusedAction::Other, _) => gettext("Something you did was not sent"),
+            };
+
+            let toast = adw::Toast::new(&message);
+            // Not behind another toast: by then it is unclear what it is about.
+            toast.set_priority(adw::ToastPriority::High);
+            if let Some(text) = refused.text {
+                // The words would otherwise be gone with the edit.
+                toast.set_timeout(0);
+                toast.set_button_label(Some(&gettext("Copy Text")));
+                toast.connect_button_clicked(clone!(
+                    #[weak(rename_to = obj)]
+                    self.obj(),
+                    move |_| {
+                        obj.clipboard().set_text(&text);
+                    }
+                ));
+            }
+
+            if let Some(window) = self.parent_window() {
+                window.add_toast(toast);
+            }
         }
 
         /// Open a window for a call as soon as there is one.
@@ -851,6 +931,37 @@ impl SessionView {
     /// Select the given room.
     pub(crate) fn select_room(&self, room: Room) {
         self.imp().select_room(room);
+    }
+
+    /// Put the keyboard focus in what is shown beside the sidebar: the
+    /// composer, when that is a room.
+    ///
+    /// The composer of a room that was just made is not there to take it:
+    /// until the room's power levels have arrived the toolbar shows that
+    /// there is no permission to write. So the focus goes to the page, and
+    /// the composer is tried again for three seconds, for as long as the
+    /// focus is still where this put it.
+    pub(crate) async fn focus_content(&self) {
+        let content = &self.imp().content;
+        let focus = || self.root().and_then(|root| root.focus());
+
+        if content.focus_composer() {
+            return;
+        }
+        content.focus_page();
+        let ours = focus();
+
+        for _ in 0..30 {
+            glib::timeout_future(std::time::Duration::from_millis(100)).await;
+
+            if focus() != ours {
+                // The user has put it somewhere.
+                return;
+            }
+            if content.focus_composer() {
+                return;
+            }
+        }
     }
 
     /// Select the room with the given identifier in this view, if it exists.

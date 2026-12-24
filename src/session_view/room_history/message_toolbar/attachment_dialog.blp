@@ -33,11 +33,25 @@ template $AttachmentDialog: Adw.Dialog {
         visible: false;
         clicked => $send_all() swapped;
       }
-
-
-
     }
 
     content: $MediaContentViewer media {};
+
+    [bottom]
+    Gtk.Entry caption_entry {
+      visible: false;
+      margin-start: 12;
+      margin-end: 12;
+      margin-top: 6;
+      margin-bottom: 12;
+      // Translators: This is the hint in the field for the text that is sent
+      // along with a file.
+      placeholder-text: _("Add a caption…");
+      activate => $caption_activated() swapped;
+
+      accessibility {
+        label: _("Caption");
+      }
+    }
   };
 }

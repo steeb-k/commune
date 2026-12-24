@@ -49,6 +49,9 @@ mod imp {
 
             key_bindings::add_activate_bindings(klass, "message-sender.activate");
 
+            // The role is the same whether or not the sender can be mentioned: GTK
+            // refuses to change it once a screen reader has seen the widget, and
+            // the permissions can change after that. The disabled state says it.
             klass.set_accessible_role(gtk::AccessibleRole::Button);
         }
 
@@ -146,6 +149,7 @@ mod imp {
 
             let obj = self.obj();
             obj.action_set_enabled("message-sender.activate", activatable);
+            obj.update_state(&[gtk::accessible::State::Disabled(!activatable)]);
 
             if activatable == prev_activatable {
                 // Nothing to update.
@@ -168,13 +172,6 @@ mod imp {
             } else if let Some(gesture_click) = self.gesture_click.take() {
                 obj.remove_controller(&gesture_click);
             }
-
-            let role = if activatable {
-                gtk::AccessibleRole::Button
-            } else {
-                gtk::AccessibleRole::Label
-            };
-            obj.set_accessible_role(role);
 
             if activatable {
                 obj.add_css_class("activatable");

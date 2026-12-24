@@ -71,7 +71,12 @@ use ruma::{
     },
     assign,
 };
-use tokio::{net::TcpStream, sync::mpsc, task::AbortHandle, time::sleep};
+use tokio::{
+    net::TcpStream,
+    sync::{broadcast, mpsc},
+    task::AbortHandle,
+    time::sleep,
+};
 use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, info};
 use url::Url;
@@ -101,8 +106,8 @@ pub use self::{
     },
     notifications::{
         NotificationBody, NotificationsError, NotificationsGlobalSetting, NotificationsRoomSetting,
-        NotificationsSettings, NotificationsSpecialRule, PushError, PushedNotification,
-        fetch_pushed_event,
+        NotificationsSettings, NotificationsSpecialRule, NotifiedEvent, PushError,
+        PushedFetchError, PushedNotification, fetch_pushed_event, notified_event,
     },
     presence::{Presence, PresenceError, PresenceList, UserPresence},
     remote::{
@@ -113,16 +118,22 @@ pub use self::{
         UrlPreviewImage, UrlPreviewState, UrlPreviewSupport, url_host,
     },
     room::{
-        AclProblem, AliasError, AliasesState, ComposerChunk, ContentPreview,
-        HistoryVisibilityValue, JoinRule, JoinRuleState, JoinRuleValue, MAX_BATCH_SIZE,
-        MediaHistoryError, MediaHistoryEvent, MediaHistoryKind, MediaHistoryPage, MediaMeasure,
-        Member, MemberList, MemberRole, Membership, POWER_LEVEL_MAX, Permissions, PermissionsError,
-        PermissionsState, PowerLevelsMatrix, ReceiptPosition, Room, RoomAliases, RoomCategory,
-        RoomDetailsError, RoomDisplayName, RoomHighlight, RoomSearch, RoomSettingsError,
-        SearchError, SearchResult, ServerAclError, ServerNotice, TargetRoomCategory, ThreadList,
-        ThreadListError, Timeline, TimelineError, TimelineFocusKind, UpgradeInfo, acls_are_equal,
-        add_room_to_space, check_acl, check_upload_size, cmp_room_versions, compose_message,
-        compute_join_rule, emoticon_plain, parent_spaces, remove_room_from_space, unrestricted_acl,
+        AclProblem, AliasError, AliasesState, ComposerChunk, ContentPreview, DuplicateGuard,
+        HistoryVisibilityValue, JoinRule, JoinRuleState, JoinRuleValue, LatestMessage,
+        MAX_BATCH_SIZE, MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, MediaHistoryError, MediaHistoryEvent,
+        MediaHistoryKind, MediaHistoryPage, MediaMeasure, Member, MemberList, MemberRole,
+        Membership, NewPoll, POWER_LEVEL_MAX, Permissions, PermissionsError, PermissionsState,
+        Poll, PollAnswer, PollDefinition, PollError, PollForm, PollKind, PollVote,
+        PowerLevelsMatrix, ReceiptPosition, RefusedAction, RefusedSend, Room, RoomAliases,
+        RoomCategory, RoomDetailsError, RoomDisplayName, RoomHighlight, RoomSearch,
+        RoomSettingsError, SearchError, SearchResult, SendFailureReason, ServerAclError,
+        ServerNotice, StablePollContent, StablePollEvent, StablePolls, TargetRoomCategory,
+        ThreadCountMap, ThreadCounts, ThreadList, ThreadListError, Timeline, TimelineError,
+        TimelineFocusKind, UpgradeInfo, acls_are_equal, add_room_to_space, aggregate_stable_polls,
+        caption_content, check_acl, check_upload_size, cmp_room_versions, compose_message,
+        compute_join_rule, emoticon_plain, media_history, parent_spaces, poll_preview,
+        poll_question, polls_in_timelines, remove_room_from_space, set_polls_in_timelines,
+        superseded_positions, tally, toggle_poll_selection, unrestricted_acl,
     },
     room_list::{DirectChatError, JoinError, RoomList, RoomMetainfo},
     security::{
@@ -242,6 +253,11 @@ pub struct Session {
 pub struct WeakSession(std::sync::Weak<SessionInner>);
 
 impl WeakSession {
+    /// A reference to no session at all.
+    pub(crate) fn dead() -> Self {
+        Self(std::sync::Weak::new())
+    }
+
     /// The session, if it is still alive.
     #[must_use]
     pub fn upgrade(&self) -> Option<Session> {
@@ -296,6 +312,8 @@ struct SessionInner {
     notifications_settings: std::sync::OnceLock<NotificationsSettings>,
     /// The image packs available to this account, built on first use.
     image_packs: std::sync::OnceLock<ImagePacks>,
+    /// The saving of media to a folder, built on first use.
+    media_saver: std::sync::OnceLock<crate::media_save::MediaSaver>,
     /// The account's other sessions.
     user_sessions: std::sync::OnceLock<UserSessions>,
     /// The security of this session, built on first use.
@@ -304,6 +322,8 @@ struct SessionInner {
     verification_list: std::sync::OnceLock<VerificationList>,
     /// The calls of this session, built on first use.
     calls: std::sync::OnceLock<Calls>,
+    /// Where the rooms report what was refused and undone.
+    refused_sends: broadcast::Sender<RefusedSend>,
     /// The task feeding the room list from the sync loop.
     room_updates_handle: Mutex<Option<AbortHandle>>,
 }
@@ -378,10 +398,12 @@ impl Session {
             remote_cache: std::sync::OnceLock::new(),
             notifications_settings: std::sync::OnceLock::new(),
             image_packs: std::sync::OnceLock::new(),
+            media_saver: std::sync::OnceLock::new(),
             user_sessions: std::sync::OnceLock::new(),
             security: std::sync::OnceLock::new(),
             verification_list: std::sync::OnceLock::new(),
             calls: std::sync::OnceLock::new(),
+            refused_sends: broadcast::channel(16).0,
             room_updates_handle: Mutex::new(None),
         });
 
@@ -443,6 +465,19 @@ impl Session {
         SessionInner::sync(inner);
 
         debug!(session = self.session_id(), "A new session was prepared");
+    }
+
+    /// Subscribe to the reactions, edits and the like that were refused for
+    /// good and undone, which nothing else on screen tells.
+    #[must_use]
+    pub fn subscribe_refused_sends(&self) -> broadcast::Receiver<RefusedSend> {
+        self.inner.refused_sends.subscribe()
+    }
+
+    /// Report a request that was refused and undone.
+    pub(crate) fn report_refused_send(&self, refused: RefusedSend) {
+        // Fails when nobody listens, which is fine.
+        let _ = self.inner.refused_sends.send(refused);
     }
 
     /// The stored session this was restored from.
@@ -675,6 +710,32 @@ impl Session {
             let packs = ImagePacks::new(self.downgrade());
             image_packs::spawn_load(&packs);
             packs
+        })
+    }
+
+    /// The saving of this session's media to a folder: the folder, the
+    /// saves of whole rooms and the saving of new media as it arrives.
+    ///
+    /// Built on first use, which is also what carries on a save the last
+    /// run was closed over and starts looking for new media — so the
+    /// embedder asks for it once the session is ready, not only when a
+    /// window that shows it opens. This has no counterpart in the
+    /// application's own session; see `doc/media-saving.md`.
+    #[must_use]
+    pub fn media_saver(&self) -> &crate::media_save::MediaSaver {
+        self.inner.media_saver.get_or_init(|| {
+            let dir = crate::paths::DataType::Persistent
+                .dir_path()
+                .join("media-save")
+                .join(self.session_id());
+            let saver = crate::media_save::MediaSaver::new(
+                self.client(),
+                dir,
+                crate::media_save::default_folder(),
+            );
+            saver.start();
+            crate::media_save::spawn_sweeps(&saver, self.downgrade());
+            saver
         })
     }
 
@@ -1081,11 +1142,9 @@ impl SessionInner {
 
         let handle = RUNTIME
             .spawn(async move {
-                // Make sure that the event cache is subscribed to sync responses to benefit
-                // from it.
-                if let Err(subscribe_error) = client.event_cache().subscribe() {
-                    error!("Could not subscribe event cache to sync responses: {subscribe_error}");
-                }
+                // The event cache needs no subscription since matrix-sdk 0.20: it
+                // is always enabled, and is handed the room updates by the sync
+                // response flow itself.
 
                 // TODO: only create the filter once and reuse it in the future
                 let filter = assign!(FilterDefinition::default(), {
@@ -1298,6 +1357,10 @@ impl SessionInner {
             .take()
         {
             handle.abort();
+        }
+        // The saves name rooms that are no longer there to be fetched.
+        if let Some(saver) = self.media_saver.get() {
+            saver.cancel_all();
         }
         self.settings.delete();
         self.info.clone().delete().await;

@@ -10,7 +10,7 @@ use crate::{
 };
 
 mod imp {
-    use std::cell::{OnceCell, RefCell};
+    use std::cell::{Cell, OnceCell, RefCell};
 
     use super::*;
 
@@ -27,6 +27,12 @@ mod imp {
         pub(super) current_frame: RefCell<Option<Frame>>,
         /// The next frame of the animation, if any.
         next_frame: RefCell<Option<Frame>>,
+        /// Whether a request for the next frame is in flight.
+        ///
+        /// A request outlives the pause that would have made it pointless: the
+        /// animation can stop and start again before the decoder answers, and
+        /// asking a second time would skip a frame.
+        is_loading_next_frame: Cell<bool>,
         /// The source ID of the timeout to load the next frame, if any.
         timeout_source_id: RefCell<Option<glib::SourceId>>,
         /// The counted reference for the animation.
@@ -184,6 +190,14 @@ mod imp {
             );
             self.timeout_source_id.replace(Some(source_id));
 
+            if self.is_loading_next_frame.get() || self.next_frame.borrow().is_some() {
+                // The frame that follows the current one is on its way or
+                // already here, from before the animation was last paused.
+                return;
+            }
+
+            self.is_loading_next_frame.set(true);
+
             spawn!(clone!(
                 #[weak(rename_to = imp)]
                 self,
@@ -194,12 +208,19 @@ mod imp {
         }
 
         async fn load_next_frame_inner(&self) {
-            match self.decoder().next_frame().await {
+            let result = self.decoder().next_frame().await;
+            self.is_loading_next_frame.set(false);
+
+            match result {
                 Ok(next_frame) => {
                     self.next_frame.replace(Some(next_frame));
 
-                    // In case loading the frame took longer than the delay between frames.
-                    if self.timeout_source_id.borrow().is_none() {
+                    // In case loading the frame took longer than the delay between
+                    // frames. If the animation was paused in the meantime the
+                    // frame waits until it resumes.
+                    if self.timeout_source_id.borrow().is_none()
+                        && self.animation_ref().count() != 0
+                    {
                         self.show_next_frame();
                     }
                 }

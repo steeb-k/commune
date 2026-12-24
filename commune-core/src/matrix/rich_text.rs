@@ -65,7 +65,14 @@ const SUPPORTED_BLOCK_ELEMENTS: &[&str] = &[
     "pre",
     "details",
     "summary",
+    "table",
 ];
+
+/// The elements a table is made of, from the Matrix spec.
+///
+/// Only `table` itself is a block: the others mean something only inside
+/// one, and are read by [`table_nodes`].
+pub const SUPPORTED_TABLE_ELEMENTS: &[&str] = &["thead", "tbody", "tr", "th", "td", "caption"];
 
 /// HTML sanitizer config for HTML messages.
 static HTML_MESSAGE_SANITIZER_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
@@ -74,6 +81,7 @@ static HTML_MESSAGE_SANITIZER_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(
             SUPPORTED_INLINE_ELEMENTS
                 .iter()
                 .chain(SUPPORTED_BLOCK_ELEMENTS.iter())
+                .chain(SUPPORTED_TABLE_ELEMENTS.iter())
                 .copied(),
             ListBehavior::Override,
         )
@@ -183,6 +191,126 @@ pub enum BlockKind {
     /// The summary of a details disclosure; the blocks that follow at one
     /// more level of indentation are its content.
     Summary,
+    /// A table.
+    ///
+    /// The rows need not have the same number of cells: `colspan` and
+    /// `rowspan` are not part of what a message may carry, so a table
+    /// written with them arrives ragged and is drawn that way.
+    Table {
+        /// The caption, shown above the table; empty when there is none.
+        caption: Vec<Inline>,
+        /// The rows, top to bottom.
+        rows: Vec<TableRow>,
+    },
+}
+
+/// One row of a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableRow {
+    /// Whether this is a header row: it sits in `thead`, or every one of
+    /// its cells is a `th`.
+    pub is_header: bool,
+    /// The cells, in reading order.
+    pub cells: Vec<TableCell>,
+}
+
+/// One cell of a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCell {
+    /// Whether the cell is a `th`, or sits in a header row.
+    pub is_header: bool,
+    /// What the cell says, as one line of runs. Blocks inside a cell —
+    /// paragraphs, lists, another table — are flattened to lines separated
+    /// by newlines, so no text is lost.
+    pub inlines: Vec<Inline>,
+}
+
+/// The nodes of a table, sorted into what they are.
+#[derive(Debug, Default)]
+pub struct TableNodes {
+    /// The `caption`, if there is one.
+    pub caption: Option<NodeRef>,
+    /// The rows, top to bottom.
+    pub rows: Vec<TableRowNodes>,
+    /// Anything else found in the table that says something. A parser
+    /// moves such content out of a table, so this is normally empty; it is
+    /// kept so that nothing a message says can go missing.
+    pub stray: Vec<NodeRef>,
+}
+
+/// The nodes of one row of a table.
+#[derive(Debug)]
+pub struct TableRowNodes {
+    /// Whether this is a header row.
+    pub is_header: bool,
+    /// The cells, each with whether it is a header cell.
+    pub cells: Vec<(NodeRef, bool)>,
+}
+
+/// Sort the children of the given `table` node into caption and rows.
+///
+/// Rows are found directly in the table and in its `thead` and `tbody`,
+/// but not inside a cell: a nested table is the content of its cell.
+#[must_use]
+pub fn table_nodes(table: &NodeRef) -> TableNodes {
+    let mut nodes = TableNodes::default();
+    collect_table_nodes(table.children(), false, &mut nodes);
+    nodes
+}
+
+/// Sort the given children of a table, or of one of its sections.
+fn collect_table_nodes(
+    children: impl IntoIterator<Item = NodeRef>,
+    in_head: bool,
+    nodes: &mut TableNodes,
+) {
+    for child in children {
+        let name = child
+            .as_element()
+            .map(|element| element.name.local.as_ref().to_owned());
+
+        match name.as_deref() {
+            Some("caption") if nodes.caption.is_none() => nodes.caption = Some(child),
+            Some("thead") => collect_table_nodes(child.children(), true, nodes),
+            Some("tbody") => collect_table_nodes(child.children(), in_head, nodes),
+            Some("tr") => {
+                let cells = child
+                    .children()
+                    .filter(|cell| !is_blank_text(cell))
+                    .map(|cell| {
+                        let is_header = in_head || is_element(&cell, "th");
+                        (cell, is_header)
+                    })
+                    .collect::<Vec<_>>();
+
+                if !cells.is_empty() {
+                    nodes.rows.push(TableRowNodes {
+                        is_header: cells.iter().all(|(_, is_header)| *is_header),
+                        cells,
+                    });
+                }
+            }
+            // A cell with no row around it is a row of its own.
+            Some("td" | "th") => {
+                let is_header = in_head || name.as_deref() == Some("th");
+                nodes.rows.push(TableRowNodes {
+                    is_header,
+                    cells: vec![(child, is_header)],
+                });
+            }
+            _ => {
+                if !is_blank_text(&child) {
+                    nodes.stray.push(child);
+                }
+            }
+        }
+    }
+}
+
+/// Whether the given node is text that is only whitespace.
+fn is_blank_text(node: &NodeRef) -> bool {
+    node.as_text()
+        .is_some_and(|text| text.borrow().trim().is_empty())
 }
 
 /// One block of a message.
@@ -533,6 +661,9 @@ impl DocumentBuilder<'_> {
             MatrixElement::Details => {
                 self.append_details(node, placement);
             }
+            MatrixElement::Table => {
+                self.append_table(node, placement);
+            }
             element => {
                 debug!("Unexpected HTML block element: {element:?}");
             }
@@ -615,6 +746,67 @@ impl DocumentBuilder<'_> {
         self.push_block(BlockKind::Code { language, text }, placement, Vec::new());
     }
 
+    /// Add the given table.
+    fn append_table(&mut self, node: &NodeRef, placement: Placement) {
+        let TableNodes {
+            caption,
+            rows,
+            stray,
+        } = table_nodes(node);
+
+        let caption = caption
+            .map(|caption| self.cell_inlines(&caption, placement))
+            .unwrap_or_default();
+        let rows = rows
+            .into_iter()
+            .map(|row| TableRow {
+                is_header: row.is_header,
+                cells: row
+                    .cells
+                    .into_iter()
+                    .map(|(cell, is_header)| TableCell {
+                        is_header,
+                        inlines: self.cell_inlines(&cell, placement),
+                    })
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+
+        if rows.is_empty() {
+            // A table with no rows is at most its caption.
+            if !caption.is_empty() {
+                self.push_block(BlockKind::Paragraph, placement, caption);
+            }
+        } else {
+            self.push_block(BlockKind::Table { caption, rows }, placement, Vec::new());
+        }
+
+        self.append_nodes(stray, placement);
+    }
+
+    /// The content of the given table cell or caption, as one line of runs.
+    ///
+    /// A cell may hold blocks. They are built as a document of their own
+    /// and then flattened, one block to a line.
+    fn cell_inlines(&self, node: &NodeRef, placement: Placement) -> Vec<Inline> {
+        let mut builder = DocumentBuilder {
+            resolver: self.resolver,
+            detect_at_room: self.detect_at_room,
+            sender_name: None,
+            blocks: Vec::new(),
+            pending_marker: None,
+        };
+        builder.append_nodes(
+            node.children(),
+            Placement {
+                preformatted: placement.preformatted,
+                ..Placement::default()
+            },
+        );
+
+        flatten_blocks(builder.finish())
+    }
+
     /// Add the given details disclosure.
     fn append_details(&mut self, node: &NodeRef, placement: Placement) {
         let (summary, other_children) = node
@@ -655,6 +847,83 @@ impl DocumentBuilder<'_> {
         self.push_block(BlockKind::Summary, placement, inlines);
         self.blocks.extend(content);
     }
+}
+
+/// The separator between the cells of a table row written as text.
+pub const TABLE_CELL_SEPARATOR: &str = " │ ";
+
+/// A run of text with no appearance of its own.
+fn plain_inline(text: impl Into<String>) -> Inline {
+    Inline::Text {
+        text: text.into(),
+        style: InlineStyle::default(),
+        link: None,
+    }
+}
+
+/// Flatten the given blocks to one line of runs, a newline between blocks.
+///
+/// This is what a table cell shows of the blocks inside it: a quote keeps
+/// a `>`, a list item its marker, and a table inside the cell becomes rows
+/// of text with [`TABLE_CELL_SEPARATOR`] between the cells.
+fn flatten_blocks(blocks: Vec<Block>) -> Vec<Inline> {
+    let mut out = Vec::new();
+
+    for block in blocks {
+        if !out.is_empty() {
+            out.push(plain_inline("\n"));
+        }
+
+        let mut prefix = "> ".repeat(usize::from(block.quote_depth));
+        prefix.push_str(&"  ".repeat(usize::from(block.indent.saturating_sub(1))));
+        if let Some(marker) = &block.marker {
+            prefix.push_str(marker);
+            prefix.push(' ');
+        }
+        if !prefix.is_empty() {
+            out.push(plain_inline(prefix));
+        }
+
+        match block.kind {
+            BlockKind::Paragraph => out.extend(block.inlines),
+            BlockKind::Heading { .. } | BlockKind::Summary => {
+                out.extend(block.inlines.into_iter().map(|mut inline| {
+                    if let Inline::Text { style, .. } = &mut inline {
+                        style.bold = true;
+                    }
+                    inline
+                }));
+            }
+            BlockKind::Code { text, .. } => out.push(Inline::Text {
+                text,
+                style: InlineStyle {
+                    code: true,
+                    ..Default::default()
+                },
+                link: None,
+            }),
+            BlockKind::Rule => out.push(plain_inline("———")),
+            BlockKind::Table { caption, rows } => {
+                let has_caption = !caption.is_empty();
+                out.extend(caption);
+
+                for (position, row) in rows.into_iter().enumerate() {
+                    if position > 0 || has_caption {
+                        out.push(plain_inline("\n"));
+                    }
+
+                    for (position, cell) in row.cells.into_iter().enumerate() {
+                        if position > 0 {
+                            out.push(plain_inline(TABLE_CELL_SEPARATOR));
+                        }
+                        out.extend(cell.inlines);
+                    }
+                }
+            }
+        }
+    }
+
+    out
 }
 
 /// The bold run that opens an emote with its sender's name.
@@ -1584,6 +1853,186 @@ mod tests {
                 },
             ]
         );
+    }
+
+    fn bold(s: &str) -> Inline {
+        styled(s, |style| style.bold = true)
+    }
+
+    fn cell(inlines: Vec<Inline>) -> TableCell {
+        TableCell {
+            is_header: false,
+            inlines,
+        }
+    }
+
+    fn header_cell(inlines: Vec<Inline>) -> TableCell {
+        TableCell {
+            is_header: true,
+            inlines,
+        }
+    }
+
+    fn table(caption: Vec<Inline>, rows: Vec<TableRow>) -> Block {
+        Block {
+            kind: BlockKind::Table { caption, rows },
+            ..paragraph(Vec::new())
+        }
+    }
+
+    #[test]
+    fn table_rows_and_cells() {
+        let blocks = html(
+            "<table><thead><tr><th>col a</th><th>col b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+        );
+
+        assert_eq!(
+            blocks,
+            vec![table(
+                Vec::new(),
+                vec![
+                    TableRow {
+                        is_header: true,
+                        cells: vec![
+                            header_cell(vec![text("col a")]),
+                            header_cell(vec![text("col b")]),
+                        ],
+                    },
+                    TableRow {
+                        is_header: false,
+                        cells: vec![cell(vec![text("1")]), cell(vec![text("2")])],
+                    },
+                ],
+            )]
+        );
+    }
+
+    #[test]
+    fn table_caption_and_inline_formatting() {
+        let blocks = html(
+            "<p>Before</p><table><caption>Totals <i>so far</i></caption>\n<tr><th>Name</th><td><b>bold</b> and <code>code</code></td><td><a href=\"https://example.org/\">link</a></td></tr>\n</table><p>After</p>",
+        );
+
+        assert_eq!(
+            blocks,
+            vec![
+                paragraph(vec![text("Before")]),
+                table(
+                    vec![
+                        text("Totals "),
+                        styled("so far", |style| style.italic = true)
+                    ],
+                    vec![TableRow {
+                        is_header: false,
+                        cells: vec![
+                            header_cell(vec![text("Name")]),
+                            cell(vec![
+                                bold("bold"),
+                                text(" and "),
+                                styled("code", |style| style.code = true),
+                            ]),
+                            cell(vec![link("link", "https://example.org/")]),
+                        ],
+                    }],
+                ),
+                paragraph(vec![text("After")]),
+            ]
+        );
+    }
+
+    #[test]
+    fn table_without_sections_and_with_ragged_rows() {
+        // `colspan` is not kept, so the rows are simply of different lengths.
+        let blocks = html(
+            "<table><tr><td colspan=\"2\">wide</td></tr><tr><td>a</td><td></td><td>c</td></tr></table>",
+        );
+
+        assert_eq!(
+            blocks,
+            vec![table(
+                Vec::new(),
+                vec![
+                    TableRow {
+                        is_header: false,
+                        cells: vec![cell(vec![text("wide")])],
+                    },
+                    TableRow {
+                        is_header: false,
+                        cells: vec![
+                            cell(vec![text("a")]),
+                            cell(Vec::new()),
+                            cell(vec![text("c")]),
+                        ],
+                    },
+                ],
+            )]
+        );
+    }
+
+    #[test]
+    fn table_cell_blocks_are_flattened() {
+        let blocks = html(
+            "<table><tr><td><p>one</p><ul><li>item</li></ul></td><td><table><tr><td>x</td><td>y</td></tr><tr><td>z</td></tr></table></td></tr></table>",
+        );
+
+        assert_eq!(
+            blocks,
+            vec![table(
+                Vec::new(),
+                vec![TableRow {
+                    is_header: false,
+                    cells: vec![
+                        cell(vec![text("one"), text("\n"), text("• "), text("item")]),
+                        cell(vec![
+                            text("x"),
+                            text(" │ "),
+                            text("y"),
+                            text("\n"),
+                            text("z"),
+                        ]),
+                    ],
+                }],
+            )]
+        );
+    }
+
+    #[test]
+    fn table_in_a_quote_and_an_emote() {
+        let blocks = html_blocks(
+            "<blockquote><table><tr><td>q</td></tr></table></blockquote>",
+            &IdentifierNames,
+            false,
+            Some("Alice"),
+        );
+
+        assert_eq!(
+            blocks,
+            vec![
+                Block {
+                    quote_depth: 1,
+                    ..paragraph(vec![bold("Alice ")])
+                },
+                Block {
+                    quote_depth: 1,
+                    ..table(
+                        Vec::new(),
+                        vec![TableRow {
+                            is_header: false,
+                            cells: vec![cell(vec![text("q")])],
+                        }],
+                    )
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_table_is_its_caption() {
+        assert_eq!(
+            html("<table><caption>Only this</caption></table>"),
+            vec![paragraph(vec![text("Only this")])]
+        );
+        assert_eq!(html("<table></table>"), Vec::new());
     }
 
     #[test]

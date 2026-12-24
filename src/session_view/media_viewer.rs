@@ -7,8 +7,8 @@ use tracing::warn;
 use crate::{
     components::{MediaContentViewer, ScaleRevealer},
     session::Room,
-    spawn, toast,
-    utils::matrix::VisualMediaMessage,
+    spawn, spawn_tokio, toast,
+    utils::matrix::{VisualMediaMessage, timestamp_to_date},
 };
 
 /// The duration of the animation to fade the background, in ms.
@@ -114,6 +114,7 @@ mod imp {
             let obj = self.obj();
 
             self.init_swipe_tracker();
+            self.media.set_on_dark_background();
 
             // macOS draws the window's close, minimise and zoom buttons
             // itself, at the top left, over whatever is there. GTK's own
@@ -524,14 +525,36 @@ mod imp {
             };
             let client = session.client();
 
+            // The name of a visual media does not use the timestamp, but the
+            // saved file is dated with it; see `doc/media-saving.md`. When
+            // it cannot be found the file is dated now, as it used to be.
+            let timestamp = match self.sent_at(&room).await {
+                Some(timestamp) => timestamp,
+                None => glib::DateTime::now_local().expect("Getting local time should work"),
+            };
+
             media_message
-                .save_to_file(
-                    // The timestamp should be unused for visual media messages.
-                    &glib::DateTime::now_local().expect("Getting local time should work"),
-                    &client,
-                    &*self.obj(),
-                )
+                .save_to_file(&timestamp, &client, &*self.obj())
                 .await;
+        }
+
+        /// When the event of the media on show was sent, if that can be
+        /// found: the viewer is handed an event ID and not an event, so this
+        /// asks the SDK, which has it in its event cache.
+        async fn sent_at(&self, room: &Room) -> Option<glib::DateTime> {
+            let event_id = self.event_id.borrow().clone()?;
+            let matrix_room = room.matrix_room().clone();
+
+            let handle =
+                spawn_tokio!(async move { matrix_room.load_or_fetch_event(&event_id, None).await });
+            let event = handle.await.expect("task was not aborted").ok()?;
+            let sent = event
+                .raw()
+                .get_field::<ruma::MilliSecondsSinceUnixEpoch>("origin_server_ts")
+                .ok()
+                .flatten()?;
+
+            Some(timestamp_to_date(sent))
         }
 
         /// Copy the permalink of the event of the media message to the

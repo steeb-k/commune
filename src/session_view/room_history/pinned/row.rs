@@ -8,6 +8,7 @@ use crate::{
     prelude::*,
     session::Event,
     spawn, toast,
+    utils::matrix::poll_summary,
 };
 
 mod imp {
@@ -36,6 +37,7 @@ mod imp {
         event: RefCell<Option<Event>>,
         sender_handler: RefCell<Option<glib::SignalHandlerId>>,
         permissions_handler: RefCell<Option<glib::SignalHandlerId>>,
+        item_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -84,6 +86,10 @@ mod imp {
             if let Some(handler) = self.permissions_handler.take() {
                 event.room().permissions().disconnect(handler);
             }
+
+            if let Some(handler) = self.item_handler.take() {
+                event.disconnect(handler);
+            }
         }
 
         /// Set the pinned event presented by this row.
@@ -116,6 +122,17 @@ mod imp {
                     }
                 ));
                 self.permissions_handler.replace(Some(permissions_handler));
+
+                // The question of a stable poll is read a moment after its
+                // event arrives.
+                let item_handler = event.connect_item_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |event| {
+                        imp.body_label.set_label(&event_body(event));
+                    }
+                ));
+                self.item_handler.replace(Some(item_handler));
 
                 self.update_sender_label();
                 self.body_label.set_label(&event_body(&event));
@@ -206,6 +223,13 @@ impl Default for RoomHistoryPinnedRow {
 fn event_body(event: &Event) -> String {
     if let Some(message) = event.message() {
         return message.msgtype().body().to_owned();
+    }
+
+    // A poll is pinned as its question. The answers and the count are in
+    // the room: the list of pinned messages holds no votes.
+    if event.is_poll() {
+        let poll = event.poll();
+        return poll_summary(poll.as_ref().map(|poll| poll.question.as_str()));
     }
 
     // A room can pin anything, including a state event. Rather than teach this

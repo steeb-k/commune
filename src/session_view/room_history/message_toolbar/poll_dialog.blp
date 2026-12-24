@@ -1,0 +1,70 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $PollCreateDialog: Adw.Dialog {
+  title: _("Create Poll");
+  content-width: 460;
+  content-height: 620;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      Gtk.Button cancel_button {
+        label: _("_Cancel");
+        use-underline: true;
+        action-name: "window.close";
+      }
+
+      [end]
+      Gtk.Button send_button {
+        label: _("_Send");
+        use-underline: true;
+        sensitive: false;
+        clicked => $send() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+
+    content: Adw.ToastOverlay toast_overlay {
+      child: Adw.PreferencesPage {
+        Adw.PreferencesGroup {
+          Adw.EntryRow question {
+            title: _("Question");
+            changed => $update_send_button() swapped;
+          }
+        }
+
+        Adw.PreferencesGroup answers_group {
+          title: _("Answers");
+        }
+
+        Adw.PreferencesGroup {
+          Adw.ButtonRow add_answer_row {
+            title: _("_Add Answer");
+            use-underline: true;
+            start-icon-name: "list-add-symbolic";
+            activated => $add_answer() swapped;
+          }
+        }
+
+        Adw.PreferencesGroup {
+          Adw.SwitchRow multiple_row {
+            title: _("Allow Multiple Answers");
+            subtitle: _("Everyone may choose as many of the answers as they like");
+          }
+
+          Adw.SwitchRow undisclosed_row {
+            title: _("Show Results Only After the Poll Ends");
+            subtitle: _("Until you end the poll, nobody sees how the others voted");
+          }
+        }
+      };
+    };
+  };
+}

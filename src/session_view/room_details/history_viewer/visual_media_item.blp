@@ -32,6 +32,21 @@ template $ContentVisualMediaHistoryViewerItem: Gtk.Widget {
     }
 
     [overlay]
+    Gtk.Image selected_icon {
+      visible: false;
+      halign: end;
+      valign: start;
+      margin-top: 6;
+      margin-end: 6;
+      icon-name: "checkmark-symbolic";
+      accessible-role: presentation;
+
+      styles [
+        "media-selected",
+      ]
+    }
+
+    [overlay]
     Gtk.Image state_icon {
       visible: false;
       halign: center;

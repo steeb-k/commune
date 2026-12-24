@@ -48,6 +48,7 @@ joining it, `doc/threads.md` for threads,
 the card under a message that has a link, `doc/server-notices.md` for the
 room the homeserver talks to the user in,
 `doc/voice-messages.md` for recording and sending a voice message,
+`doc/polls.md` for polls in both of their wire forms,
 `doc/mutual-rooms.md` for the shared rooms on a profile,
 `doc/policy-servers.md` for the `m.room.policy` state event in the
 timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,
@@ -61,6 +62,13 @@ timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,
 `doc/android-notifications.md` for the Android message notifications,
 `doc/android-room-screen.md` for long press, swipe to reply and Take Photo
 in the Android room,
+`doc/android-settings.md` for which Android setting is the application's and
+which is the account's, and for the login pages, the theme and the offline
+bar,
+`doc/android-rooms.md` for the Android room list, invitation page, Room
+Details, members, Explore, space page and share picker,
+`doc/media-saving.md` for the save folder, saving a whole room's media and
+saving new media as it arrives,
 and `doc/calls.md` for one-to-one
 voice and video calls — that last one answers every event in its module, and
 its top says which parts have never been put in front of a second client.

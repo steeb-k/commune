@@ -10,6 +10,7 @@ mod info;
 #[cfg(not(target_os = "android"))]
 mod location;
 mod message_state_stack;
+mod poll;
 mod reaction;
 mod reaction_list;
 mod reply;
@@ -190,6 +191,8 @@ mod imp {
                 .build();
 
             self.binding.replace(Some(state_binding));
+            self.message_state
+                .set_failure_reason(event.send_failure_reason());
 
             let header_state_handler = event.connect_header_state_notify(clone!(
                 #[weak(rename_to = imp)]
@@ -208,6 +211,11 @@ mod imp {
                     imp.update_content();
                     imp.update_thread_chip();
                     imp.update_shield();
+                    imp.message_state.set_failure_reason(
+                        imp.event
+                            .obj()
+                            .and_then(|event| event.send_failure_reason()),
+                    );
                 }
             ));
 
@@ -410,10 +418,7 @@ mod imp {
             // The count can be zero when every reply in the thread has been
             // redacted; a chip announcing a thread with nothing to read is
             // worse than none.
-            let num_replies = event
-                .thread_summary()
-                .map(|summary| summary.num_replies)
-                .filter(|count| *count > 0);
+            let num_replies = Some(event.thread_replies()).filter(|count| *count > 0);
 
             let compact = matches!(
                 self.content.format(),

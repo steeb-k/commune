@@ -54,6 +54,10 @@ mod imp {
         /// The type of the event.
         #[property(get, construct_only, builder(HistoryViewerEventType::default()))]
         event_type: Cell<HistoryViewerEventType>,
+        /// Whether this event is picked, while the viewer that lists it is
+        /// in its selection mode.
+        #[property(get, set)]
+        selected: Cell<bool>,
     }
 
     #[glib::object_subclass]
