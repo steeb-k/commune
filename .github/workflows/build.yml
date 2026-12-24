@@ -119,6 +119,9 @@ jobs:
       # grow without end.
       - uses: gradle/actions/setup-gradle@v6
         with:
+          # The default since v6, `enhanced`, is a proprietary component, and
+          # using it accepts Gradle's commercial terms. `basic` is open source.
+          cache-provider: basic
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - uses: dtolnay/rust-toolchain@stable
