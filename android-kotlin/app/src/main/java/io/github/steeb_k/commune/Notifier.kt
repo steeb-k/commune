@@ -70,7 +70,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
         AppForeground.disabledAccounts = AppForeground.disabledAccounts - account
         manager.activeNotifications
             .filter { it.tag == account && isMessageChannel(it.notification.channelId) }
-            .forEach { manager.cancel(it.tag, it.id) }
+            .forEach { cancelRoomId(manager, account, it.id) }
         AnnouncedMessages.forgetAccount(context, account)
         AccountNames.forget(account)
         relabel(app())
@@ -131,7 +131,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
         // service posts rooms this bookkeeping never saw, and a room read
         // on another device comes down whichever source put it up: the
         // count at zero is the server saying every device is done with it.
-        val shown = manager.activeNotifications.filter { it.tag == account }.mapTo(HashSet()) { it.id }
+        val shown = shownRoomIds(manager, account)
         AnnouncedMessages.heard(context, account)
         // An account signed in to a moment ago: its backlog is recorded,
         // not announced.
@@ -152,7 +152,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
             // the emulator, re-enabling an account whose records had been
             // dropped put five rooms' old messages in the shade at once.
             if (settling || !enabled) {
-                if (!enabled && id in shown) manager.cancel(account, id)
+                if (!enabled && id in shown) cancelRoomId(manager, account, id)
                 if (count > 0) {
                     // While the account settles, only its backlog is
                     // recorded as seen. What is stamped after the login is
@@ -179,7 +179,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
             if (room.category == FfiRoomCategory.LEFT) {
                 // Left, or an invitation declined: nothing of it remains.
                 val had = AnnouncedMessages.forget(context, account, room.roomId)
-                if (had || id in shown) manager.cancel(account, id)
+                if (had || id in shown) cancelRoomId(manager, account, id)
                 continue
             }
             if (count == 0L && !onScreen && id in shown && predatesAnnounced(account, room)) {
@@ -198,7 +198,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
                 // next count above zero — a reply in a thread is enough —
                 // then announced that latest message as if it were the
                 // news, to someone who had read it minutes before.
-                if (id in shown) manager.cancel(account, id)
+                if (id in shown) cancelRoomId(manager, account, id)
                 seen(account, room)
                 AnnouncedMessages.setKnown(context, account, room.roomId, count)
                 continue
@@ -390,7 +390,7 @@ class Notifier(private val context: Context, private val app: () -> CoreApp) {
 
     private fun activeFor(account: String, roomId: String): Boolean {
         val id = roomNotificationId(roomId)
-        return manager.activeNotifications.any { it.tag == account && it.id == id }
+        return id in shownRoomIds(manager, account)
     }
 
     /// An event the account's push rules notify for arrived with a sync:

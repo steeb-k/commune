@@ -493,6 +493,14 @@ older one arriving within five seconds only adds its thread and the count,
 without a sound. After those five seconds an older time stamp is a message
 delayed on another server, which is news.
 
+The same tester found Mark as read leaving one of two threads unread, 2 times
+in 7. The second post reads the first one's threads from the system's list of
+active notifications, and that list follows a post some milliseconds later: it
+was still empty, and only the last message's thread reached the button. For a
+second after a post `activeRoomNotification()` now answers with what was
+posted. Every post and cancel of a room's notification therefore goes through
+`notifyRoom()` and `cancelRoomId()`.
+
 ## Rebase guide
 
 None of this touches a file upstream Fractal has: the Kotlin application and

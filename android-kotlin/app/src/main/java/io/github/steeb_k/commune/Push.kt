@@ -506,7 +506,7 @@ private fun handlePush(context: Context, payload: String) {
             .filter { isMessageChannel(it.notification.channelId) }
             .filter { account == null || it.tag == account }
             .filter { roomId.isEmpty() || it.id == roomNotificationId(roomId) }
-            .forEach { manager.cancel(it.tag, it.id) }
+            .forEach { cancelRoomId(manager, it.tag, it.id) }
         return
     }
     // A push without an event is badge synchronization, not a message —

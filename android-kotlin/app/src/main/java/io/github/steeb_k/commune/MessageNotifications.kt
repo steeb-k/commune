@@ -176,9 +176,48 @@ private fun activeRoomNotification(
     manager: NotificationManager,
     account: String,
     roomId: String,
-): Notification? {
+): Notification? = synchronized(postLock) {
     val id = roomNotificationId(roomId)
-    return manager.activeNotifications.firstOrNull { it.id == id && it.tag == account }?.notification
+    justPosted(account, id)
+        ?: manager.activeNotifications.firstOrNull { it.id == id && it.tag == account }?.notification
+}
+
+/// A room's notification as it was handed to the system, and when.
+private class Posted(val notification: Notification, val at: Long)
+
+/// The last one of each, by account and ID, under [postLock].
+private val posted = HashMap<Pair<String, Int>, Posted>()
+
+/// How long a notification is taken from [posted] and not from the system:
+/// its list of active ones follows a post some milliseconds later, and a
+/// second message posted in between found an empty shade, or the state
+/// before the first.
+private const val POST_SETTLE_MS = 1_000L
+
+private fun justPosted(account: String, id: Int): Notification? =
+    posted[account to id]
+        ?.takeIf { android.os.SystemClock.elapsedRealtime() - it.at < POST_SETTLE_MS }
+        ?.notification
+
+/// The IDs of the room notifications the shade holds for the account, the
+/// ones the system has not listed yet among them.
+internal fun shownRoomIds(manager: NotificationManager, account: String): Set<Int> = synchronized(postLock) {
+    val shown = manager.activeNotifications.filter { it.tag == account }.mapTo(HashSet()) { it.id }
+    posted.keys.filter { (owner, id) -> owner == account && justPosted(account, id) != null }
+        .mapTo(shown) { it.second }
+}
+
+/// Post a room's notification, or its replacement.
+private fun notifyRoom(manager: NotificationManager, account: String, id: Int, notification: Notification) =
+    synchronized(postLock) {
+        posted[account to id] = Posted(notification, android.os.SystemClock.elapsedRealtime())
+        manager.notify(account, id, notification)
+    }
+
+/// Take a room's notification down, and forget that it was just posted.
+internal fun cancelRoomId(manager: NotificationManager, account: String?, id: Int) = synchronized(postLock) {
+    if (account != null) posted.remove(account to id)
+    manager.cancel(account, id)
 }
 
 /// Wait, bounded, for the account's session in a process a notification's
@@ -662,7 +701,7 @@ internal fun postRoomMessage(
             .build()
     )
     if (badge != null) builder.setNumber(badge)
-    manager.notify(account, id, builder.build())
+    notifyRoom(manager, account, id, builder.build())
 }
 
 /// Both channels messages go on. Creating one that exists changes nothing,
@@ -748,7 +787,7 @@ internal fun rewordShown(context: Context, account: String, roomId: String, even
         // [postRoomMessage].
         val sender = old.senderPerson?.takeIf { style.isGroupConversation && it.key != roomId }
         builder.setContentText(if (sender != null) "${sender.name}: $text" else text)
-        manager.notify(account, roomNotificationId(roomId), builder.build())
+        notifyRoom(manager, account, roomNotificationId(roomId), builder.build())
     }
 
 /// The event the shade shows was removed, and the room has other messages
@@ -779,8 +818,7 @@ internal fun countSentence(count: Int): String =
 internal fun withdrawFallback(context: Context, account: String, roomId: String, eventId: String) =
     synchronized(postLock) {
         if (!fallbackShownFor(context, account, roomId, eventId)) return@synchronized
-        context.getSystemService(NotificationManager::class.java)
-            .cancel(account, roomNotificationId(roomId))
+        cancelRoomId(context.getSystemService(NotificationManager::class.java), account, roomNotificationId(roomId))
     }
 
 /// Bring the room's notification, if the shade still holds it, in line with
@@ -809,7 +847,7 @@ internal fun refreshRoomCount(context: Context, account: String, roomId: String,
         val label = active.extras.getString(EXTRA_ACCOUNT_LABEL)
         style.setConversationTitle(conversationTitle(roomName, !style.isGroupConversation, more, label))
     }
-    manager.notify(account, id, builder.build())
+    notifyRoom(manager, account, id, builder.build())
 }
 
 /// The title of a notification that is not in the conversation shape.
@@ -840,7 +878,7 @@ internal fun relabelRoomNotifications(context: Context, app: CoreApp) = synchron
             val more = active.extras.getInt(EXTRA_MORE)
             style.setConversationTitle(conversationTitle(roomName, !style.isGroupConversation, more, label))
         }
-        manager.notify(account, shown.id, builder.build())
+        notifyRoom(manager, account, shown.id, builder.build())
     }
 }
 
@@ -932,8 +970,7 @@ class MarkReadReceiver : BroadcastReceiver() {
 /// Take a room's notification down. One posted before notifications
 /// carried their account has no tag and names none.
 private fun cancelRoomNotification(manager: NotificationManager, account: String?, roomId: String) {
-    if (account == null) manager.cancel(roomNotificationId(roomId))
-    else manager.cancel(account, roomNotificationId(roomId))
+    cancelRoomId(manager, account, roomNotificationId(roomId))
 }
 
 /// `Notification.FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY`, which the SDK
