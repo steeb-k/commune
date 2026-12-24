@@ -60,7 +60,7 @@ jobs:
     name: Publish ${{ inputs.tag }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref }}
@@ -68,7 +68,7 @@ jobs:
       # Given no token, `download-artifact` reads this run; given one, it
       # reads the run named by `run-id` — so the token goes in only when a
       # source run was named.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           run-id: ${{ inputs.source-run-id || github.run_id }}
@@ -81,7 +81,7 @@ jobs:
         if: inputs.source-run-id != ''
         run: rm -rf artifacts/macos
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.source-run-id != ''
         with:
           name: macos

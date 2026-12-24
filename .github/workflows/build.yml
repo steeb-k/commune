@@ -100,12 +100,12 @@ jobs:
     name: Android APK
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -117,7 +117,7 @@ jobs:
       # spelled out so the rule reads the same everywhere — and pruned of
       # what a build no longer uses before it is saved, so the entry does not
       # grow without end.
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
@@ -202,7 +202,7 @@ jobs:
           mkdir -p dist
           cp android-kotlin/app/build/outputs/apk/release/app-release.apk "dist/commune-$version-arm64-v8a.apk"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android
           path: dist/*.apk
@@ -236,7 +236,7 @@ jobs:
       # the runner's own temp directory, so checkout fails on EACCES.
       options: --privileged --user root
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
@@ -322,7 +322,7 @@ jobs:
         if: inputs.meson-profile == 'default'
         run: tar -C repo -cf flatpak-build-${{ matrix.arch }}.tar .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.meson-profile == 'default'
         with:
           name: flatpak-build-${{ matrix.arch }}
@@ -351,7 +351,7 @@ jobs:
       # of what "signed" means.
       SIGN_WINDOWS: ${{ inputs.sign && secrets.AZURE_CLIENT_ID != '' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
           # The build number is `git rev-list --count HEAD`, and a shallow
@@ -378,7 +378,7 @@ jobs:
         # instead of forty. It is not the one that signs the installer: see
         # the second login, further down.
         if: env.SIGN_WINDOWS == 'true'
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -502,7 +502,7 @@ jobs:
 
       - name: Restore the Cargo registry and the build
         id: windows-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           # `CARGO_HOME` stays the default one on purpose: doc/windows.md
           # records that rooting it inside the build directory pushes the
@@ -587,7 +587,7 @@ jobs:
           always()
           && steps.windows-cache.outputs.cache-hit != 'true'
           && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/registry
@@ -619,7 +619,7 @@ jobs:
         # fix — and the two logins are not redundant, because the early one is
         # what lets the probe fail fast.
         if: env.SIGN_WINDOWS == 'true'
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -649,7 +649,7 @@ jobs:
             echo "first and will not install it. See \`doc/updates.md\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: |
@@ -689,7 +689,7 @@ jobs:
             sass-arch: x64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
@@ -707,7 +707,7 @@ jobs:
 
       - name: Restore the conda environment and the from-source libraries
         id: conda-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           # The from-source projects — blueprint-compiler, gst-plugin-gtk4,
           # libsrtp2, libnice and a rebuilt gst-plugins-bad — are the slow
@@ -770,7 +770,7 @@ jobs:
         if: >-
           steps.conda-cache.outputs.cache-hit != 'true'
           && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .conda-gtk
           key: ${{ steps.conda-cache.outputs.cache-primary-key }}
@@ -845,7 +845,7 @@ jobs:
           mkdir -p half
           tar -czf half/bundle.tar.gz -C "$(dirname "$bundle")" "$(basename "$bundle")"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
           path: half/bundle.tar.gz
@@ -864,7 +864,7 @@ jobs:
     name: macOS universal bundle
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
@@ -878,7 +878,7 @@ jobs:
       # and a step that looked for it there would fail for the reason the
       # 1.rc5 re-dispatch did — the fix living somewhere the run was not
       # reading.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: .ci

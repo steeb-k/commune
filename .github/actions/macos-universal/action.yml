@@ -89,14 +89,14 @@ runs:
     # and the run named by `run-id` when it is given one — so the token is
     # passed only when a run was named, and an empty `run-id` behaves exactly
     # as the two downloads in `build.yml` always did.
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: macos-arm64
         path: halves/arm64
         run-id: ${{ inputs.run-id || github.run_id }}
         github-token: ${{ inputs.run-id != '' && inputs.github-token || '' }}
 
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: macos-x86_64
         path: halves/x86_64
@@ -233,7 +233,7 @@ runs:
 
     # Always this run's artifact, whichever run the halves came from: the
     # publishing that follows reads `macos` from the run doing the publishing.
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: macos
         path: |

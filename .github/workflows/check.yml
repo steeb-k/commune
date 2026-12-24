@@ -43,7 +43,7 @@ jobs:
     # a workflow that is valid YAML and still one GitHub refuses.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: actionlint
         run: |
@@ -80,7 +80,7 @@ jobs:
           pkg-config --modversion gtk4 libadwaita-1 glib-2.0 gstreamer-1.0 gtksourceview-5
           pkg-config --modversion glycin-2 glycin-gtk4-2 || echo "::error::no glycin, which meson.build requires on Linux"
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # `hooks/doc-freshness` and the build number both ask git how many
           # commits there are, and a shallow clone answers wrongly.
