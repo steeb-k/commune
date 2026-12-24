@@ -14,7 +14,7 @@ version = "1.0.0-rc9"
 authors = ["Julian Sparber <julian@sparber.net>"]
 license = "GPL-3.0-or-later"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.96"
 publish = false
 
 [package.metadata.cargo-machete]
