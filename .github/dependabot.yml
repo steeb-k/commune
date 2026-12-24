@@ -8,6 +8,7 @@
 # both.
 #
 # Minor and patch bumps arrive grouped in one PR; a major bump gets its own.
+# For a crate below 1.0, 0.43 to 0.44 counts as major, as it does for Cargo.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -20,9 +21,55 @@ updates:
     commit-message:
       prefix: deps
     groups:
+      # Built against each other's types, so one of them alone never compiles.
+      gtk-rs:
+        patterns:
+          - gtk4
+          - libadwaita
+          - sourceview5
+          - gstreamer*
+          - gst-plugin-*
+          - libshumate
+          - libglycin*
+          - ashpd
+        update-types: [major]
       cargo-minor-and-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    # These have to be the versions the pinned matrix-rust-sdk uses, so they
+    # move with it, by hand. Naming the update types keeps this to version
+    # updates: a security update for one of them still comes.
+    ignore:
+      - dependency-name: matrix-sdk*
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: ruma
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: eyeball*
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: jiff
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: rusqlite
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: uniffi
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
   - package-ecosystem: github-actions
     # The composite action has its own uses: lines, so it is listed as well.
     directories:

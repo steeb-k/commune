@@ -551,6 +551,13 @@ seconds is one nobody has signed, which is what makes the check sound: the step
 asserts the probe is unsigned first and signed afterwards, so the signature at
 the end can only have come from the step in the middle.
 
+**Dependabot** opens pull requests on Mondays, from `.github/dependabot.yml`:
+one for all the compatible crate updates, one for the actions, and one for each
+breaking crate update, with the GTK crates together. The crates that follow the
+pinned `matrix-rust-sdk` are left out and move with it by hand. `check.yml` runs
+on each, but only the nightly builds every platform, so merge early enough
+before a release for a nightly to have run.
+
 ## Watching a run
 
 `build-aux/ci/watch-run.sh` blocks until a run finishes and then prints the
