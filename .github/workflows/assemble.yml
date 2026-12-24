@@ -126,14 +126,14 @@ jobs:
       # the version, the build number and the commit the nightly release
       # points at all come from this checkout, and they should describe the
       # binaries rather than the branch.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.kind == 'release' && inputs.tag || needs.source.outputs.sha }}
           fetch-depth: 0
 
       # The action, from this workflow's own commit. A tag cut before the
       # action existed does not have it — see the same step in `build.yml`.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: .ci
