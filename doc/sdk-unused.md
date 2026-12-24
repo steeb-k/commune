@@ -54,6 +54,9 @@ their changelogs and worth a look before the next gap round:
   `Client::find_expired_events()`), `ClientBuilder::with_event_cache(false)`
   for a process that only fetches a notification.
 
+**`doc/sdk-0.21-plan.md` takes the ones worth building and puts them in
+order.**
+
 **Two things the release took away, found by running it and in no
 changelog**, both worked around in the core and both to be looked at again
 at the next move:

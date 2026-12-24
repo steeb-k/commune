@@ -96,6 +96,10 @@ section is kept current and is the thing to read before picking that work up
 again; the ledgers say what exists, only the plan says what is next and what it
 was repriced from.
 
+`doc/sdk-0.21-plan.md` is the ordered list of features that `matrix-sdk` 0.21
+made possible and Commune does not have yet, with which of them rest on
+proposals that are not accepted.
+
 `doc/track3-convergence.md` is the plan for moving this application off its own
 model layer and onto `commune-core`, the headless crate the Kotlin variant
 already runs on. Read it before touching `src/session/`, `src/session_list/`,
