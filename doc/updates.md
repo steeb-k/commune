@@ -566,6 +566,8 @@ Held back on 24 December 2026, and to be looked at again by hand:
   desktop without the Secret portal would not find its sessions. The three
   advisories against zbus 5 that `deny.toml` ignores stay until this moves.
 * `windows` and `windows-core` past 0.62, which `gdk4-win32` does not accept.
+* `jni` 0.22, which needs the Android Keystore and notification code rewritten.
+  A mistake there signs people out, and nothing is known to be gained by it.
 
 `setup-gradle` is told to use its `basic` cache. The default since v6 is a
 proprietary component whose use accepts Gradle's commercial terms.

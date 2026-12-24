@@ -89,6 +89,10 @@ updates:
         update-types: [version-update:semver-major]
       - dependency-name: windows-core
         update-types: [version-update:semver-major]
+      # 0.22 needs the Android Keystore and notification code rewritten, and a
+      # mistake there signs people out. Not worth it without a reason.
+      - dependency-name: jni
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     # The composite action has its own uses: lines, so it is listed as well.
     directories:
