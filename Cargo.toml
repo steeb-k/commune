@@ -64,15 +64,15 @@ commune-core = { path = "commune-core", default-features = false }
 futures-channel = "0.3"
 futures-util = "0.3"
 geo-uri = "0.2"
-gettext-rs = { version = "0.8", features = ["gettext-system"] }
+gettext-rs = { version = "0.9", features = ["gettext-system"] }
 http = "1.5"
 indexmap = "2"
-linkify = "0.11"
+linkify = "0.12"
 mime = "0.3"
 mime_guess = "2"
 pulldown-cmark = "0.13"
 qrcode = { version = "0.15", default-features = false }
-quick_cache = "0.7"
+quick_cache = "0.8"
 regex = "1"
 secular = { version = "1", features = ["bmp", "normalization"] }
 serde = "1"
@@ -281,9 +281,6 @@ windows = { version = "0.62", features = [
 # paths in `windows_core`, so it has to be nameable at the crate root rather
 # than only through `windows::core`.
 windows-core = "0.62"
-
-[dev-dependencies]
-assert_matches2 = "0.1"
 
 # The icon, the version information and the manifest that `build.rs` compiles
 # into the executable. Windows has no metadata file beside the binary to put
