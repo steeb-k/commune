@@ -282,9 +282,6 @@ windows = { version = "0.62", features = [
 # than only through `windows::core`.
 windows-core = "0.62"
 
-[dev-dependencies]
-assert_matches2 = "0.1"
-
 # The icon, the version information and the manifest that `build.rs` compiles
 # into the executable. Windows has no metadata file beside the binary to put
 # them in, the way a macOS bundle has its `Info.plist`.

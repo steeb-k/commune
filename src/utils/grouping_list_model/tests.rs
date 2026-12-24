@@ -2,12 +2,11 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use assert_matches2::assert_matches;
 use gtk::{gio, glib, glib::clone, prelude::*};
 use sourceview::prelude::ListModelExt;
 
 use super::{GroupingListGroup, GroupingListModel};
-use crate::utils::PlaceholderObject;
+use crate::{test_utils::assert_matches, utils::PlaceholderObject};
 
 #[test]
 fn only_singletons_single_item_changes() {

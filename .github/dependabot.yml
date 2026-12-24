@@ -31,7 +31,6 @@ updates:
           - gst-plugin-*
           - libshumate
           - libglycin*
-          - ashpd
         update-types: [major]
       cargo-minor-and-patch:
         patterns: ["*"]
@@ -70,6 +69,30 @@ updates:
           - version-update:semver-major
           - version-update:semver-minor
           - version-update:semver-patch
+      # Together or not at all: oo7 0.7.3 uses ashpd 0.14, and that one no longer
+      # reports a missing portal the way oo7 looks for, so a Flatpak without the
+      # Secret portal would not fall back to the Secret Service. Take both out
+      # of here once that is fixed; see `doc/updates.md`.
+      - dependency-name: ashpd
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: oo7
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # gdk4-win32 shares its types with `windows` and accepts 0.62 at most, and
+      # `windows-core` has to match `windows`.
+      - dependency-name: windows
+        update-types: [version-update:semver-major]
+      - dependency-name: windows-core
+        update-types: [version-update:semver-major]
+      # 0.22 needs the Android Keystore and notification code rewritten, and a
+      # mistake there signs people out. Not worth it without a reason.
+      - dependency-name: jni
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     # The composite action has its own uses: lines, so it is listed as well.
     directories:
