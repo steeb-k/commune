@@ -861,6 +861,7 @@ dependencies = [
  "indexmap",
  "jni 0.21.1",
  "libadwaita",
+ "libc",
  "libglycin-gtk4-rebind",
  "libglycin-rebind",
  "libshumate",

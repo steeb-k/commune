@@ -220,6 +220,7 @@ ashpd = { version = "0.13.9", default-features = false, features = [
 ] }
 glycin = { version = "0.1", package = "libglycin-rebind" }
 glycin-gtk4 = { version = "0.1", package = "libglycin-gtk4-rebind" }
+libc = "0.2"
 
 # macOS-only dependencies.
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -437,6 +437,17 @@ widget was in a window. Which widgets those are is not known.
   a configurable `MediaRetentionPolicy`): a page of its own, deferred
   whole rather than shipped as a stub.
 
+## Memory that was free and not given back
+
+The third desktop pass saw memory grow by 0.6 MB for each change of room, most
+of it in rooms with pictures. It was not a leak: `malloc_trim()`, called from a
+debugger after 192 changes in and out of an encrypted room with pictures, took
+the process from 639 MB to 239, where it had started at 196. glibc makes up to
+eight heaps for each processor and keeps what is freed in them. `src/main.rs`
+now limits it to two. The same 192 changes then stayed between 290 and 350 MB,
+from the second dozen on. glibc on Linux only; macOS and Windows have their own
+allocators and were not measured.
+
 ## Rebase guide
 
 The third pass touched `VisualMediaRowModel` (ours), one line after
