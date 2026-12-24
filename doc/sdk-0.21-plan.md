@@ -24,7 +24,7 @@ the proposals' own pages on 24 December 2026:
 
 | # | Feature | Status | Apps | Size |
 | --- | --- | --- | --- | --- |
-| 1 | [Fill the search index](#1-fill-the-search-index) | Spec | Both | Medium, mostly measuring |
+| 1 | [Fill the search index](#1-fill-the-search-index) | Spec | Both | Large; **decided: first** |
 | 2 | [Edit history](#2-edit-history) | Spec | Both | Medium |
 | 3 | [Say why a message cannot be decrypted](#3-say-why-a-message-cannot-be-decrypted) | Spec | Android | Small |
 | 4 | [Show the reason for a removal](#4-show-the-reason-for-a-removal) | Spec | Both | Small |
@@ -48,32 +48,94 @@ are fine when wanted, and 10 and 11 wait until their proposals move.
 
 ## 1. Fill the search index
 
+**Decided on 24 December 2026: this is wanted, and it goes first.** The user
+called it "a pretty huge usability feature".
+
 **What changes for the user:** a search in an encrypted room finds messages from
 about the last three months, including ones this device never loaded. Today it
-finds only what the device has already received since the index was made.
-Unencrypted rooms are searched by the homeserver and do not change.
+finds only what the device has received since the index was made, and 1.rc10
+started every index again from empty. Unencrypted rooms are searched by the
+homeserver and do not change.
 
-**What the SDK has:** `EventCache::run_search_backfill()`
-(`matrix-sdk/src/event_cache/search_backfill.rs`). It indexes what is already
-stored, once, then pages every room back a week at a time to 13 weeks, the most
-recent week of all rooms first. It asks for at most ten pages per room and week.
+### What the SDK has, and why not to call it as it is
 
-**The catch:** it does nothing, silently, unless the client is built with
-`ClientBuilder::with_enable_automatic_back_pagination(true)`. That is off by
-default and Commune does not set it. Turning it on also lets the SDK page
-history back to find a room's latest message and its read receipts, so the room
-list and the unread counts have to be checked too.
+`EventCache::run_search_backfill()`
+(`matrix-sdk/src/event_cache/search_backfill.rs`) indexes the stored events once,
+then pages every joined room back a week at a time to 13 weeks, the most recent
+week of all rooms first. Read closely, it does not fit:
 
-**To decide by measuring, on a large account:**
+* **It does nothing, silently, unless** the client is built with
+  `with_enable_automatic_back_pagination(true)`, which Commune does not set.
+  That switch also lets the SDK page a room back, at high priority and with no
+  limit, to find its latest message, and page back for read receipts. Those
+  are changes to the room list and the unread counts that nobody asked for.
+* **It covers every joined room**, unencrypted ones included, which Commune
+  never searches on the device. All of that would be downloaded for nothing.
+* **It reports nothing** but log lines: no progress and no result.
+* **Its depth is fixed**, and so is its limit of ten pages of 30 events for each
+  room and week. A room with more than about 300 events a week is left for a
+  later run.
+* **It is slow by design in the foreground**: a second between rooms, thirteen
+  times over. With 200 rooms that is over 40 minutes of waiting alone.
 
-* Data, battery and time for a first run. On Android, whether it should wait for
-  Wi-Fi and charging.
-* How often to repeat it, since a busy room can need more than one run.
-* Growth of the stores on disk.
+The queue under it cannot be used directly either: `BackPaginationQueue` is
+public but its requests are not.
 
-**Also:** the index is in memory on Windows (`doc/search.md`), so a run there is
-lost at every restart. Leave Windows out or solve that first. The sweep that a
-search does and _Re-index This Room_ stay until this is seen working.
+### Proposed: a sweep of our own
+
+In `commune-core`, so both applications get it, using the room event cache's
+public pagination (`RoomEventCache::pagination()`). It needs no switch, and an
+event fetched that way is indexed as it is stored, as scrolling back already
+does. Since 0.20 that includes one decrypted later. Keep the SDK's good idea:
+the newest week of every room before the week before it.
+
+What it needs:
+
+1. **Encrypted joined rooms only**, no spaces, most recently active first.
+2. **The stored events first.** `RoomSearch::index_loaded_events()` covers what is
+   loaded in memory; what is only in the store has to be read too. The SDK's
+   version of that step is private.
+3. **A record for each room** of how far back it has got, kept with the
+   session's data, so that a restart carries on and a finished room is not
+   asked again. It is reset when the index is recreated.
+4. **To stop and carry on**: at logout, with no connection, and on Android when
+   the system wants the application gone. A rate limit from the homeserver is
+   waited out.
+5. **To give way**: never in the first seconds after a start, few rooms at once,
+   and behind whatever room is open.
+6. **Decryption.** Old messages need their keys, which come from the key backup
+   one failure at a time (`BackupDownloadStrategy::AfterDecryptionFailure`).
+   Without a verified session or a backup there is nothing to index: skip the
+   sweep and say why. Count how many requests this adds.
+7. **Something to see.** In search: "Searching back to 3 October" and a mark
+   while the sweep is running, so that finding nothing is not mistaken for there
+   being nothing. In the settings: a switch and how far it has got.
+8. **Android:** only on an unmetered network by default, as saving media does,
+   and only while charging unless measuring shows it is cheap. Start with the
+   time the application is open anyway; a background job is a second step.
+9. **Windows:** the index is in memory there and every restart loses it
+   (`doc/search.md`). Store it on disk first or leave Windows out.
+10. **More results.** A search shows at most 500 (`LOCAL_MAX_RESULTS`), which
+    was plenty for what had been scrolled past and may not be for three months.
+
+### In this order
+
+1. Measure, on the test homeserver with a large encrypted room and then on a
+   large account: events, megabytes, requests, minutes, battery on a phone, and
+   what the stores and the memory grow by.
+2. The sweep in the core with its record, tested by a restart in the middle, a
+   lost connection and a logout.
+3. The desktop, on by default if the numbers allow it.
+4. Android while it is open and on an unmetered network. Then the background.
+
+### Decisions for the user, once measured
+
+* Is three months the right depth, or should it be a choice, up to everything?
+* On Android, is mobile data ever acceptable for this?
+
+**It is done when** a word from a message two months old, in an encrypted room
+never opened on that device, is found after a fresh sign-in on both
+applications. _Re-index This Room_ stays until then.
 
 ## 2. Edit history
 
