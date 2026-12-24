@@ -483,6 +483,16 @@ Both are the rule doing what it says, written down so that nobody mistakes
 them for a fresh bug; the first was judged the rarer and the cheaper of the
 two.
 
+## Two messages of one sync
+
+Seen by the tester of 23 December 2026 in 2 of about 20 bursts: the
+notification counted both messages and showed the words of the older one. Each
+is posted from a thread of its own, and the older could come last.
+`postRoomMessage()` now remembers the message it last raised for a room: an
+older one arriving within five seconds only adds its thread and the count,
+without a sound. After those five seconds an older time stamp is a message
+delayed on another server, which is news.
+
 ## Rebase guide
 
 None of this touches a file upstream Fractal has: the Kotlin application and

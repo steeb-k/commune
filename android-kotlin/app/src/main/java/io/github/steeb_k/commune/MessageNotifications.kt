@@ -244,6 +244,24 @@ private fun coveredThreads(extras: Bundle?): Map<String, String> {
 /// take turns, or one would overwrite the other's figure.
 private val postLock = Any()
 
+/// The message a room's notification was last raised for, under [postLock].
+private class RaisedMessage(
+    val sender: Person?,
+    val text: String,
+    val timestamp: Long,
+    val canReply: Boolean,
+    val threadRoot: String?,
+    val eventId: String,
+    val raisedAt: Long,
+)
+
+private val lastRaised = HashMap<String, RaisedMessage>()
+
+/// How long after a message was raised an older one is taken for a message
+/// of the same sync, overtaken on the way here, and not for news that was
+/// delayed on another server.
+private const val OVERTAKEN_MS = 5_000L
+
 /// Which messages have been announced, per account and room, shared by the
 /// sidebar's counts and the push service so that neither raises what the
 /// other already has.
@@ -492,13 +510,39 @@ internal fun postRoomMessage(
     // messages this one takes the place of.
     threadRoot: String? = null,
     eventId: String? = null,
-) = synchronized(postLock) {
+    // The root and the event of a thread reply that was overtaken by this
+    // message, and is covered by the notification without being shown.
+    overtaken: Pair<String, String>? = null,
+): Unit = synchronized(postLock) {
     val manager = context.getSystemService(NotificationManager::class.java)
     createMessageChannels(manager)
     val id = roomNotificationId(roomId)
     val code = requestCode(account, roomId)
 
     val active = activeRoomNotification(manager, account, roomId)
+
+    // Two messages of one sync are posted from two threads, and the older
+    // could come last and take the newer one's place. It has nothing to add
+    // but its thread and the count.
+    if (eventId != null && !summary && !update) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = lastRaised["$account|$roomId"]
+        if (active != null && last != null && last.eventId != eventId &&
+            last.timestamp > timestamp && now - last.raisedAt < OVERTAKEN_MS
+        ) {
+            postRoomMessage(
+                context, account, accountLabel, roomId, roomName, isDirect, last.sender, last.text,
+                count, last.timestamp,
+                update = true, canReply = last.canReply,
+                threadRoot = last.threadRoot, eventId = last.eventId,
+                overtaken = threadRoot?.let { it to eventId },
+            )
+            return@synchronized
+        }
+        lastRaised["$account|$roomId"] =
+            RaisedMessage(sender, text, timestamp, canReply, threadRoot, eventId, now)
+    }
+
     val more = when {
         summary -> 0
         count != null -> (count - 1).coerceAtLeast(0)
@@ -507,6 +551,7 @@ internal fun postRoomMessage(
         else -> 0
     }
     val threads = coveredThreads(active?.extras).toMutableMap()
+    overtaken?.let { (root, reply) -> threads[root] = reply }
     if (threadRoot != null && eventId != null) threads[threadRoot] = eventId
     val threadRoots = threads.keys.toTypedArray()
     val threadEvents = threads.values.toTypedArray()
