@@ -64,8 +64,15 @@ parked request it finds in `SendQueue::local_echoes()`, because a parked
 request now holds back the rest of its room (above) and re-enabling the
 queue does not touch it — without that, _Retry_ on a message the server had
 refused would have done nothing and left the room behind it stuck.
-**Compiled, not provoked**: nothing in the rig makes a homeserver refuse a
-message for good. The long-press sheet carries _Try Sending Again_ and _Discard_
+**Seen on 23 December 2026** on the emulator and in the hidden desktop rig, in a
+plain and an encrypted room: a message the server refused with 403 (the
+sender's power level lowered under it) or 413 (a 70 KB body) holds the ones
+behind it; _Retry_ once the cause is gone sends all of them in order and once
+each, _Discard_ releases the ones behind, and both still work after the
+process is killed and restarted. Not tried: a failed attachment, reaction,
+edit or redaction, and failures in several rooms at once. Neither
+application says why a send failed, or that the messages behind it are
+waiting for it. The long-press sheet carries _Try Sending Again_ and _Discard_
 for the same echo. A media echo also shows its upload and can be cancelled;
 `doc/android-room-screen.md`, "Delivery state".
 
