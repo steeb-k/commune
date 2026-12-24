@@ -382,19 +382,15 @@ impl Mirror {
         use matrix_sdk::event_cache::RoomEventCacheUpdate;
         use tokio::sync::broadcast::error::RecvError;
 
-        let (_drop_handles, mut subscriber) = match async {
-            let (room_event_cache, drop_handles) = matrix_room.event_cache().await?;
-            let (_, subscriber) = room_event_cache.subscribe().await?;
-            matrix_sdk::event_cache::Result::Ok((drop_handles, subscriber))
-        }
-        .await
-        {
-            Ok(pair) => pair,
-            Err(error) => {
-                warn!("Could not follow the room for new threads: {error}");
-                return;
-            }
-        };
+        let (_drop_handles, mut subscriber) =
+            match super::thread_counts::room_cache_updates(&matrix_room).await {
+                Ok(Some(pair)) => pair,
+                Ok(None) => return,
+                Err(error) => {
+                    warn!("Could not follow the room for new threads: {error}");
+                    return;
+                }
+            };
 
         loop {
             let update = match subscriber.recv().await {

@@ -6606,8 +6606,15 @@ impl CoreApp {
     /// back up.
     ///
     /// The queue disables itself on a recoverable error; re-enabling it
-    /// respawns the sending tasks for everything still unsent.
+    /// respawns the sending tasks for everything still unsent. A request
+    /// that failed for good is parked instead, and since matrix-sdk 0.19
+    /// it holds back everything queued after it in its room, so that
+    /// nothing is sent out of order: those are put back in the queue here
+    /// too, or a retry would leave the room stuck behind the one message
+    /// it was pressed for.
     pub async fn retry_sends(&self) {
+        use matrix_sdk::send_queue::LocalEchoContent;
+
         let Some(session) = self.first_ready_session() else {
             return;
         };
@@ -6616,6 +6623,34 @@ impl CoreApp {
             .spawn(async move {
                 let client = session.client();
                 client.send_queue().set_enabled(true).await;
+
+                match client.send_queue().local_echoes().await {
+                    Ok(echoes) => {
+                        for echo in echoes.into_values().flatten() {
+                            let (LocalEchoContent::Event {
+                                send_handle,
+                                send_error: Some(_),
+                                ..
+                            }
+                            | LocalEchoContent::Redaction {
+                                send_handle,
+                                send_error: Some(_),
+                                ..
+                            }) = echo.content
+                            else {
+                                continue;
+                            };
+
+                            if let Err(error) = send_handle.unwedge().await {
+                                tracing::warn!("Could not retry a parked request: {error}");
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!("Could not list the unsent requests to retry: {error}");
+                    }
+                }
+
                 client
                     .send_queue()
                     .respawn_tasks_for_rooms_with_unsent_requests()
@@ -9382,7 +9417,7 @@ fn watch_room(room: &Room, notify_tx: &mpsc::UnboundedSender<()>) {
     RUNTIME.spawn(async move {
         let latest_id = |room: &matrix_sdk::Room| match room.latest_event() {
             matrix_sdk::latest_events::LatestEventValue::Remote(event) => {
-                event.event_id().map(|id| id.to_owned())
+                event.event_id().map(ToOwned::to_owned)
             }
             _ => None,
         };
@@ -9448,32 +9483,44 @@ fn ffi_state_change(
     }
 }
 
-/// How many replies sit in the thread rooted at the given content.
-fn ffi_thread_replies(content: &matrix_sdk_ui::timeline::TimelineItemContent) -> u64 {
+/// How many replies sit in the thread rooted at the given event.
+///
+/// The larger of what the SDK's summary says and what the homeserver
+/// counts: the summary is the SDK's count of the replies it holds, and is
+/// missing altogether on a root read back from the event cache. See
+/// [`crate::session::ThreadCounts`].
+fn ffi_thread_replies(event: &matrix_sdk_ui::timeline::EventTimelineItem, room: &Room) -> u64 {
     use matrix_sdk_ui::timeline::TimelineItemContent;
 
-    match content {
+    let held_here = match event.content() {
         TimelineItemContent::MsgLike(msg_like) => msg_like
             .thread_summary
             .as_ref()
-            .map_or(0, |summary| u64::from(summary.num_replies)),
-        _ => 0,
-    }
+            .map(|summary| summary.num_replies),
+        _ => None,
+    };
+
+    u64::from(room.thread_counts().replies(event.event_id(), held_here))
 }
 
 /// The reactions on the given content, aggregated per key.
+///
+/// Since matrix-sdk 0.20 the SDK keeps reactions on the item rather than on
+/// its message content, so that any event can carry them. Only message-like
+/// items report them here, as before: nothing draws a reaction under a state
+/// event's row, and nothing offers to send one.
 fn ffi_reactions(
-    content: &matrix_sdk_ui::timeline::TimelineItemContent,
+    event: &matrix_sdk_ui::timeline::EventTimelineItem,
     own_user_id: Option<&ruma::UserId>,
 ) -> Vec<FfiReaction> {
     use matrix_sdk_ui::timeline::TimelineItemContent;
 
-    let TimelineItemContent::MsgLike(msg_like) = content else {
+    if !matches!(event.content(), TimelineItemContent::MsgLike(_)) {
         return Vec::new();
-    };
+    }
 
-    msg_like
-        .reactions
+    event
+        .reactions()
         .iter()
         .map(|(key, senders)| FfiReaction {
             key: key.clone(),
@@ -9579,16 +9626,26 @@ async fn push_timeline_items(
     };
     let own_user_id = session.user_id().clone();
     let mut asked = std::collections::HashSet::new();
+    let mut duplicates = crate::session::DuplicateGuard::default();
+    // The number under a thread's root is the homeserver's, which arrives
+    // on its own time and is a reason to convert the items again.
+    room.thread_counts().keep_fresh();
+    let mut thread_counts = room.thread_counts().subscribe();
 
     loop {
         let outcomes = ffi_call_outcomes(&session);
         // The stable form of a poll is aggregated from the items: its
         // votes, its end and its edits are items too, and are not drawn.
         let polls = timeline.stable_polls(&items).await;
+        // An event the SDK holds twice crosses the boundary once.
+        let superseded = duplicates.superseded(room.room_id(), &items);
         listener.on_update(
             items
                 .iter()
-                .filter(|item| !polls.hides(&item.unique_id().0))
+                .filter(|item| {
+                    let unique_id = &item.unique_id().0;
+                    !polls.hides(unique_id) && !superseded.contains(unique_id)
+                })
                 .map(|item| {
                     ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes, &polls)
                 })
@@ -9602,11 +9659,16 @@ async fn push_timeline_items(
             }
         }
 
-        let Some(diffs) = stream.next().await else {
-            break;
-        };
-        for diff in diffs {
-            diff.apply(&mut items);
+        tokio::select! {
+            diffs = stream.next() => {
+                let Some(diffs) = diffs else {
+                    break;
+                };
+                for diff in diffs {
+                    diff.apply(&mut items);
+                }
+            }
+            Some(_) = thread_counts.next() => {}
         }
     }
 }
@@ -9713,15 +9775,20 @@ async fn push_pinned_items(
         std::collections::HashMap::<String, PinnedEdit>::new(),
     ));
     let found = Arc::new(tokio::sync::Notify::new());
+    let mut duplicates = crate::session::DuplicateGuard::default();
 
     loop {
         let outcomes = ffi_call_outcomes(&session);
         let polls = timeline.stable_polls(&items).await;
+        let superseded = duplicates.superseded(room.room_id(), &items);
         let update = {
             let edits = edits.lock().expect("mutex is not poisoned");
             items
                 .iter()
-                .filter(|item| !polls.hides(&item.unique_id().0))
+                .filter(|item| {
+                    let unique_id = &item.unique_id().0;
+                    !polls.hides(unique_id) && !superseded.contains(unique_id)
+                })
                 .map(|item| {
                     let mut ffi = ffi_timeline_item(
                         item,
@@ -10268,9 +10335,9 @@ fn ffi_timeline_item(
                 _ => None,
             };
 
-            let thread_replies = ffi_thread_replies(event.content());
+            let thread_replies = ffi_thread_replies(event, room);
 
-            let reactions = ffi_reactions(event.content(), own_user_id);
+            let reactions = ffi_reactions(event, own_user_id);
 
             let is_edited = {
                 use crate::matrix::ext_traits::TimelineItemContentExt;

@@ -46,6 +46,85 @@ plumbing of its own.
 reading `msg_like.thread_summary` the same way that one reads
 `msg_like.in_reply_to`.
 
+### Since `matrix-sdk` 0.20 it is ours after all — 23 December 2026
+
+Everything above describes the SDK up to the pin of August 2026. The pin
+moved to `matrix-sdk-0.21.0` on 23 December 2026 (`doc/sdk-unused.md`), and
+the summary there is another thing:
+
+* It is **the SDK's count of the replies it holds.** The event cache keeps a
+  `ThreadInfo` for a thread it has a chunk of, with `number_of_replies` the
+  length of that chunk (`ThreadEventCacheState::update_thread_summary()` in
+  `matrix-sdk/src/event_cache/caches/thread/state.rs`), and the timeline
+  reads the root's summary from there
+  (`matrix-sdk-ui/src/timeline/controller/state_transaction.rs`, "Try to
+  fetch the `SdkThreadSummary`").
+* The bundled `m.thread` aggregation is only **a fallback for an event that
+  just came off the network**: `TimelineEvent::thread_summary()` reads it
+  from the event's JSON, and `strip_relations_from_event()`
+  (`matrix-sdk/src/event_cache/persistence.rs`) takes the bundle out of
+  every event before it is written to the cache.
+
+So a root read back from the cache has no summary unless its thread was
+loaded on this device, and a thread of eleven that received one reply while
+the application ran says "1 reply". This was seen, on both applications,
+the day the pin moved: the first start after the migration emptied the
+cache, every root came off the network and every chip was there; after the
+next restart there was not one chip in the thread test room or P2 Enc Room, with the
+homeserver still bundling counts of 11, 16, 11 and 4 on `/messages` and
+`/sync` alike. Nothing upstream changes this up to `cfcc7542`, the head of
+`main` that day; the comment at the fallback says the cache "MUST HAVE
+populated the `ThreadInfo`", and for a thread it never read it has not.
+
+**What is done about it:** the count is asked of the homeserver.
+`ThreadCounts` (`commune-core/src/session/room/thread_counts.rs`), one per
+room and reached through `Room::thread_counts()`:
+
+* `keep_fresh()` — called when a room is opened, by `push_timeline_items()`
+  on Android and `RoomHistory::set_timeline()` on the desktop — walks
+  `GET /rooms/{id}/threads` a hundred roots at a time, twenty pages at the
+  most, and keeps `unsigned.m.relations.m.thread.count` of each. Nothing is
+  decrypted: the count is outside the encrypted payload. Not more often
+  than once a minute for a room.
+* From then on it follows the room's event cache. `UpdateThreadSummary` is
+  the SDK saying that a thread gained or lost an event; 400 ms after the
+  first of a burst, `GET /rooms/{id}/event/{root}` is asked once for each
+  root named, and its bundle read the same way.
+* `replies(root, held_here)` is what both applications show: **the larger**
+  of the homeserver's number and the SDK's. The SDK's can only be ahead by
+  an echo of our own reply, and the homeserver's may be a little old.
+* A change of the homeserver's number is not a change of any SDK item, so
+  it has to be announced. The facade's loop waits on the counts beside the
+  timeline's diffs and converts the items again; the desktop `Timeline`
+  follows the counts in its `ObjectWatcher` and emits `item-changed` on
+  the events whose number is another now (`thread_counts_changed()`).
+
+`Event::thread_summary()` is private now and `Event::thread_replies()` is
+what the chip and _View Thread_ ask; `ffi_thread_replies()` is the
+facade's half. The thread list is untouched — the SDK's
+`ThreadListService` asks the same endpoint and always had the homeserver's
+count.
+
+What this leaves:
+
+* A homeserver without `/threads` (it is in the specification since v1.4)
+  gives the SDK's count alone, as would no network: `load_all()` logs at
+  debug level and tries again at the next opening of the room.
+* A room with more than two thousand threads counts its two thousand most
+  recently active ones.
+* A reply removed from a thread that was never loaded here is not reported
+  by the SDK, so the count is one too high until the room is next opened
+  after a minute.
+* A request for every incoming reply to a thread. One `GET /event` each,
+  after the 400 ms, and none for a room that was never opened.
+
+Seen on the emulator and in the hidden desktop rig on 23 December 2026:
+the chips back after a restart (11, 16, 11 in the thread test room, 4 in P2 Enc Room,
+which is encrypted), 16 becoming 17 on our own reply, 18 when bob replied
+from elsewhere and 19 on a reply from the desktop, each on both. The
+limits in the list above were not provoked. Three unit tests, over the
+merge and over reading the bundle.
+
 ## The chip is the way in
 
 The chip was a passive `Gtk.Box` for the day slice 1 stood alone — a button
@@ -200,8 +279,11 @@ registered in `resources.gresource.xml`.
   state and `is-thread` property, the `TimelineFocus` branches with
   `hide_threaded_events`, and `send_receipt()` (moved here from `Room`, which
   now delegates).
-* `src/session/room/timeline/event/mod.rs` — `thread_summary()` and
-  `thread_root()` accessors.
+* `src/session/room/timeline/event/mod.rs` — `thread_replies()`, the
+  private `thread_summary()` under it, and the `thread_root()` accessor.
+* `commune-core/src/session/room/thread_counts.rs` — `ThreadCounts`, the
+  homeserver's reply count of every thread of a room; see "Since
+  `matrix-sdk` 0.20 it is ours after all".
 * `src/session_view/room_history/mod.rs` + `mod.blp` — the
   `room-history.show-thread` action, `show_thread()`, the thread banner, the
   `$compose_timeline` closure, thread-aware `return_to_live()`, and the
@@ -354,6 +436,14 @@ was seen on the emulator, and has its own section there.
   the sticker and the file's naming the newest message. Run again through
   the core's function, with a captioned picture sent into a thread: the same
   relation, and the caption as `body`.
+  **Still needed at `matrix-sdk-0.21.0`, checked by reading on 23 December
+  2026.** `Timeline::send_with_extra_content()` now writes the relation of a
+  sticker and of a poll from the focus, as before, but a message still goes
+  through `Room::make_reply_event()`, which reads the thread off the
+  replied-to event (`content.relation()`), and ruma 0.18's
+  `AnyMessageLikeEventContent::relation()` still has no arm for a sticker or
+  a poll start. `thread_relation()` and `thread_reply_target()` are as they
+  were.
 
 Media inside a thread is fetched, opened and saved, _Properties_ finds the
 source of a threaded reply, and _Discard_ finds a local echo inside a
@@ -485,6 +575,18 @@ would hide the trickle and not the requests, and the requests are the
 SDK's — the room's token has no business in a thread's chunk. Worth a look
 at the next SDK bump.
 
+**Looked at, at `matrix-sdk-0.21.0`, on 23 December 2026: unchanged.**
+`Timeline::paginate_backwards()` still asks a thread's cache for
+`run_backwards_once()` — one chunk a call
+(`matrix-sdk-ui/src/timeline/pagination.rs`) — so the walk in the core
+stays.
+`thread_probe` against the test server, a thread of sixteen:
+from an empty store, eight replies held after a sync and the whole thread
+with its root after one page; and the Android application paged the same
+thread to its root after the migration had emptied its cache. A cache
+holding the thread in single-reply chunks, which is what the trickle
+needs, was not built again for this.
+
 ## Rebase guide
 
 * Upstream Fractal has no thread UI at all; every file above is either ours or
@@ -497,6 +599,13 @@ at the next SDK bump.
   any rebase that touches `Event::update_item`.
 * `ThreadSummary` is re-exported from `matrix_sdk_ui::timeline`; an SDK bump
   that moves or renames it fails the build loudly, which is fine.
+* **At every SDK bump, restart twice and look at a room with threads that
+  were never opened on the device.** If the chips are there after the second
+  start with `ThreadCounts::replies()` made to return the SDK's number
+  alone, upstream populates `ThreadInfo` from the bundle now and
+  `thread_counts.rs` can go, with its two callers of `keep_fresh()`, the
+  `select!` in `push_timeline_items()` and `thread_counts_changed()`. The
+  build says nothing either way.
 * The composer states map key grew from `Option<OwnedRoomId>` to
   `Option<(OwnedRoomId, Option<OwnedEventId>)>`. Upstream changes to
   `MessageToolbar::composer_state` will conflict there; the thread half of the

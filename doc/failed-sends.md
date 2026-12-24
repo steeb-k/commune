@@ -26,6 +26,25 @@ global outbox page is a feature of its own for a round that wants it.
 Upload progress, the audit's other rider, also stays for later. Attachment
 captions were built on 22 December 2026 (`doc/threads.md`).
 
+## A failed message holds its room back, since the SDK update
+
+With the move to `matrix-sdk-0.21.0` (23 December 2026) the send queue sends
+strictly in order. A request that fails for good is parked — "wedged" — and
+**everything queued after it in the same room waits** until it is retried
+(`SendHandle::unwedge()`, which _Try Sending Again_ is) or removed
+(_Discard_). Before, the queue stepped over it and the later messages went
+out ahead of it. So a room with one failed message now shows the messages
+typed after it as still sending, for as long as the failed one is left
+alone; that is the SDK's choice and nothing here works around it.
+
+Two more things changed underneath and need nothing from this tree: a
+failure that parks a request no longer switches the room's queue off as well
+(retrying or discarding is enough, where `set_enabled(true)` was also needed
+before), and most 4xx and 5xx answers are now failures for good rather than
+something to try again — 429, the usual gateway errors and 520 still are.
+The room's own watcher (`watch_send_queue()` in the core) only acts on the
+recoverable kind and is as it was.
+
 ## Rebase guide
 
 The action is `event.retry-send` in `event_actions/group.rs` beside
@@ -40,7 +59,13 @@ it waits, and "Not sent" with _Retry_ and _Discard_ once it has failed —
 both error states, for the reason above. _Retry_ is `retry_sends()`, which
 re-enables the send queue and respawns its tasks, so it retries everything
 unsent in every room and not the one message: the facade has no per-item
-`unwedge()`. The long-press sheet carries _Try Sending Again_ and _Discard_
+`unwedge()`. Since the SDK update of 23 December 2026 it also unwedges every
+parked request it finds in `SendQueue::local_echoes()`, because a parked
+request now holds back the rest of its room (above) and re-enabling the
+queue does not touch it — without that, _Retry_ on a message the server had
+refused would have done nothing and left the room behind it stuck.
+**Compiled, not provoked**: nothing in the rig makes a homeserver refuse a
+message for good. The long-press sheet carries _Try Sending Again_ and _Discard_
 for the same echo. A media echo also shows its upload and can be cancelled;
 `doc/android-room-screen.md`, "Delivery state".
 

@@ -1915,6 +1915,7 @@ async fn media_download_request(
     Ok(Some(
         client
             .http_client()
+            .raw()
             .get(parts.uri.to_string())
             .headers(parts.headers),
     ))

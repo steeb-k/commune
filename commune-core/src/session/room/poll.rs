@@ -327,19 +327,8 @@ impl Poll {
     pub fn from_state(state: &PollState, own_user_id: Option<&UserId>) -> Self {
         let results = state.results();
 
-        let voters = results
-            .votes
-            .into_iter()
-            .map(|(answer, users)| {
-                (
-                    answer,
-                    users
-                        .into_iter()
-                        .filter_map(|user| UserId::parse(user).ok())
-                        .collect(),
-                )
-            })
-            .collect();
+        // Typed user IDs since matrix-sdk 0.20; they were strings to parse.
+        let voters = results.votes.into_iter().collect();
         let definition = PollDefinition {
             question: results.question,
             kind: PollKind::from(&results.kind),

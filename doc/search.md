@@ -78,6 +78,26 @@ Two settings on the client builder, in `utils/matrix/mod.rs`:
   at start. Seen failing on the emulator before the change; the change
   itself was not provoked, only run.
 
+**The passphrase is the index's key as it is, since `matrix-sdk` 0.20.** The
+SDK stopped stretching it with PBKDF2, which made opening each room's index
+slow, and asks for a high-entropy key instead. The session's passphrase is
+thirty random alphanumeric characters (`secret/mod.rs`), which is one. **An
+index written by an older build cannot be opened with the new derivation, and
+the SDK deletes and recreates it**: the first start after the move to
+`matrix-sdk-0.21.0` (23 December 2026) starts every room's index empty. The
+same start empties the event cache (its schema went from 16 to 21), so what
+is fetched again is indexed on its way in and the two stay in step; a room
+is searchable as far back as it has been read since. An older build pointed
+at the new index would in turn fail to open it and — being older — would
+not recreate it.
+
+Seen on that day, on data the previous build had written: the desktop logged
+"Recreating the search index: … Invalid MAC" once for each room at its first
+start, and the Android application logged it for a room when that room was
+first searched. After it, a search
+in an encrypted room found a message from before the update on both, the
+room having been opened since.
+
 Left at its default the store is in memory, which means reindexing from
 nothing on every launch. That is the failure mode to watch for if this line is
 ever lost in a rebase: search still works, it is just silently useless on a
@@ -138,6 +158,13 @@ a cache lookup; every one would be a tantivy commit; and the stream only runs
 while a view is subscribed, so it would not cover more than the sweep does.
 The sweep is one pass, at the one moment the index is read.
 
+**Upstream closed this hole in `matrix-sdk` 0.20** — the index has its own
+channel now, and "events that were unable to decrypt when received, and got
+decrypted later on, are now indexed for search". The sweep stays: it is also
+what repairs an index that was created after the events were stored, it is
+idempotent, and nothing in the SDK does that unless
+`EventCache::run_search_backfill()` is called, which nothing here does.
+
 ### Re-index This Room
 
 **Re-index This Room** is the remedy for the upgrade hole, and now the explicit
@@ -192,9 +219,13 @@ is real.
 
 ## Results are newest first
 
-The server sorts that way on request (`OrderBy::Recent`). The index sorts by
-relevance only, so all of its results are fetched in one go — `LOCAL_MAX_RESULTS`,
-500 — and ordered here before being handed out a page at a time from `pending`.
+The server sorts that way on request (`OrderBy::Recent`). The index sorted by
+relevance only until `matrix-sdk` 0.20 and sorts newest first since, by the
+timestamp it stored with each event. All of its results are still fetched in
+one go — `LOCAL_MAX_RESULTS`, 500 — and ordered here, by the events' own
+`origin_server_ts`, before being handed out a page at a time from `pending`.
+What the SDK's change buys is that a search with more than 500 matches now
+loses its oldest ones rather than its least relevant ones.
 
 In a conversation the recent match is usually the one being looked for. This
 is why the two paths present the same way despite paginating differently: the

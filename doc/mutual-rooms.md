@@ -7,7 +7,7 @@ started as MSC2666 and became stable in spec v1.19. Built in round 6 of
 
 ## The request is spelled out by hand
 
-The pinned ruma (`db24422`) only knows the unstable MSC2666 path, and its
+The ruma pinned then (`db24422`) only knew the unstable MSC2666 path, and its
 `#[request]`/`#[response]` proc-macros panic when expanded outside ruma's own
 tree ("Failed to parse Cargo.toml"), so defining the stable endpoint the
 polite way is off the table at this pin. Hand-implementing `OutgoingRequest`
@@ -25,6 +25,20 @@ error. Pagination is followed up to five pages; a pair sharing more rooms
 than that is not going to read the whole list anyway.
 
 When ruma's pin gains the stable endpoint, delete this file and use it.
+
+**It has, and the file stays — looked at on 23 December 2026**, when the pins
+moved to `matrix-sdk-0.21.0` and ruma 0.18.0. ruma now has
+`membership::get_mutual_rooms::v1` and the SDK has
+`Client::get_mutual_rooms()`. But the SDK sends that request only to a
+homeserver that advertises Matrix 1.19 or the
+`uk.half-shot.msc2666.query_mutual_rooms.stable` feature, and answers with an
+error to anything else without asking; it never tries the unstable path. The
+code here asks and takes the 404, so it also works against a homeserver that
+only has the unstable name or advertises nothing. Swapping it in would lose
+the section on those servers to save sixty lines. (The file is the core's
+`commune-core/src/matrix/mutual_rooms.rs` now; its one change for the new SDK
+is `http_client().raw()`, since `Client::http_client()` hands out the SDK's
+own wrapper.)
 
 ## The section
 

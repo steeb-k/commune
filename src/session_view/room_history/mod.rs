@@ -1009,6 +1009,10 @@ mod imp {
             if let Some(timeline) = timeline {
                 let room = timeline.room();
 
+                // The number under a thread's root is the homeserver's,
+                // asked for when the room is opened.
+                room.core().thread_counts().keep_fresh();
+
                 // Keep a strong reference to the members list before changing the model, so all
                 // events use the same list.
                 let room_members = room.get_or_create_members();

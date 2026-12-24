@@ -15,7 +15,7 @@ use matrix_sdk::reqwest;
 use ruma::{
     JsOption,
     api::{
-        IncomingResponse, MatrixVersion, OutgoingRequestExt, SupportedVersions,
+        IncomingResponseExt, MatrixVersion, OutgoingRequestExt, SupportedVersions,
         auth_scheme::SendAccessToken,
         client::account::request_openid_token,
         identity_service::tos::{
@@ -141,8 +141,11 @@ async fn choice_for_preference(
             let Some(user_id) = client.user_id() else {
                 return IdentityServerChoice::None;
             };
-            match well_known_identity_server(client.http_client(), user_id.server_name().as_str())
-                .await
+            match well_known_identity_server(
+                client.http_client().raw(),
+                user_id.server_name().as_str(),
+            )
+            .await
             {
                 Some(base_url) => IdentityServerChoice::Homeserver(base_url),
                 None => IdentityServerChoice::None,
@@ -170,6 +173,7 @@ pub(crate) async fn set_identity_server_preference(
                 .map_err(|_| IdentityServerError::Other)?;
             let answers = client
                 .http_client()
+                .raw()
                 .get(status_url)
                 .send()
                 .await
@@ -274,20 +278,19 @@ impl IdentityServer {
         let base_url = self.resolve(session).await?;
         let token = self.register(session, &base_url).await?;
 
-        let http = session.client().http_client().clone();
+        let http = session.client().http_client().raw().clone();
         let base = base_url.clone();
         let urls_clone = urls.clone();
         let handle = spawn_tokio!(async move {
             let request = accept_terms::Request::new(urls_clone)
                 .try_into_http_request::<Vec<u8>>(
                     base_str(&base),
-                    SendAccessToken::IfRequired(&token),
+                    &token,
                     Cow::Owned(supported_versions()),
                 )
                 .map_err(|_| IdentityServerError::Other)?;
             let response = execute(&http, request).await?;
-            accept_terms::Response::try_from_http_response(response)
-                .map_err(|_| IdentityServerError::Other)
+            parse::<accept_terms::Response>(&response).map_err(|_| IdentityServerError::Other)
         });
         handle
             .await
@@ -378,7 +381,7 @@ impl IdentityServer {
                 JsOption::Undefined => None,
             };
 
-            let http = client.http_client();
+            let http = client.http_client().raw();
 
             let candidate = if candidate.is_some() {
                 candidate
@@ -462,8 +465,8 @@ impl IdentityServer {
             )
             .map_err(|_| IdentityServerError::Other)?;
 
-            let response = execute(client.http_client(), request).await?;
-            ruma::api::identity_service::authentication::register::v2::Response::try_from_http_response(response)
+            let response = execute(client.http_client().raw(), request).await?;
+            parse::<ruma::api::identity_service::authentication::register::v2::Response>(&response)
                 .map_err(|error| {
                     error!("Could not register with the identity server: {error:?}");
                     IdentityServerError::Other
@@ -498,9 +501,9 @@ impl IdentityServer {
                     Cow::Owned(supported_versions()),
                 )
                 .map_err(|_| IdentityServerError::Other)?;
-            let response = execute(client.http_client(), request).await?;
-            let terms = get_terms::Response::try_from_http_response(response)
-                .map_err(|_| IdentityServerError::Other)?;
+            let response = execute(client.http_client().raw(), request).await?;
+            let terms =
+                parse::<get_terms::Response>(&response).map_err(|_| IdentityServerError::Other)?;
 
             // What was accepted before, from any client.
             let accepted: BTreeSet<String> = match client
@@ -601,6 +604,20 @@ async fn execute(
         .status(status)
         .body(body.to_vec())
         .map_err(|_| IdentityServerError::Other)
+}
+
+/// Read the given response as the response type of its endpoint.
+///
+/// ruma reads a response off a borrowed body since 0.18, and `execute()`
+/// hands back an owned one.
+fn parse<R: IncomingResponseExt>(
+    response: &http::Response<Vec<u8>>,
+) -> Result<R, ruma::api::error::FromHttpResponseError<R::EndpointError>> {
+    let mut borrowed = http::Response::new(response.body().as_slice());
+    *borrowed.status_mut() = response.status();
+    *borrowed.headers_mut() = response.headers().clone();
+
+    R::try_from_http_response(borrowed)
 }
 
 /// The identity server the `.well-known` of the given server names, if any.

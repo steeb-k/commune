@@ -3011,3 +3011,49 @@ phone.
       the room is still named by localpart; not seen.
 * [ ] **The Save Everything and Save New Media dialogs** say "in Settings,
       under Media". The first seen on the emulator.
+
+## The SDK at 0.21.0 — 23 December 2026
+
+The desktop sheet has the same section. Everything below was looked at on
+the emulator, over the data the previous build had written for two accounts,
+unless it says otherwise; nothing on a phone.
+
+* [ ] **The first start after the update** opens both accounts without
+      asking for anything new: room lists, an encrypted room's old messages
+      decrypted, alice's session still "Verified" with "Recovery is set up"
+      in Account Settings. Seen on the emulator. Not seen on an account of
+      real size.
+* [ ] **Date dividers are at the device's midnight.** A message of the late
+      evening and one of the next morning have a divider between them, and
+      two messages of the same local day have none — also when the second
+      is past midnight UTC. Seen on the emulator in `America/Phoenix`,
+      after it was seen wrong (`doc/sdk-unused.md`). Not seen: a zone
+      change while the application runs.
+* [ ] **The "N replies" line under a thread's root is there after the
+      application was stopped and started**, in a room whose threads were
+      never opened here, and counts a new reply at once. Seen on the
+      emulator: 11, 16, 11 in the thread test room, 16 → 17 on our own reply, → 18 on
+      bob's, and "4 replies" in an encrypted room.
+* [ ] **A thread opens and scrolls back to its root** on a cache the
+      update emptied. Seen on the emulator, the thread of sixteen.
+* [ ] **An event the SDK holds twice is drawn once**, in a room, a thread,
+      the pinned list and a focused view, and logcat has "The timeline of …
+      holds events twice, hiding the older copies". **Not seen**: five
+      restarts with polls, votes and messages arriving as the room opened
+      produced no duplicate to hide. The rule is unit-tested.
+* [ ] **A message is sent and its echo becomes the message**, with the
+      guard in the path: one copy at the end, in a plain and in an
+      encrypted room. Seen on the emulator.
+* [ ] **Retry on a message that failed** also releases the messages that
+      queued up behind it, which wait for it since this SDK. Not seen.
+* [ ] **Polls in both forms** draw, take a vote, end and list who voted,
+      in a plain and in an encrypted room. Seen on the emulator.
+* [ ] **Reactions, an edit and a removal arriving live** change the open
+      room. Seen on the emulator.
+* [ ] **Search in an encrypted room** finds a message from before the
+      update. Seen on the emulator.
+* [ ] **Notifications for both accounts** arrive with the application in
+      the background, labeled "For alice · …" and "For Bob Fischer · …".
+      Seen on the emulator.
+* [ ] **A picture sent to an encrypted room**, and the viewer opening it.
+      Seen on the emulator.

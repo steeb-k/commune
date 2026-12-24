@@ -195,7 +195,12 @@ mod imp {
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
 
-            self.reactions.update(item.content().reactions());
+            // The SDK keeps reactions on the item since matrix-sdk 0.20, so
+            // that any event can carry them. Only a message-like event has
+            // a row that draws them, as before.
+            let reactions =
+                matches!(item.content(), TimelineItemContent::MsgLike(_)).then(|| item.reactions());
+            self.reactions.update(reactions);
             self.update_read_receipts(item.read_receipts());
 
             let prev_source = prev_item.as_ref().and_then(|i| i.original_json());
@@ -880,16 +885,35 @@ impl Event {
         }
     }
 
-    /// The summary of the thread this event is the root of, if any.
+    /// The summary of the thread this event is the root of, as the SDK
+    /// keeps it.
     ///
-    /// The SDK builds it from the bundled `m.thread` aggregation the server
-    /// attaches to the root event, so it is present even when none of the
-    /// thread's replies have been loaded.
-    pub(crate) fn thread_summary(&self) -> Option<ThreadSummary> {
+    /// Since `matrix-sdk` 0.20 it counts the replies the SDK holds, and an
+    /// event read back from the event cache has none unless the thread was
+    /// loaded here: the `m.thread` aggregation the server bundles with the
+    /// root is only read off an event that just came from the network. So
+    /// this is not what to count the replies with; that is
+    /// [`Self::thread_replies()`].
+    fn thread_summary(&self) -> Option<ThreadSummary> {
         match self.item().content() {
             TimelineItemContent::MsgLike(msg_like) => msg_like.thread_summary.clone(),
             _ => None,
         }
+    }
+
+    /// The number of replies in the thread this event is the root of; zero
+    /// when it is the root of none.
+    ///
+    /// The larger of what the SDK's summary says and what the homeserver
+    /// counts, which the core asks for when the room is opened. A change of
+    /// the homeserver's number is announced through `item-changed`.
+    pub(crate) fn thread_replies(&self) -> u32 {
+        let held_here = self.thread_summary().map(|summary| summary.num_replies);
+
+        self.room()
+            .core()
+            .thread_counts()
+            .replies(self.event_id().as_deref(), held_here)
     }
 
     /// The authenticity verdict on this event.

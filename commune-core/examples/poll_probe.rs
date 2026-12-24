@@ -135,7 +135,6 @@ async fn restore(homeserver: &str, args: &mut Args) -> anyhow::Result<Client> {
             },
         })
         .await?;
-    client.event_cache().subscribe()?;
     client.sync_once(SyncSettings::default()).await?;
 
     let sync_client = client.clone();

@@ -199,9 +199,17 @@ mod imp {
                 CrossSigningResetAuthType::Uiaa(uiaa_info) => {
                     let cross_signing_reset_handle = Arc::new(cross_signing_reset_handle);
 
-                    self.perform_uiaa(uiaa_info, parent, move |auth_data| {
+                    // What `auth()` answers with is whether this call was the
+                    // one that completed the reset; a reset that another call
+                    // completed is as done, and this dialog runs only one.
+                    self.perform_uiaa(uiaa_info.auth_info().clone(), parent, move |auth_data| {
                         let cross_signing_reset_handle = cross_signing_reset_handle.clone();
-                        async move { cross_signing_reset_handle.auth(Some(auth_data)).await }
+                        async move {
+                            cross_signing_reset_handle
+                                .auth(auth_data)
+                                .await
+                                .map(|_completed| ())
+                        }
                     })
                     .await
                 }
@@ -212,9 +220,15 @@ mod imp {
 
                     self.show_page(page.upcast(), &default_widget, parent);
 
-                    // The `CrossSigningResetHandle` will poll the endpoint until it succeeds.
-                    let handle =
-                        spawn_tokio!(async move { cross_signing_reset_handle.auth(None).await });
+                    // The `CrossSigningResetHandle` will poll the endpoint until it succeeds,
+                    // with the session of the approval it is waiting for.
+                    let auth_data = info.as_auth_data();
+                    let handle = spawn_tokio!(async move {
+                        cross_signing_reset_handle
+                            .auth(auth_data)
+                            .await
+                            .map(|_completed| ())
+                    });
                     self.await_tokio_task(handle).await
                 }
             };

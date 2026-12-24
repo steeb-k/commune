@@ -1890,3 +1890,50 @@ is now "…and scrolls once its columns are a dozen characters wide".
       zooming one does not move the other.
 * [ ] **An event drawn twice** has not been seen again; if it is, the log
       has "The timeline holds events twice" and the room shows one copy.
+
+## The SDK at 0.21.0 — `doc/fork.md`, `doc/sdk-unused.md` — 23 December 2026
+
+The pin moved from August's revision to the `matrix-sdk-0.21.0` release, and
+with it the format of what is on disk. Everything below was looked at in the
+hidden rig (`testing/headless/`), on a profile the previous build had
+written, unless it says otherwise; none of it on a real profile.
+
+* [ ] **The first start after the update** opens the existing session
+      without asking for anything: the room list is there, an encrypted room
+      shows its old messages decrypted, and the device is still verified
+      with recovery set up (Account Settings ▸ Encryption). The log has
+      "Recreating the search index" once a room and nothing else new. Seen
+      in the rig, on a profile with 35 rooms. **Not seen on a profile of
+      real size, where the emptied event cache has more to fetch back.**
+* [ ] **An older build after the newer one** is not supported and was not
+      tried: `doc/fork.md`, "Moving the pins migrates the user's data one
+      way".
+* [ ] **The chip under a thread's root is there after a restart**, with the
+      homeserver's number, in a room whose threads were never opened on this
+      device, and goes up by one when a reply arrives — ours, somebody
+      else's, and one sent from another device. Seen in the rig: 11, 18 and
+      11 in the thread test room, 18 becoming 19, and "4 replies" in an encrypted
+      room. Not seen: a room with more than a hundred threads, and a
+      homeserver that has no `/threads`.
+* [ ] **Reactions** are under their messages as before, and one arriving
+      live is added. Seen in the rig.
+* [ ] **A search in an encrypted room** finds a message from before the
+      update and one from after it, and results are newest first. Seen in
+      the rig ("timeline", "update" in P2 Enc Room).
+* [ ] **A message that cannot be decrypted because it is not a valid
+      encrypted message** reads "This message cannot be decrypted, what was
+      sent is not a valid encrypted message." Not seen; nothing on the test
+      server sends one.
+* [ ] **Resetting the crypto identity**, with a password and on a
+      homeserver that uses OAuth, still asks what it asked and finishes.
+      Not seen: the test accounts' identities are not to be reset. Built
+      against the new `CrossSigningResetHandle::auth()` and nothing more.
+* [ ] **Inviting by email** and the identity-server lookups under it
+      (`doc/invite-by-email.md`) still work. Not seen; the requests are
+      built against ruma 0.18's `IdentityServiceToken` and compile.
+* [ ] **Two messages sent while the homeserver refuses the first**: since
+      this SDK the second waits for the first, and Retry or Discard on the
+      first lets it go (`doc/failed-sends.md`). Not seen.
+* [ ] **An event drawn twice** was not seen in five restarts with polls,
+      votes and messages arriving as the room opened; if it is, the log has
+      "The timeline holds events twice" and the room shows one copy.

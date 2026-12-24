@@ -272,9 +272,11 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         //
         // A threaded reply names its root; a root carries a summary of its
         // thread and is its own root.
-        let thread_root = event
-            .thread_root()
-            .or_else(|| event.thread_summary().and_then(|_| event.event_id()));
+        let thread_root = event.thread_root().or_else(|| {
+            (event.thread_replies() > 0)
+                .then(|| event.event_id())
+                .flatten()
+        });
         let is_in_thread = thread_root.is_some();
         // Inside a thread's own view there is no thread to go to, and none to
         // start: the row would open the view it is in. The root needs this

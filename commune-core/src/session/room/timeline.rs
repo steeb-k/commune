@@ -14,6 +14,7 @@
 //! it can do, and the application's `Timeline` is a view over this one.
 
 use std::{
+    collections::{HashMap, HashSet, hash_map::Entry},
     path::PathBuf,
     sync::{
         Arc,
@@ -37,7 +38,7 @@ use matrix_sdk_ui::timeline::{
     TimelineItem as SdkTimelineItem, default_event_filter,
 };
 use ruma::{
-    EventId, OwnedEventId, UInt, UserId,
+    EventId, OwnedEventId, RoomId, UInt, UserId,
     api::client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
     events::{
         AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncStateEvent,
@@ -949,6 +950,7 @@ impl Timeline {
         handle
             .await
             .expect("task was not aborted")
+            .map(|_send_handle| ())
             .map_err(|send_error| {
                 error!("Could not send reply: {send_error}");
                 TimelineError::from(send_error)
@@ -1770,18 +1772,6 @@ async fn build_sdk_timeline(
     };
 
     let handle = spawn_tokio!(async move {
-        // At this revision the SDK's builder subscribes to the room's event
-        // cache, then asks for the encryption state, and only then reads
-        // what the cache holds: an event that a sync delivers in between is
-        // read and replayed, and is in the timeline twice (fixed upstream
-        // in `e3a21fd`). Asking first makes the builder's own question one
-        // the SDK has the answer to, which closes most of that window; the
-        // application hides what still gets through. See
-        // `doc/guardrails.md`.
-        if let Err(error) = matrix_room.latest_encryption_state().await {
-            tracing::debug!("Could not load the encryption state before the timeline: {error}");
-        }
-
         // Unparsable events are requested from the SDK because one of them
         // means something: an invalid or empty `m.room.policy` content
         // unsets the room's policy server, per the spec, and deserves its
@@ -1794,9 +1784,7 @@ async fn build_sdk_timeline(
                 hide_threaded_events: true,
             },
             TimelineFocusKind::Pinned => TimelineFocus::PinnedEvents,
-            TimelineFocusKind::Thread { root } => TimelineFocus::Thread {
-                root_event_id: root,
-            },
+            TimelineFocusKind::Thread { root } => TimelineFocus::Thread { thread_id: root },
             TimelineFocusKind::Event { target } => TimelineFocus::Event {
                 target,
                 num_context_events: MAX_BATCH_SIZE,
@@ -1972,6 +1960,210 @@ pub enum ReceiptPosition {
     End,
     /// We are at the event with the given ID.
     Event(ruma::OwnedEventId),
+}
+
+/// The positions of the items that another item in the same list supersedes,
+/// in ascending order.
+///
+/// Each item is its event ID, if it has one, and whether it is a remote
+/// event rather than a local echo. Of the items that share an event ID, one
+/// stays: the last remote one, or the last of them when none is remote. The
+/// SDK applies whatever happens to an event to the last item it holds under
+/// the event's ID, so the earlier copies are the stale ones; and a local echo
+/// is only ever a stand-in for the event the server sent back. Items without
+/// an event ID — the dividers, the read marker, an echo the server has not
+/// answered — are never superseded.
+///
+/// One pass and one map, and nothing is allocated for the answer unless
+/// there is a duplicate.
+pub fn superseded_positions<'a>(
+    items: impl IntoIterator<Item = (Option<&'a EventId>, bool)>,
+) -> Vec<usize> {
+    let items = items.into_iter();
+    // Event ID → where the copy that stays is, and whether it is remote.
+    let mut kept: HashMap<&EventId, (usize, bool)> = HashMap::with_capacity(items.size_hint().0);
+    let mut superseded = Vec::new();
+
+    for (position, (event_id, is_remote)) in items.enumerate() {
+        let Some(event_id) = event_id else {
+            continue;
+        };
+
+        match kept.entry(event_id) {
+            Entry::Vacant(entry) => {
+                entry.insert((position, is_remote));
+            }
+            Entry::Occupied(mut entry) => {
+                let (kept_position, kept_is_remote) = *entry.get();
+                if is_remote || !kept_is_remote {
+                    // The later copy stays, unless it is an echo and the
+                    // earlier one is the event itself.
+                    superseded.push(kept_position);
+                    entry.insert((position, is_remote));
+                } else {
+                    superseded.push(position);
+                }
+            }
+        }
+    }
+
+    superseded.sort_unstable();
+    superseded
+}
+
+/// Hides the older copies of an event that a timeline holds twice, and says
+/// so in the log.
+///
+/// `matrix-sdk-ui` is meant to hold an event once. Before 0.20 it did not
+/// always: building a timeline while a sync delivered an event appended the
+/// event a second time, as an item of its own that nothing updated again
+/// (fixed upstream in `e3a21fd`, which the pinned SDK has). This is the net
+/// under that and under whatever does the same next; see `doc/guardrails.md`.
+/// The desktop has its own in its `Timeline` object, because its rows are
+/// objects it keeps; this one is for whoever turns the SDK's items into
+/// something else every time they change, which is what the facade does.
+///
+/// One guard belongs to one subscription to a timeline's items, and
+/// remembers what it last reported so that a duplicate is one line in the
+/// log rather than one line an update.
+#[derive(Debug, Default)]
+pub struct DuplicateGuard {
+    /// The event IDs that were held twice at the last look.
+    reported: Vec<OwnedEventId>,
+}
+
+impl DuplicateGuard {
+    /// The unique IDs of the items among the given ones that must not be
+    /// shown, because a newer copy of the same event is in the list.
+    ///
+    /// Empty, and without an allocation of its own, whenever the timeline
+    /// is as it should be.
+    pub fn superseded(
+        &mut self,
+        room_id: &RoomId,
+        items: &Vector<Arc<SdkTimelineItem>>,
+    ) -> HashSet<String> {
+        let positions = superseded_positions(items.iter().map(|item| match item.as_event() {
+            Some(event) => (event.event_id(), event.is_remote_event()),
+            None => (None, false),
+        }));
+
+        if positions.is_empty() {
+            self.reported.clear();
+            return HashSet::new();
+        }
+
+        let mut unique_ids = HashSet::with_capacity(positions.len());
+        let mut event_ids = Vec::with_capacity(positions.len());
+        for position in positions {
+            let item = &items[position];
+            unique_ids.insert(item.unique_id().0.clone());
+            if let Some(event_id) = item.as_event().and_then(|event| event.event_id()) {
+                event_ids.push(event_id.to_owned());
+            }
+        }
+        event_ids.sort_unstable();
+        event_ids.dedup();
+
+        if event_ids != self.reported {
+            warn!(
+                "The timeline of {room_id} holds events twice, hiding the older copies: \
+                 {event_ids:?}",
+            );
+            self.reported = event_ids;
+        }
+
+        unique_ids
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use ruma::{EventId, event_id};
+
+    use super::superseded_positions;
+
+    fn remote(event_id: &EventId) -> (Option<&EventId>, bool) {
+        (Some(event_id), true)
+    }
+
+    fn echo(event_id: &EventId) -> (Option<&EventId>, bool) {
+        (Some(event_id), false)
+    }
+
+    const VIRTUAL: (Option<&EventId>, bool) = (None, false);
+
+    #[test]
+    fn a_sound_timeline_hides_nothing() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+        let c = event_id!("$c");
+
+        assert!(superseded_positions([]).is_empty());
+        assert!(
+            superseded_positions([VIRTUAL, remote(a), remote(b), VIRTUAL, remote(c)]).is_empty()
+        );
+    }
+
+    #[test]
+    fn the_older_copy_of_an_event_is_hidden() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+
+        // What the builder's race left: the event read from the cache, and
+        // the same event replayed after it.
+        assert_eq!(superseded_positions([remote(a), remote(b), remote(a)]), [0]);
+        // Three copies leave the last one.
+        assert_eq!(
+            superseded_positions([remote(a), remote(a), remote(b), remote(a)]),
+            [0, 1]
+        );
+        // Two events twice each.
+        assert_eq!(
+            superseded_positions([remote(a), remote(b), remote(a), remote(b)]),
+            [0, 1]
+        );
+    }
+
+    #[test]
+    fn items_without_an_event_id_are_never_hidden() {
+        let a = event_id!("$a");
+
+        // Dividers, the read marker and echoes the server has not answered
+        // have no event ID, however many of them there are.
+        assert!(
+            superseded_positions([VIRTUAL, VIRTUAL, (None, false), remote(a), (None, false)])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_sent_echo_alone_stays() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+
+        // An echo the server answered has its event ID until the event
+        // itself arrives and replaces it; it is the only copy until then.
+        assert!(superseded_positions([remote(a), echo(b)]).is_empty());
+    }
+
+    #[test]
+    fn the_event_wins_over_its_echo_wherever_each_is() {
+        let a = event_id!("$a");
+        let b = event_id!("$b");
+
+        // Echoes sit at the end of a timeline, so the echo is the later of
+        // the two; it is still the one to go.
+        assert_eq!(superseded_positions([remote(a), remote(b), echo(a)]), [2]);
+        assert_eq!(superseded_positions([echo(a), remote(b), remote(a)]), [0]);
+        // Two echoes of one event: the later stays.
+        assert_eq!(superseded_positions([echo(a), echo(a)]), [0]);
+        // An echo between two copies of the event.
+        assert_eq!(
+            superseded_positions([remote(a), echo(a), remote(a)]),
+            [0, 1]
+        );
+    }
 }
 
 #[cfg(test)]

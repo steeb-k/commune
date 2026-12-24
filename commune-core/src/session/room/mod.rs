@@ -30,6 +30,7 @@ mod server_acl;
 mod spaces;
 
 pub use self::spaces::{add_room_to_space, parent_spaces, remove_room_from_space};
+mod thread_counts;
 mod thread_list;
 mod timeline;
 mod upgrade;
@@ -100,10 +101,11 @@ pub use self::{
     },
     search::{RoomSearch, SearchError, SearchResult},
     server_acl::{AclProblem, ServerAclError, acls_are_equal, check_acl, unrestricted_acl},
+    thread_counts::{ThreadCountMap, ThreadCounts},
     thread_list::{ContentPreview, ThreadList, ThreadListError},
     timeline::{
-        MAX_BATCH_SIZE, MediaMeasure, ReceiptPosition, Timeline, TimelineError, TimelineFocusKind,
-        caption_content, check_upload_size,
+        DuplicateGuard, MAX_BATCH_SIZE, MediaMeasure, ReceiptPosition, Timeline, TimelineError,
+        TimelineFocusKind, caption_content, check_upload_size, superseded_positions,
     },
     upgrade::{UpgradeInfo, cmp_room_versions},
 };
@@ -425,6 +427,8 @@ struct RoomInner {
     room_info_handle: Mutex<Option<AbortHandle>>,
     /// The live timeline of this room.
     live_timeline: std::sync::OnceLock<Timeline>,
+    /// How many replies the homeserver counts in each thread.
+    thread_counts: ThreadCounts,
     /// The member list of this room, built on first use.
     member_list: std::sync::OnceLock<MemberList>,
     /// The users currently typing in this room, our own user excluded.
@@ -462,6 +466,7 @@ impl Room {
             aliases: RoomAliases::new(matrix_room.clone()),
             join_rule: JoinRule::new(matrix_room.clone(), session.downgrade()),
             permissions: Permissions::new(matrix_room.clone()),
+            thread_counts: ThreadCounts::new(matrix_room.clone()),
             matrix_room,
             session: session.downgrade(),
             name: SharedObservable::new(None),
@@ -1008,6 +1013,16 @@ impl Room {
         );
         timeline.watch_category(self.category(), self.subscribe_category());
         timeline
+    }
+
+    /// How many replies the homeserver counts in each thread of this room,
+    /// for the summary under a thread's root.
+    ///
+    /// Empty until [`ThreadCounts::keep_fresh()`] is called, which whoever
+    /// shows the room does when it is opened.
+    #[must_use]
+    pub fn thread_counts(&self) -> &ThreadCounts {
+        &self.inner.thread_counts
     }
 
     /// The list of threads of this room.

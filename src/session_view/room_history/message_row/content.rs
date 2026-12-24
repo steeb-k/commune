@@ -677,6 +677,9 @@ fn could_not_decrypt_message(encrypted_message: &EncryptedMessage) -> String {
             "The sender did not share the key with this device, because it is not verified.",
         ),
         UtdCause::WithheldBySender => gettext("The sender did not share the key with this device."),
+        UtdCause::Malformed => gettext(
+            "This message cannot be decrypted, what was sent is not a valid encrypted message.",
+        ),
         UtdCause::Unknown => gettext(
             "Could not decrypt this message, decryption will be retried once the keys are available.",
         ),

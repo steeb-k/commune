@@ -106,6 +106,43 @@ internal open class ForeignBytes : Structure() {
 
     class ByValue : ForeignBytes(), Structure.ByValue
 }
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Only `lower` is valid — zero-copy byte buffers only flow foreign -> Rust,
+// and only in argument position. `lift`, `read`, `write`, and
+// `allocationSize` have no sound implementation here and all panic at
+// runtime. The `FfiConverter` interface is implemented so that the
+// compiler enforces the full method set (rather than relying on eyeball).
+//
+// The provided `ByteBuffer` MUST be direct — only direct buffers have a
+// stable native address that JNA can expose via `getDirectBufferPointer`.
+// The returned `ForeignBytes.ByValue` is only valid for the duration of
+// the FFI call; the Rust side treats it as a borrow.
+internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, ForeignBytes.ByValue> {
+    override fun lower(value: java.nio.ByteBuffer): ForeignBytes.ByValue {
+        require(value.isDirect) { "UniFFI zero-copy &[u8] requires a direct ByteBuffer. Use ByteBuffer.allocateDirect()." }
+        val remaining = value.remaining()
+        val fb = ForeignBytes.ByValue()
+        fb.len = remaining
+        // Zero-length direct buffers: skip getDirectBufferPointer (platform-variable behavior)
+        // and pass null. The Rust side treats (null, 0) as &[].
+        fb.data = if (remaining == 0) null else com.sun.jna.Native.getDirectBufferPointer(value)
+        return fb
+    }
+
+    override fun lift(value: ForeignBytes.ByValue): java.nio.ByteBuffer =
+        error("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+
+    override fun read(buf: java.nio.ByteBuffer): java.nio.ByteBuffer =
+        error("ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+
+    override fun write(value: java.nio.ByteBuffer, buf: java.nio.ByteBuffer): Unit =
+        error("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+
+    override fun allocationSize(value: java.nio.ByteBuffer): ULong =
+        error("ByRef bytes have no RustBuffer allocation size: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+}
 /**
  * The FfiConverter interface handles converter types to and from the FFI
  *
@@ -917,516 +954,518 @@ internal object IntegrityCheckingUniffiLib {
         uniffiCheckContractApiVersion(this)
         uniffiCheckApiChecksums(this)
     }
-    external fun uniffi_commune_core_checksum_func_core_version(
-): Short
-external fun uniffi_commune_core_checksum_func_app_build_number(
-): Short
-external fun uniffi_commune_core_checksum_func_app_version(
-): Short
-external fun uniffi_commune_core_checksum_func_check_for_update(
-): Short
-external fun uniffi_commune_core_checksum_func_decode_blurhash(
-): Short
-external fun uniffi_commune_core_checksum_func_download_update(
-): Short
-external fun uniffi_commune_core_checksum_func_gif_search_available(
-): Short
-external fun uniffi_commune_core_checksum_func_init_core(
-): Short
-external fun uniffi_commune_core_checksum_func_parse_matrix_link(
-): Short
-external fun uniffi_commune_core_checksum_func_poll_selections_after_press(
-): Short
-external fun uniffi_commune_core_checksum_func_set_saved_file_time(
-): Short
-external fun uniffi_commune_core_checksum_func_set_update_channel(
-): Short
-external fun uniffi_commune_core_checksum_func_set_update_check_automatically(
-): Short
-external fun uniffi_commune_core_checksum_func_set_update_feed(
-): Short
-external fun uniffi_commune_core_checksum_func_set_update_skipped_version(
-): Short
-external fun uniffi_commune_core_checksum_func_update_settings(
-): Short
-external fun uniffi_commune_core_checksum_method_accountroomslistener_on_update(
-): Short
-external fun uniffi_commune_core_checksum_method_accountroomslistener_on_gone(
-): Short
-external fun uniffi_commune_core_checksum_method_accountroomslistener_on_notification(
-): Short
-external fun uniffi_commune_core_checksum_method_calllistener_on_incoming(
-): Short
-external fun uniffi_commune_core_checksum_method_calllistener_on_answer(
-): Short
-external fun uniffi_commune_core_checksum_method_calllistener_on_candidates(
-): Short
-external fun uniffi_commune_core_checksum_method_calllistener_on_negotiate(
-): Short
-external fun uniffi_commune_core_checksum_method_calllistener_on_ended(
-): Short
-external fun uniffi_commune_core_checksum_method_connectionlistener_on_connection_state(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_accept_verification(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_account_profile(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_add_notification_keyword(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_add_pack_image(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_add_pending_email(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_add_room_to_space(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_answer_call(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_ban_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_bootstrap_cross_signing(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_cancel_verification(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_change_password(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_change_room_category(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_clear_focused_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_clear_thread_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_clear_typing_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_confirm_verification(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_connection_state(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_create_direct_chat(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_create_image_pack(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_create_poll(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_create_room(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_create_thread_poll(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_deactivate_account(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_delete_image_pack(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_delete_third_party_id(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_discard_local_echo(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_discover_login(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_edit_message(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_emoticon_packs(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_enable_recovery(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_enable_room_encryption(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_end_poll(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_event_permalink(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_event_source(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_event_thread_root(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_explore_rooms(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_export_room_keys(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media_streamed(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media_streamed(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_finish_oauth_login(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_finish_sso_login(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_forward_event(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_avatar(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_avatar_as(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_history_media(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_history_media_preview(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_history_media_thumbnail(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_mxc_media(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_room_avatar(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media_preview(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media_thumbnail(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_hangup_call(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_has_ready_session(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_has_sessions(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_ignore_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_ignored_users(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_import_room_keys(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_invite_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_join_room(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_kick_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_list_devices(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_load_draft(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_login_with_password(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_logout(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read_as(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_mark_room_unread(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_mark_thread_read(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_mark_thread_read_as(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_member_actions(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_message_permissions(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_mutual_rooms(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_my_image_packs(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_notification_keywords(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_oauth_login_url(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_open_focused_timeline(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_paginate_backwards(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_paginate_focused_backwards(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_paginate_focused_forwards(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_parent_spaces(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_peek_room(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_pin_event(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_place_call(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_poll_voters(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_quick_reactions(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_recheck_connectivity(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_recover(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_recovery_state(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_redact_event(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_redact_event_because(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_register_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_reindex_room_search(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_reject_call(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_remove_notification_keyword(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_remove_pack_image(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_remove_push_gateway(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_remove_push_gateway_as(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_remove_room_avatar(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_remove_room_from_space(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_remove_session(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_rename_device(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_rename_image_pack(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_report_event(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_report_room(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_report_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_request_email_validation(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_request_password_reset(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_request_user_verification(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_request_verification(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_reset_cross_signing(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_reset_password(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_restore_sessions(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_retry_connection(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_retry_sends(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_addresses(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_history_visibility(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_invite(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_join_rule(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_media_history(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_media_index(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_media_since(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_member(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_member_as(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_members(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_notification_mode(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_permalink(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_permissions_matrix(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_server_acl(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_room_upgrade_info(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_rooms(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_rooms_refusing_messages(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_save_draft(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_scan_qr(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_search_gifs(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_search_room(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_search_users(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_security_state(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_attachment(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_attachment_captioned(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_call_candidates(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_call_negotiate(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_call_stream_metadata(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_gif(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_location(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_message(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_message_as(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_reply(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_sticker(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_thread_attachment(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_thread_gif(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_thread_location(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_thread_message(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_thread_sticker(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_thread_voice_message(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_typing(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_voice_message(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_send_voice_message_with_waveform(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_session_display_name(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_session_settings(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_session_user_id(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_sessions(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_account_avatar(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_account_rooms_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_active_session(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_call_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_connection_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_display_name(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_member_list_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_member_power_level(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_notifications_enabled(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_pack_enabled(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_pinned_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_public_read_receipts_enabled(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_push_gateway(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_address(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_avatar(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_details(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_history_visibility(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_join_rule(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_list_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_notification_mode(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_permissions_matrix(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_room_server_acl(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_share_presence(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_thread_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_timeline_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_typing_enabled(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_typing_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_url_previews_enabled(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_set_verification_listener(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_sign_out_device(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_space_children(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_sso_login_url(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_sticker_packs(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_third_party_ids(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_toggle_reaction(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_toggle_thread_reaction(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_turn_servers(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_unban_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_unignore_user(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_unpin_event(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_upgrade_room(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_url_preview(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_user_presence(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_verification_qr_code(
-): Short
-external fun uniffi_commune_core_checksum_method_coreapp_vote_poll(
-): Short
-external fun uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress(
-): Short
-external fun uniffi_commune_core_checksum_method_memberlistlistener_on_update(
-): Short
-external fun uniffi_commune_core_checksum_method_roomlistlistener_on_update(
-): Short
-external fun uniffi_commune_core_checksum_method_timelinelistener_on_update(
-): Short
-external fun uniffi_commune_core_checksum_method_typinglistener_on_update(
-): Short
-external fun uniffi_commune_core_checksum_method_updateprogresslistener_progress(
-): Short
-external fun uniffi_commune_core_checksum_method_verificationlistener_on_request(
-): Short
-external fun uniffi_commune_core_checksum_method_verificationlistener_on_emojis(
-): Short
-external fun uniffi_commune_core_checksum_method_verificationlistener_on_done(
-): Short
-external fun uniffi_commune_core_checksum_method_verificationlistener_on_cancelled(
-): Short
-external fun uniffi_commune_core_checksum_constructor_coreapp_new(
-): Short
-external fun ffi_commune_core_uniffi_contract_version(
-): Int
 
-    
+    internal fun ensureInitialized() = Unit
+    external fun uniffi_commune_core_checksum_func_core_version(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_app_build_number(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_app_version(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_check_for_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_decode_blurhash(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_download_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_gif_search_available(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_init_core(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_parse_matrix_link(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_poll_selections_after_press(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_set_saved_file_time(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_set_update_channel(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_set_update_check_automatically(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_set_update_feed(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_set_update_skipped_version(
+    ): Int
+    external fun uniffi_commune_core_checksum_func_update_settings(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_accountroomslistener_on_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_accountroomslistener_on_gone(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_accountroomslistener_on_notification(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_calllistener_on_incoming(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_calllistener_on_answer(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_calllistener_on_candidates(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_calllistener_on_negotiate(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_calllistener_on_ended(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_connectionlistener_on_connection_state(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_accept_verification(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_account_profile(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_add_notification_keyword(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_add_pack_image(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_add_pending_email(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_add_room_to_space(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_answer_call(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_ban_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_bootstrap_cross_signing(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_cancel_verification(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_change_password(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_change_room_category(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_focused_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_thread_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_typing_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_confirm_verification(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_connection_state(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_create_direct_chat(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_create_image_pack(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_create_poll(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_create_room(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_create_thread_poll(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_deactivate_account(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_delete_image_pack(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_delete_third_party_id(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_discard_local_echo(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_discover_login(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_edit_message(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_emoticon_packs(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_enable_recovery(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_enable_room_encryption(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_end_poll(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_event_permalink(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_event_source(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_event_thread_root(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_explore_rooms(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_export_room_keys(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_fetch_history_media_streamed(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media_streamed(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_finish_oauth_login(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_finish_sso_login(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_forward_event(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_avatar(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_avatar_as(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_history_media(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_history_media_preview(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_history_media_thumbnail(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_mxc_media(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_room_avatar(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media_preview(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_get_timeline_media_thumbnail(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_hangup_call(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_has_ready_session(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_has_sessions(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_ignore_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_ignored_users(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_import_room_keys(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_invite_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_join_room(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_kick_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_list_devices(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_load_draft(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_login_with_password(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_logout(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_mark_room_read_as(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_mark_room_unread(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_mark_thread_read(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_mark_thread_read_as(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_member_actions(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_message_permissions(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_mutual_rooms(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_my_image_packs(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_notification_keywords(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_oauth_login_url(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_open_focused_timeline(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_paginate_backwards(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_paginate_focused_backwards(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_paginate_focused_forwards(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_parent_spaces(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_peek_room(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_pin_event(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_place_call(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_poll_voters(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_quick_reactions(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_recheck_connectivity(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_recover(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_recovery_state(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_redact_event(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_redact_event_because(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_register_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_reindex_room_search(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_reject_call(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_remove_notification_keyword(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_remove_pack_image(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_remove_push_gateway(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_remove_push_gateway_as(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_remove_room_avatar(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_remove_room_from_space(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_remove_session(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_rename_device(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_rename_image_pack(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_report_event(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_report_room(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_report_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_request_email_validation(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_request_password_reset(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_request_user_verification(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_request_verification(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_reset_cross_signing(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_reset_password(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_restore_sessions(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_retry_connection(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_retry_sends(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_addresses(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_history_visibility(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_invite(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_join_rule(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_media_history(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_media_index(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_media_since(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_member(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_member_as(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_members(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_notification_mode(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_permalink(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_permissions_matrix(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_server_acl(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_room_upgrade_info(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_rooms(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_rooms_refusing_messages(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_save_draft(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_scan_qr(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_search_gifs(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_search_room(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_search_users(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_security_state(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_attachment(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_attachment_captioned(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_call_candidates(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_call_negotiate(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_call_stream_metadata(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_gif(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_location(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_message(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_message_as(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_reply(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_sticker(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_thread_attachment(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_thread_gif(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_thread_location(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_thread_message(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_thread_sticker(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_thread_voice_message(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_typing(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_voice_message(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_voice_message_with_waveform(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_session_display_name(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_session_settings(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_session_user_id(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_sessions(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_account_avatar(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_account_rooms_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_active_session(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_call_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_connection_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_display_name(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_member_list_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_member_power_level(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_notifications_enabled(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_pack_enabled(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_pinned_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_public_read_receipts_enabled(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_push_gateway(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_address(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_avatar(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_details(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_history_visibility(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_join_rule(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_list_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_notification_mode(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_permissions_matrix(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_room_server_acl(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_share_presence(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_thread_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_timeline_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_typing_enabled(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_typing_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_url_previews_enabled(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_verification_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_sign_out_device(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_space_children(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_sso_login_url(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_sticker_packs(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_third_party_ids(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_toggle_reaction(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_toggle_thread_reaction(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_turn_servers(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_unban_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_unignore_user(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_unpin_event(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_upgrade_room(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_url_preview(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_user_presence(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_verification_qr_code(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_vote_poll(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_memberlistlistener_on_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_roomlistlistener_on_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_timelinelistener_on_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_typinglistener_on_update(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_updateprogresslistener_progress(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_verificationlistener_on_request(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_verificationlistener_on_emojis(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_verificationlistener_on_done(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_verificationlistener_on_cancelled(
+    ): Int
+    external fun uniffi_commune_core_checksum_constructor_coreapp_new(
+    ): Int
+    external fun ffi_commune_core_uniffi_contract_version(
+    ): Int
+
+        
 }
 
 internal object UniffiLib {
@@ -1451,682 +1490,684 @@ internal object UniffiLib {
         uniffiCallbackInterfaceVerificationListener.register(this)
         
     }
-    external fun uniffi_commune_core_fn_clone_accountroomslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_accountroomslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_accountroomslistener(`vtable`: UniffiVTableCallbackInterfaceAccountRoomsListener,
-): Unit
-external fun uniffi_commune_core_fn_method_accountroomslistener_on_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`notificationsEnabled`: Byte,`rooms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_accountroomslistener_on_gone(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_accountroomslistener_on_notification(`ptr`: Long,`notification`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_calllistener(`vtable`: UniffiVTableCallbackInterfaceCallListener,
-): Unit
-external fun uniffi_commune_core_fn_method_calllistener_on_incoming(`ptr`: Long,`callId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`caller`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_calllistener_on_answer(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_calllistener_on_candidates(`ptr`: Long,`callId`: RustBuffer.ByValue,`candidates`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_calllistener_on_negotiate(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,`sessionType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_calllistener_on_ended(`ptr`: Long,`callId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_connectionlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_connectionlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_connectionlistener(`vtable`: UniffiVTableCallbackInterfaceConnectionListener,
-): Unit
-external fun uniffi_commune_core_fn_method_connectionlistener_on_connection_state(`ptr`: Long,`state`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_coreapp(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_coreapp(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_constructor_coreapp_new(uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_accept_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_account_profile(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_add_notification_keyword(`ptr`: Long,`keyword`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_add_pack_image(`ptr`: Long,`stateKey`: RustBuffer.ByValue,`shortcode`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_add_pending_email(`ptr`: Long,`pending`: RustBuffer.ByValue,`currentPassword`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_add_room_to_space(`ptr`: Long,`roomId`: RustBuffer.ByValue,`spaceId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_answer_call(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_ban_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_bootstrap_cross_signing(`ptr`: Long,`password`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_cancel_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_change_password(`ptr`: Long,`newPassword`: RustBuffer.ByValue,`currentPassword`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_change_room_category(`ptr`: Long,`roomId`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_clear_focused_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_clear_member_list_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_clear_pinned_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_clear_thread_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_clear_timeline_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_clear_typing_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_confirm_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_connection_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_create_direct_chat(`ptr`: Long,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_create_image_pack(`ptr`: Long,`name`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_create_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`question`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,`isDisclosed`: Byte,`maxSelections`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_create_room(`ptr`: Long,`name`: RustBuffer.ByValue,`topic`: RustBuffer.ByValue,`public`: Byte,`encrypted`: Byte,`alias`: RustBuffer.ByValue,`isSpace`: Byte,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_create_thread_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`question`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,`isDisclosed`: Byte,`maxSelections`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_deactivate_account(`ptr`: Long,`currentPassword`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_delete_image_pack(`ptr`: Long,`stateKey`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_delete_third_party_id(`ptr`: Long,`address`: RustBuffer.ByValue,`isEmail`: Byte,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_discard_local_echo(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_discover_login(`ptr`: Long,`homeserver`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_edit_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`newBody`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_emoticon_packs(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_enable_recovery(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_enable_room_encryption(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_end_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_event_permalink(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_event_source(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_event_thread_root(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_explore_rooms(`ptr`: Long,`search`: RustBuffer.ByValue,`since`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_export_room_keys(`ptr`: Long,`path`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_gif_preview(`ptr`: Long,`url`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_for_save(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_streamed(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_timeline_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_fetch_timeline_media_streamed(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_finish_oauth_login(`ptr`: Long,`redirectQuery`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_finish_sso_login(`ptr`: Long,`loginToken`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_forward_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`targetRoomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_avatar(`ptr`: Long,`mxcUri`: RustBuffer.ByValue,`size`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_avatar_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`mxcUri`: RustBuffer.ByValue,`size`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_history_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_history_media_preview(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`size`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_history_media_thumbnail(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`size`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_mxc_media(`ptr`: Long,`mxc`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,`size`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media_preview(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`size`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media_thumbnail(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`size`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_hangup_call(`ptr`: Long,`callId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_has_ready_session(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Byte
-external fun uniffi_commune_core_fn_method_coreapp_has_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Byte
-external fun uniffi_commune_core_fn_method_coreapp_ignore_user(`ptr`: Long,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_ignored_users(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_import_room_keys(`ptr`: Long,`path`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_invite_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_join_room(`ptr`: Long,`roomIdOrAlias`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_kick_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_list_devices(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_load_draft(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_login_with_password(`ptr`: Long,`homeserver`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_logout(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_mark_room_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_mark_room_read_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_mark_room_unread(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_mark_thread_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_mark_thread_read_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_member_actions(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_message_permissions(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_mutual_rooms(`ptr`: Long,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_my_image_packs(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_notification_keywords(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_oauth_login_url(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_open_focused_timeline(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`listener`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_paginate_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_paginate_focused_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_paginate_focused_forwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_paginate_thread_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_parent_spaces(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_peek_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_pin_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_place_call(`ptr`: Long,`roomId`: RustBuffer.ByValue,`invitee`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_poll_voters(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_quick_reactions(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_recheck_connectivity(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_recover(`ptr`: Long,`recoveryKey`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_recovery_state(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_redact_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_redact_event_because(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_register_user(`ptr`: Long,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_reindex_room_search(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_reject_call(`ptr`: Long,`callId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_remove_notification_keyword(`ptr`: Long,`keyword`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_remove_pack_image(`ptr`: Long,`stateKey`: RustBuffer.ByValue,`shortcode`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_remove_push_gateway(`ptr`: Long,`pushkey`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_remove_push_gateway_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_remove_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_remove_room_from_space(`ptr`: Long,`roomId`: RustBuffer.ByValue,`spaceId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_remove_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_rename_device(`ptr`: Long,`deviceId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_rename_image_pack(`ptr`: Long,`stateKey`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_report_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_report_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_report_user(`ptr`: Long,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_request_email_validation(`ptr`: Long,`address`: RustBuffer.ByValue,`previous`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_request_password_reset(`ptr`: Long,`email`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_request_user_verification(`ptr`: Long,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_request_verification(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_reset_cross_signing(`ptr`: Long,`password`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_reset_password(`ptr`: Long,`newPassword`: RustBuffer.ByValue,`handle`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_restore_sessions(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_retry_connection(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_retry_sends(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_addresses(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_history_visibility(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_invite(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_join_rule(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_media_history(`ptr`: Long,`roomId`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_media_index(`ptr`: Long,`roomId`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,`limit`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_media_since(`ptr`: Long,`roomId`: RustBuffer.ByValue,`since`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_member(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_member_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`memberId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_members(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_notification_mode(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_permalink(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_permissions_matrix(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_server_acl(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_room_upgrade_info(`ptr`: Long,`roomId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_rooms(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_rooms_refusing_messages(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_save_draft(`ptr`: Long,`roomId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_scan_qr(`ptr`: Long,`flowId`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_search_gifs(`ptr`: Long,`query`: RustBuffer.ByValue,`page`: Int,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_search_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,`searchTerm`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_search_users(`ptr`: Long,`searchTerm`: RustBuffer.ByValue,`limit`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_security_state(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_attachment(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_attachment_captioned(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_call_candidates(`ptr`: Long,`callId`: RustBuffer.ByValue,`candidates`: RustBuffer.ByValue,`endOfCandidates`: Byte,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_call_negotiate(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,`sessionType`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_call_stream_metadata(`ptr`: Long,`callId`: RustBuffer.ByValue,`streamId`: RustBuffer.ByValue,`audioMuted`: Byte,`videoMuted`: Byte,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_gif(`ptr`: Long,`roomId`: RustBuffer.ByValue,`gif`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_location(`ptr`: Long,`roomId`: RustBuffer.ByValue,`geoUri`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_message_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_reply(`ptr`: Long,`roomId`: RustBuffer.ByValue,`inReplyTo`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_thread_attachment(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_thread_gif(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`gif`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_thread_location(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`geoUri`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_thread_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_thread_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_thread_voice_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`durationMs`: Long,`waveform`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_typing(`ptr`: Long,`roomId`: RustBuffer.ByValue,`isTyping`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_send_voice_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`durationMs`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_send_voice_message_with_waveform(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`durationMs`: Long,`waveform`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_session_display_name(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_session_settings(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_session_user_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_set_account_avatar(`ptr`: Long,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_account_rooms_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_active_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_call_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_connection_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_display_name(`ptr`: Long,`name`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_member_list_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_member_power_level(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`level`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_notifications_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_pack_enabled(`ptr`: Long,`roomId`: RustBuffer.ByValue,`stateKey`: RustBuffer.ByValue,`enabled`: Byte,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_pinned_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_public_read_receipts_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_push_gateway(`ptr`: Long,`gatewayUrl`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_push_gateway_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`gatewayUrl`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_address(`ptr`: Long,`roomId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`width`: RustBuffer.ByValue,`height`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_details(`ptr`: Long,`roomId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`topic`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_history_visibility(`ptr`: Long,`roomId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_join_rule(`ptr`: Long,`roomId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`allowSpaceId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_list_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_room_notification_mode(`ptr`: Long,`roomId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_permissions_matrix(`ptr`: Long,`roomId`: RustBuffer.ByValue,`matrix`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_room_server_acl(`ptr`: Long,`roomId`: RustBuffer.ByValue,`allow`: RustBuffer.ByValue,`deny`: RustBuffer.ByValue,`allowIpLiterals`: Byte,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_share_presence(`ptr`: Long,`share`: Byte,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_set_thread_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_timeline_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_typing_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_typing_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_url_previews_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_set_verification_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_coreapp_sign_out_device(`ptr`: Long,`deviceId`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_space_children(`ptr`: Long,`spaceId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_sso_login_url(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_sticker_packs(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_third_party_ids(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_toggle_reaction(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_toggle_thread_reaction(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_turn_servers(`ptr`: Long,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_unban_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_unignore_user(`ptr`: Long,`userId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_unpin_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_upgrade_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,`newVersion`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_url_preview(`ptr`: Long,`url`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_method_coreapp_user_presence(`ptr`: Long,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_verification_qr_code(`ptr`: Long,`flowId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_method_coreapp_vote_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`selections`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_clone_mediaprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_mediaprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_mediaprogresslistener(`vtable`: UniffiVTableCallbackInterfaceMediaProgressListener,
-): Unit
-external fun uniffi_commune_core_fn_method_mediaprogresslistener_on_progress(`ptr`: Long,`received`: Long,`total`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_memberlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_memberlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_memberlistlistener(`vtable`: UniffiVTableCallbackInterfaceMemberListListener,
-): Unit
-external fun uniffi_commune_core_fn_method_memberlistlistener_on_update(`ptr`: Long,`members`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_roomlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_roomlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_roomlistlistener(`vtable`: UniffiVTableCallbackInterfaceRoomListListener,
-): Unit
-external fun uniffi_commune_core_fn_method_roomlistlistener_on_update(`ptr`: Long,`rooms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_timelinelistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_timelinelistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_timelinelistener(`vtable`: UniffiVTableCallbackInterfaceTimelineListener,
-): Unit
-external fun uniffi_commune_core_fn_method_timelinelistener_on_update(`ptr`: Long,`items`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_typinglistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_typinglistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_typinglistener(`vtable`: UniffiVTableCallbackInterfaceTypingListener,
-): Unit
-external fun uniffi_commune_core_fn_method_typinglistener_on_update(`ptr`: Long,`userIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_updateprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_updateprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_updateprogresslistener(`vtable`: UniffiVTableCallbackInterfaceUpdateProgressListener,
-): Unit
-external fun uniffi_commune_core_fn_method_updateprogresslistener_progress(`ptr`: Long,`downloaded`: Long,`total`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_clone_verificationlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_free_verificationlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_init_callback_vtable_verificationlistener(`vtable`: UniffiVTableCallbackInterfaceVerificationListener,
-): Unit
-external fun uniffi_commune_core_fn_method_verificationlistener_on_request(`ptr`: Long,`flowId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_verificationlistener_on_emojis(`ptr`: Long,`flowId`: RustBuffer.ByValue,`emojis`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_verificationlistener_on_done(`ptr`: Long,`flowId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_method_verificationlistener_on_cancelled(`ptr`: Long,`flowId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_func_app_build_number(uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun uniffi_commune_core_fn_func_app_version(uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_func_check_for_update(
-): Long
-external fun uniffi_commune_core_fn_func_decode_blurhash(`blurhash`: RustBuffer.ByValue,`width`: Int,`height`: Int,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_func_download_update(`asset`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
-): Long
-external fun uniffi_commune_core_fn_func_gif_search_available(uniffi_out_err: UniffiRustCallStatus, 
-): Byte
-external fun uniffi_commune_core_fn_func_init_core(`ffiConfig`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_func_parse_matrix_link(`uri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_func_poll_selections_after_press(`poll`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,`answerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_commune_core_fn_func_set_saved_file_time(`fd`: Int,`timestampMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Byte
-external fun uniffi_commune_core_fn_func_set_update_channel(`channel`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_func_set_update_check_automatically(`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_func_set_update_feed(`base`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_func_set_update_skipped_version(`version`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun uniffi_commune_core_fn_func_update_settings(uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun ffi_commune_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun ffi_commune_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun ffi_commune_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
-external fun ffi_commune_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun ffi_commune_core_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_u8(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_u8(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Byte
-external fun ffi_commune_core_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_i8(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_i8(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Byte
-external fun ffi_commune_core_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_u16(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_u16(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Short
-external fun ffi_commune_core_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_i16(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_i16(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Short
-external fun ffi_commune_core_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_u32(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_u32(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Int
-external fun ffi_commune_core_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_i32(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_i32(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Int
-external fun ffi_commune_core_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_u64(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_u64(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun ffi_commune_core_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_i64(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_i64(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Long
-external fun ffi_commune_core_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_f32(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_f32(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Float
-external fun ffi_commune_core_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_f64(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_f64(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Double
-external fun ffi_commune_core_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_rust_buffer(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_rust_buffer(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun ffi_commune_core_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_cancel_void(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_free_void(`handle`: Long,
-): Unit
-external fun ffi_commune_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
-): Unit
 
-    
+    internal fun ensureInitialized() = Unit
+    external fun uniffi_commune_core_fn_clone_accountroomslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_accountroomslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_accountroomslistener(`vtable`: UniffiVTableCallbackInterfaceAccountRoomsListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_accountroomslistener_on_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`notificationsEnabled`: Byte,`rooms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_accountroomslistener_on_gone(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_accountroomslistener_on_notification(`ptr`: Long,`notification`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_calllistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_calllistener(`vtable`: UniffiVTableCallbackInterfaceCallListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_calllistener_on_incoming(`ptr`: Long,`callId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`caller`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_calllistener_on_answer(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_calllistener_on_candidates(`ptr`: Long,`callId`: RustBuffer.ByValue,`candidates`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_calllistener_on_negotiate(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,`sessionType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_calllistener_on_ended(`ptr`: Long,`callId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_connectionlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_connectionlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_connectionlistener(`vtable`: UniffiVTableCallbackInterfaceConnectionListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_connectionlistener_on_connection_state(`ptr`: Long,`state`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_coreapp(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_coreapp(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_constructor_coreapp_new(uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_accept_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_account_profile(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_add_notification_keyword(`ptr`: Long,`keyword`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_add_pack_image(`ptr`: Long,`stateKey`: RustBuffer.ByValue,`shortcode`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_add_pending_email(`ptr`: Long,`pending`: RustBuffer.ByValue,`currentPassword`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_add_room_to_space(`ptr`: Long,`roomId`: RustBuffer.ByValue,`spaceId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_answer_call(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_ban_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_bootstrap_cross_signing(`ptr`: Long,`password`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_cancel_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_change_password(`ptr`: Long,`newPassword`: RustBuffer.ByValue,`currentPassword`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_change_room_category(`ptr`: Long,`roomId`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_clear_focused_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_clear_member_list_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_clear_pinned_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_clear_thread_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_clear_timeline_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_clear_typing_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_confirm_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_connection_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_create_direct_chat(`ptr`: Long,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_create_image_pack(`ptr`: Long,`name`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_create_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`question`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,`isDisclosed`: Byte,`maxSelections`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_create_room(`ptr`: Long,`name`: RustBuffer.ByValue,`topic`: RustBuffer.ByValue,`public`: Byte,`encrypted`: Byte,`alias`: RustBuffer.ByValue,`isSpace`: Byte,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_create_thread_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`question`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,`isDisclosed`: Byte,`maxSelections`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_deactivate_account(`ptr`: Long,`currentPassword`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_delete_image_pack(`ptr`: Long,`stateKey`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_delete_third_party_id(`ptr`: Long,`address`: RustBuffer.ByValue,`isEmail`: Byte,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_discard_local_echo(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_discover_login(`ptr`: Long,`homeserver`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_edit_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`newBody`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_emoticon_packs(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_enable_recovery(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_enable_room_encryption(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_end_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_event_permalink(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_event_source(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_event_thread_root(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_explore_rooms(`ptr`: Long,`search`: RustBuffer.ByValue,`since`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_export_room_keys(`ptr`: Long,`path`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_fetch_gif_preview(`ptr`: Long,`url`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_for_save(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_fetch_history_media_streamed(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_fetch_timeline_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_fetch_timeline_media_streamed(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_finish_oauth_login(`ptr`: Long,`redirectQuery`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_finish_sso_login(`ptr`: Long,`loginToken`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_forward_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`targetRoomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_avatar(`ptr`: Long,`mxcUri`: RustBuffer.ByValue,`size`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_avatar_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`mxcUri`: RustBuffer.ByValue,`size`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_history_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_history_media_preview(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`size`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_history_media_thumbnail(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`size`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_mxc_media(`ptr`: Long,`mxc`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,`size`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media_preview(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`size`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_get_timeline_media_thumbnail(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,`size`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_hangup_call(`ptr`: Long,`callId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_has_ready_session(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_commune_core_fn_method_coreapp_has_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_commune_core_fn_method_coreapp_ignore_user(`ptr`: Long,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_ignored_users(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_import_room_keys(`ptr`: Long,`path`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_invite_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_join_room(`ptr`: Long,`roomIdOrAlias`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_kick_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_list_devices(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_load_draft(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_login_with_password(`ptr`: Long,`homeserver`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_logout(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_mark_room_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_mark_room_read_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_mark_room_unread(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_mark_thread_read(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_mark_thread_read_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_member_actions(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_message_permissions(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_mutual_rooms(`ptr`: Long,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_my_image_packs(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_notification_keywords(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_oauth_login_url(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_open_focused_timeline(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`listener`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_paginate_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_paginate_focused_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_paginate_focused_forwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_paginate_thread_backwards(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_parent_spaces(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_peek_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_pin_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_place_call(`ptr`: Long,`roomId`: RustBuffer.ByValue,`invitee`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_poll_voters(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_quick_reactions(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_recheck_connectivity(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_recover(`ptr`: Long,`recoveryKey`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_recovery_state(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_redact_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_redact_event_because(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_register_user(`ptr`: Long,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_reindex_room_search(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_reject_call(`ptr`: Long,`callId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_remove_notification_keyword(`ptr`: Long,`keyword`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_remove_pack_image(`ptr`: Long,`stateKey`: RustBuffer.ByValue,`shortcode`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_remove_push_gateway(`ptr`: Long,`pushkey`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_remove_push_gateway_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_remove_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_remove_room_from_space(`ptr`: Long,`roomId`: RustBuffer.ByValue,`spaceId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_remove_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_rename_device(`ptr`: Long,`deviceId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_rename_image_pack(`ptr`: Long,`stateKey`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_report_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_report_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_report_user(`ptr`: Long,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_request_email_validation(`ptr`: Long,`address`: RustBuffer.ByValue,`previous`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_request_password_reset(`ptr`: Long,`email`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_request_user_verification(`ptr`: Long,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_request_verification(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_reset_cross_signing(`ptr`: Long,`password`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_reset_password(`ptr`: Long,`newPassword`: RustBuffer.ByValue,`handle`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_restore_sessions(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_retry_connection(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_retry_sends(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_addresses(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_history_visibility(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_invite(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_join_rule(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_media_history(`ptr`: Long,`roomId`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_media_index(`ptr`: Long,`roomId`: RustBuffer.ByValue,`from`: RustBuffer.ByValue,`limit`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_media_since(`ptr`: Long,`roomId`: RustBuffer.ByValue,`since`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_member(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_member_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`memberId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_members(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_notification_mode(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_permalink(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_permissions_matrix(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_server_acl(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_room_upgrade_info(`ptr`: Long,`roomId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_rooms(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_rooms_refusing_messages(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_save_draft(`ptr`: Long,`roomId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_scan_qr(`ptr`: Long,`flowId`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_search_gifs(`ptr`: Long,`query`: RustBuffer.ByValue,`page`: Int,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_search_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,`searchTerm`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_search_users(`ptr`: Long,`searchTerm`: RustBuffer.ByValue,`limit`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_security_state(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_attachment(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_attachment_captioned(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_call_candidates(`ptr`: Long,`callId`: RustBuffer.ByValue,`candidates`: RustBuffer.ByValue,`endOfCandidates`: Byte,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_call_negotiate(`ptr`: Long,`callId`: RustBuffer.ByValue,`sdp`: RustBuffer.ByValue,`sessionType`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_call_stream_metadata(`ptr`: Long,`callId`: RustBuffer.ByValue,`streamId`: RustBuffer.ByValue,`audioMuted`: Byte,`videoMuted`: Byte,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_gif(`ptr`: Long,`roomId`: RustBuffer.ByValue,`gif`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_location(`ptr`: Long,`roomId`: RustBuffer.ByValue,`geoUri`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_message_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_reply(`ptr`: Long,`roomId`: RustBuffer.ByValue,`inReplyTo`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_thread_attachment(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_thread_gif(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`gif`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_thread_location(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`geoUri`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_thread_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_thread_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_thread_voice_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`durationMs`: Long,`waveform`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_typing(`ptr`: Long,`roomId`: RustBuffer.ByValue,`isTyping`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_send_voice_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`durationMs`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_voice_message_with_waveform(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`durationMs`: Long,`waveform`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_session_display_name(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_session_settings(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_session_user_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_set_account_avatar(`ptr`: Long,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_account_rooms_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_active_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_call_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_connection_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_display_name(`ptr`: Long,`name`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_member_list_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_member_power_level(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`level`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_notifications_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_pack_enabled(`ptr`: Long,`roomId`: RustBuffer.ByValue,`stateKey`: RustBuffer.ByValue,`enabled`: Byte,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_pinned_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_public_read_receipts_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_push_gateway(`ptr`: Long,`gatewayUrl`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_push_gateway_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`gatewayUrl`: RustBuffer.ByValue,`pushkey`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_address(`ptr`: Long,`roomId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_avatar(`ptr`: Long,`roomId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`width`: RustBuffer.ByValue,`height`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_details(`ptr`: Long,`roomId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`topic`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_history_visibility(`ptr`: Long,`roomId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_join_rule(`ptr`: Long,`roomId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`allowSpaceId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_list_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_notification_mode(`ptr`: Long,`roomId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_permissions_matrix(`ptr`: Long,`roomId`: RustBuffer.ByValue,`matrix`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_room_server_acl(`ptr`: Long,`roomId`: RustBuffer.ByValue,`allow`: RustBuffer.ByValue,`deny`: RustBuffer.ByValue,`allowIpLiterals`: Byte,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_share_presence(`ptr`: Long,`share`: Byte,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_thread_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_timeline_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_typing_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_typing_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_url_previews_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_verification_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_sign_out_device(`ptr`: Long,`deviceId`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_space_children(`ptr`: Long,`spaceId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_sso_login_url(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_sticker_packs(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_third_party_ids(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_toggle_reaction(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_toggle_thread_reaction(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_turn_servers(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_unban_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_unignore_user(`ptr`: Long,`userId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_unpin_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_upgrade_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,`newVersion`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_url_preview(`ptr`: Long,`url`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_user_presence(`ptr`: Long,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_verification_qr_code(`ptr`: Long,`flowId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_method_coreapp_vote_poll(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`selections`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_clone_mediaprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_mediaprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_mediaprogresslistener(`vtable`: UniffiVTableCallbackInterfaceMediaProgressListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_mediaprogresslistener_on_progress(`ptr`: Long,`received`: Long,`total`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_memberlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_memberlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_memberlistlistener(`vtable`: UniffiVTableCallbackInterfaceMemberListListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_memberlistlistener_on_update(`ptr`: Long,`members`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_roomlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_roomlistlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_roomlistlistener(`vtable`: UniffiVTableCallbackInterfaceRoomListListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_roomlistlistener_on_update(`ptr`: Long,`rooms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_timelinelistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_timelinelistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_timelinelistener(`vtable`: UniffiVTableCallbackInterfaceTimelineListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_timelinelistener_on_update(`ptr`: Long,`items`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_typinglistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_typinglistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_typinglistener(`vtable`: UniffiVTableCallbackInterfaceTypingListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_typinglistener_on_update(`ptr`: Long,`userIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_updateprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_updateprogresslistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_updateprogresslistener(`vtable`: UniffiVTableCallbackInterfaceUpdateProgressListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_updateprogresslistener_progress(`ptr`: Long,`downloaded`: Long,`total`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_clone_verificationlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_free_verificationlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_init_callback_vtable_verificationlistener(`vtable`: UniffiVTableCallbackInterfaceVerificationListener,
+    ): Unit
+    external fun uniffi_commune_core_fn_method_verificationlistener_on_request(`ptr`: Long,`flowId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_verificationlistener_on_emojis(`ptr`: Long,`flowId`: RustBuffer.ByValue,`emojis`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_verificationlistener_on_done(`ptr`: Long,`flowId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_verificationlistener_on_cancelled(`ptr`: Long,`flowId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_func_app_build_number(uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_commune_core_fn_func_app_version(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_func_check_for_update(
+    ): Long
+    external fun uniffi_commune_core_fn_func_decode_blurhash(`blurhash`: RustBuffer.ByValue,`width`: Int,`height`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_func_download_update(`asset`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,`listener`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_func_gif_search_available(uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_commune_core_fn_func_init_core(`ffiConfig`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_func_parse_matrix_link(`uri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_func_poll_selections_after_press(`poll`: RustBuffer.ByValue,`current`: RustBuffer.ByValue,`answerId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_commune_core_fn_func_set_saved_file_time(`fd`: Int,`timestampMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_commune_core_fn_func_set_update_channel(`channel`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_func_set_update_check_automatically(`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_func_set_update_feed(`base`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_func_set_update_skipped_version(`version`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_func_update_settings(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_commune_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_commune_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_commune_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun ffi_commune_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_commune_core_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_u8(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_u8(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun ffi_commune_core_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_i8(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_i8(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun ffi_commune_core_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_u16(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_u16(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun ffi_commune_core_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_i16(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_i16(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Short
+    external fun ffi_commune_core_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_u32(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_u32(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun ffi_commune_core_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_i32(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_i32(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun ffi_commune_core_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_u64(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_u64(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun ffi_commune_core_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_i64(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_i64(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun ffi_commune_core_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_f32(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_f32(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Float
+    external fun ffi_commune_core_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_f64(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_f64(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Double
+    external fun ffi_commune_core_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_rust_buffer(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_rust_buffer(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_commune_core_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_cancel_void(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_free_void(`handle`: Long,
+    ): Unit
+    external fun ffi_commune_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+
+        
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
@@ -2140,763 +2181,763 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if (lib.uniffi_commune_core_checksum_func_core_version() != 14287.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_core_version() and 0xFFFF) != 13649) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_app_build_number() != 48386.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_app_build_number() and 0xFFFF) != 46318) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_app_version() != 10786.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_app_version() and 0xFFFF) != 44002) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_check_for_update() != 32116.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_check_for_update() and 0xFFFF) != 13464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_decode_blurhash() != 5311.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_decode_blurhash() and 0xFFFF) != 377) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_download_update() != 24495.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_download_update() and 0xFFFF) != 17274) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_gif_search_available() != 26209.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_gif_search_available() and 0xFFFF) != 29486) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_init_core() != 39848.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_init_core() and 0xFFFF) != 8591) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_parse_matrix_link() != 12875.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_parse_matrix_link() and 0xFFFF) != 34350) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_poll_selections_after_press() != 54611.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_poll_selections_after_press() and 0xFFFF) != 36386) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_set_saved_file_time() != 14258.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_set_saved_file_time() and 0xFFFF) != 1627) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_set_update_channel() != 36233.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_set_update_channel() and 0xFFFF) != 24254) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_set_update_check_automatically() != 60012.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_set_update_check_automatically() and 0xFFFF) != 44267) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_set_update_feed() != 38226.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_set_update_feed() and 0xFFFF) != 48516) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_set_update_skipped_version() != 15174.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_set_update_skipped_version() and 0xFFFF) != 30321) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_func_update_settings() != 10090.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_func_update_settings() and 0xFFFF) != 3576) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_accountroomslistener_on_update() != 33100.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_accountroomslistener_on_update() and 0xFFFF) != 38855) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_accountroomslistener_on_gone() != 55847.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_accountroomslistener_on_gone() and 0xFFFF) != 7459) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_accountroomslistener_on_notification() != 48305.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_accountroomslistener_on_notification() and 0xFFFF) != 19701) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_calllistener_on_incoming() != 8405.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_calllistener_on_incoming() and 0xFFFF) != 55225) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_calllistener_on_answer() != 23161.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_calllistener_on_answer() and 0xFFFF) != 3439) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_calllistener_on_candidates() != 45595.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_calllistener_on_candidates() and 0xFFFF) != 50392) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_calllistener_on_negotiate() != 52729.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_calllistener_on_negotiate() and 0xFFFF) != 39151) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_calllistener_on_ended() != 31197.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_calllistener_on_ended() and 0xFFFF) != 33313) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_connectionlistener_on_connection_state() != 59784.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_connectionlistener_on_connection_state() and 0xFFFF) != 46154) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_accept_verification() != 31555.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_accept_verification() and 0xFFFF) != 60688) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_account_profile() != 32239.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_account_profile() and 0xFFFF) != 55551) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_add_notification_keyword() != 44092.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_add_notification_keyword() and 0xFFFF) != 1443) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_add_pack_image() != 49379.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_add_pack_image() and 0xFFFF) != 53973) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_add_pending_email() != 17234.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_add_pending_email() and 0xFFFF) != 50784) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_add_room_to_space() != 42796.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_add_room_to_space() and 0xFFFF) != 55091) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_answer_call() != 10293.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_answer_call() and 0xFFFF) != 944) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_ban_user() != 41618.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_ban_user() and 0xFFFF) != 16415) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_bootstrap_cross_signing() != 29917.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_bootstrap_cross_signing() and 0xFFFF) != 64782) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_cancel_verification() != 42296.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_cancel_verification() and 0xFFFF) != 18849) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_change_password() != 22323.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_change_password() and 0xFFFF) != 51628) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_change_room_category() != 21179.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_change_room_category() and 0xFFFF) != 22133) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_focused_listener() != 13678.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_focused_listener() and 0xFFFF) != 56278) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener() != 21403.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener() and 0xFFFF) != 18734) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener() != 9878.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener() and 0xFFFF) != 17449) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_thread_listener() != 18100.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_thread_listener() and 0xFFFF) != 14879) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener() != 44090.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener() and 0xFFFF) != 14122) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_clear_typing_listener() != 41352.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_typing_listener() and 0xFFFF) != 27804) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_confirm_verification() != 49493.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_confirm_verification() and 0xFFFF) != 51673) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_connection_state() != 23791.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_connection_state() and 0xFFFF) != 20992) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_create_direct_chat() != 36767.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_create_direct_chat() and 0xFFFF) != 44800) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_create_image_pack() != 60546.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_create_image_pack() and 0xFFFF) != 9860) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_create_poll() != 40273.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_create_poll() and 0xFFFF) != 48250) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_create_room() != 6528.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_create_room() and 0xFFFF) != 46834) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_create_thread_poll() != 43121.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_create_thread_poll() and 0xFFFF) != 18947) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_deactivate_account() != 43424.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_deactivate_account() and 0xFFFF) != 33267) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_delete_image_pack() != 28159.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_delete_image_pack() and 0xFFFF) != 2256) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_delete_third_party_id() != 30448.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_delete_third_party_id() and 0xFFFF) != 14036) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_discard_local_echo() != 49737.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_discard_local_echo() and 0xFFFF) != 3720) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_discover_login() != 389.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_discover_login() and 0xFFFF) != 47860) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_edit_message() != 16329.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_edit_message() and 0xFFFF) != 27466) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_emoticon_packs() != 4258.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_emoticon_packs() and 0xFFFF) != 31501) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_enable_recovery() != 5558.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_enable_recovery() and 0xFFFF) != 36946) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_enable_room_encryption() != 42916.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_enable_room_encryption() and 0xFFFF) != 43720) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_end_poll() != 64779.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_end_poll() and 0xFFFF) != 37563) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_event_permalink() != 41148.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_event_permalink() and 0xFFFF) != 51930) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_event_source() != 60370.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_event_source() and 0xFFFF) != 5780) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_event_thread_root() != 41097.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_event_thread_root() and 0xFFFF) != 27238) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_explore_rooms() != 15182.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_explore_rooms() and 0xFFFF) != 60272) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_export_room_keys() != 36704.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_export_room_keys() and 0xFFFF) != 40055) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview() != 17739.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_fetch_gif_preview() and 0xFFFF) != 33152) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media() != 21638.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media() and 0xFFFF) != 63760) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save() != 19612.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media_for_save() and 0xFFFF) != 49594) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media_streamed() != 48557.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_fetch_history_media_streamed() and 0xFFFF) != 38262) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification() != 8624.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_fetch_pushed_notification() and 0xFFFF) != 50625) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media() != 45701.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media() and 0xFFFF) != 43978) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media_streamed() != 11207.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_fetch_timeline_media_streamed() and 0xFFFF) != 32073) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_finish_oauth_login() != 59415.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_finish_oauth_login() and 0xFFFF) != 44377) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_finish_sso_login() != 8946.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_finish_sso_login() and 0xFFFF) != 36285) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_forward_event() != 52545.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_forward_event() and 0xFFFF) != 40554) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_avatar() != 49706.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_avatar() and 0xFFFF) != 44935) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_avatar_as() != 31467.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_avatar_as() and 0xFFFF) != 63567) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_history_media() != 7757.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_history_media() and 0xFFFF) != 20535) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_history_media_preview() != 3189.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_history_media_preview() and 0xFFFF) != 42455) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_history_media_thumbnail() != 22101.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_history_media_thumbnail() and 0xFFFF) != 22927) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_mxc_media() != 5652.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_mxc_media() and 0xFFFF) != 36760) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_room_avatar() != 19575.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_room_avatar() and 0xFFFF) != 15170) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media() != 55281.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media() and 0xFFFF) != 45963) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media_preview() != 13511.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media_preview() and 0xFFFF) != 630) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media_thumbnail() != 57405.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_get_timeline_media_thumbnail() and 0xFFFF) != 55734) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_hangup_call() != 10141.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_hangup_call() and 0xFFFF) != 44759) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_has_ready_session() != 41393.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_has_ready_session() and 0xFFFF) != 33272) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_has_sessions() != 62270.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_has_sessions() and 0xFFFF) != 5408) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_ignore_user() != 53227.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_ignore_user() and 0xFFFF) != 10710) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_ignored_users() != 61338.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_ignored_users() and 0xFFFF) != 44346) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_import_room_keys() != 5468.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_import_room_keys() and 0xFFFF) != 36597) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_invite_user() != 63980.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_invite_user() and 0xFFFF) != 19525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_join_room() != 20793.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_join_room() and 0xFFFF) != 16305) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_kick_user() != 28035.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_kick_user() and 0xFFFF) != 7076) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_list_devices() != 50576.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_list_devices() and 0xFFFF) != 33617) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_load_draft() != 3373.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_load_draft() and 0xFFFF) != 5359) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_login_with_password() != 16278.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_login_with_password() and 0xFFFF) != 46174) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_logout() != 48517.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_logout() and 0xFFFF) != 6099) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_room_read() != 44162.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_mark_room_read() and 0xFFFF) != 35982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_room_read_as() != 35073.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_mark_room_read_as() and 0xFFFF) != 3261) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_room_unread() != 7399.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_mark_room_unread() and 0xFFFF) != 28796) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_thread_read() != 50397.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_mark_thread_read() and 0xFFFF) != 17423) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_mark_thread_read_as() != 63429.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_mark_thread_read_as() and 0xFFFF) != 4) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_member_actions() != 8308.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_member_actions() and 0xFFFF) != 6150) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_message_permissions() != 37111.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_message_permissions() and 0xFFFF) != 46948) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_mutual_rooms() != 14562.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_mutual_rooms() and 0xFFFF) != 14449) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_my_image_packs() != 1762.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_my_image_packs() and 0xFFFF) != 38612) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_notification_keywords() != 22967.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_notification_keywords() and 0xFFFF) != 32346) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_oauth_login_url() != 24481.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_oauth_login_url() and 0xFFFF) != 32485) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_open_focused_timeline() != 29739.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_open_focused_timeline() and 0xFFFF) != 4283) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_backwards() != 3567.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_paginate_backwards() and 0xFFFF) != 61860) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_focused_backwards() != 32465.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_paginate_focused_backwards() and 0xFFFF) != 6869) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_focused_forwards() != 6687.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_paginate_focused_forwards() and 0xFFFF) != 10438) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards() != 25335.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_paginate_thread_backwards() and 0xFFFF) != 52210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_parent_spaces() != 54640.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_parent_spaces() and 0xFFFF) != 64144) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_peek_room() != 44629.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_peek_room() and 0xFFFF) != 33732) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_pin_event() != 39170.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_pin_event() and 0xFFFF) != 33389) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_place_call() != 24301.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_place_call() and 0xFFFF) != 21402) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_poll_voters() != 54973.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_poll_voters() and 0xFFFF) != 37983) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_quick_reactions() != 54913.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_quick_reactions() and 0xFFFF) != 21654) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_recheck_connectivity() != 25639.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_recheck_connectivity() and 0xFFFF) != 28141) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_recover() != 8793.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_recover() and 0xFFFF) != 39534) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_recovery_state() != 25749.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_recovery_state() and 0xFFFF) != 52670) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_redact_event() != 51517.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_redact_event() and 0xFFFF) != 59601) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_redact_event_because() != 5189.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_redact_event_because() and 0xFFFF) != 48814) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_register_user() != 30294.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_register_user() and 0xFFFF) != 43933) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_reindex_room_search() != 46451.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_reindex_room_search() and 0xFFFF) != 22349) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_reject_call() != 54839.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_reject_call() and 0xFFFF) != 59600) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_notification_keyword() != 45534.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_remove_notification_keyword() and 0xFFFF) != 41169) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_pack_image() != 31845.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_remove_pack_image() and 0xFFFF) != 63690) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_push_gateway() != 35864.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_remove_push_gateway() and 0xFFFF) != 51074) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_push_gateway_as() != 1690.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_remove_push_gateway_as() and 0xFFFF) != 11568) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_room_avatar() != 56962.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_remove_room_avatar() and 0xFFFF) != 27472) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_room_from_space() != 9435.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_remove_room_from_space() and 0xFFFF) != 43890) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_remove_session() != 15425.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_remove_session() and 0xFFFF) != 10012) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_rename_device() != 388.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_rename_device() and 0xFFFF) != 55878) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_rename_image_pack() != 15773.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_rename_image_pack() and 0xFFFF) != 56319) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_report_event() != 3178.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_report_event() and 0xFFFF) != 55385) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_report_room() != 27113.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_report_room() and 0xFFFF) != 35328) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_report_user() != 56394.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_report_user() and 0xFFFF) != 25048) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_request_email_validation() != 36329.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_request_email_validation() and 0xFFFF) != 325) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_request_password_reset() != 2498.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_request_password_reset() and 0xFFFF) != 47698) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_request_user_verification() != 21365.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_request_user_verification() and 0xFFFF) != 49558) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_request_verification() != 29392.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_request_verification() and 0xFFFF) != 37342) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_reset_cross_signing() != 18205.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_reset_cross_signing() and 0xFFFF) != 31647) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_reset_password() != 65144.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_reset_password() and 0xFFFF) != 12662) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_restore_sessions() != 15459.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_restore_sessions() and 0xFFFF) != 29291) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_retry_connection() != 29656.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_retry_connection() and 0xFFFF) != 59915) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_retry_sends() != 53459.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_retry_sends() and 0xFFFF) != 32212) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_addresses() != 46850.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_addresses() and 0xFFFF) != 8988) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_history_visibility() != 24069.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_history_visibility() and 0xFFFF) != 22212) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_invite() != 24378.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_invite() and 0xFFFF) != 30624) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_join_rule() != 63340.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_join_rule() and 0xFFFF) != 51492) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_media_history() != 24819.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_media_history() and 0xFFFF) != 59009) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_media_index() != 62526.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_media_index() and 0xFFFF) != 41148) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_media_since() != 64126.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_media_since() and 0xFFFF) != 58009) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_member() != 37003.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_member() and 0xFFFF) != 56833) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_member_as() != 50377.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_member_as() and 0xFFFF) != 61653) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_members() != 65362.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_members() and 0xFFFF) != 48259) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_notification_mode() != 9543.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_notification_mode() and 0xFFFF) != 2227) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_permalink() != 39537.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_permalink() and 0xFFFF) != 28887) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_permissions_matrix() != 30655.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_permissions_matrix() and 0xFFFF) != 37169) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_server_acl() != 39459.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_server_acl() and 0xFFFF) != 16514) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_room_upgrade_info() != 17578.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_room_upgrade_info() and 0xFFFF) != 16811) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_rooms() != 14668.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_rooms() and 0xFFFF) != 43883) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_rooms_refusing_messages() != 35254.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_rooms_refusing_messages() and 0xFFFF) != 41468) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_save_draft() != 19897.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_save_draft() and 0xFFFF) != 12988) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_scan_qr() != 10266.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_scan_qr() and 0xFFFF) != 18464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_search_gifs() != 3923.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_search_gifs() and 0xFFFF) != 59162) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_search_room() != 20054.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_search_room() and 0xFFFF) != 6230) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_search_users() != 9451.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_search_users() and 0xFFFF) != 5436) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_security_state() != 41217.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_security_state() and 0xFFFF) != 38658) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_attachment() != 43972.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_attachment() and 0xFFFF) != 27535) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_attachment_captioned() != 18158.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_attachment_captioned() and 0xFFFF) != 54662) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_call_candidates() != 25137.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_call_candidates() and 0xFFFF) != 33468) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_call_negotiate() != 21796.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_call_negotiate() and 0xFFFF) != 47814) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_call_stream_metadata() != 47360.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_call_stream_metadata() and 0xFFFF) != 37401) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_gif() != 37883.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_gif() and 0xFFFF) != 24282) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_location() != 45334.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_location() and 0xFFFF) != 1581) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_message() != 7714.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_message() and 0xFFFF) != 44412) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_message_as() != 63802.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_message_as() and 0xFFFF) != 11932) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_reply() != 33697.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_reply() and 0xFFFF) != 51455) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_sticker() != 59154.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_sticker() and 0xFFFF) != 34771) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_attachment() != 13950.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_thread_attachment() and 0xFFFF) != 58776) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_gif() != 42199.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_thread_gif() and 0xFFFF) != 6877) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_location() != 25723.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_thread_location() and 0xFFFF) != 42234) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_message() != 15848.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_thread_message() and 0xFFFF) != 1248) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_sticker() != 64835.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_thread_sticker() and 0xFFFF) != 39936) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_thread_voice_message() != 23175.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_thread_voice_message() and 0xFFFF) != 177) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_typing() != 23463.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_typing() and 0xFFFF) != 16713) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_voice_message() != 1433.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_voice_message() and 0xFFFF) != 49325) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_send_voice_message_with_waveform() != 51495.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_voice_message_with_waveform() and 0xFFFF) != 10210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_session_display_name() != 11144.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_session_display_name() and 0xFFFF) != 10240) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_session_settings() != 41560.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_session_settings() and 0xFFFF) != 15469) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_session_user_id() != 13656.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_session_user_id() and 0xFFFF) != 52185) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_sessions() != 4645.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_sessions() and 0xFFFF) != 44372) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_account_avatar() != 55349.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_account_avatar() and 0xFFFF) != 20064) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_account_rooms_listener() != 48147.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_account_rooms_listener() and 0xFFFF) != 63213) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_active_session() != 39854.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_active_session() and 0xFFFF) != 49233) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_call_listener() != 45442.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_call_listener() and 0xFFFF) != 41417) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_connection_listener() != 43709.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_connection_listener() and 0xFFFF) != 51483) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_display_name() != 56959.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_display_name() and 0xFFFF) != 22726) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_member_list_listener() != 42898.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_member_list_listener() and 0xFFFF) != 15059) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_member_power_level() != 30414.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_member_power_level() and 0xFFFF) != 52800) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_notifications_enabled() != 49241.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_notifications_enabled() and 0xFFFF) != 37440) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_pack_enabled() != 59407.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_pack_enabled() and 0xFFFF) != 45821) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_pinned_listener() != 13189.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_pinned_listener() and 0xFFFF) != 3186) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_public_read_receipts_enabled() != 61979.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_public_read_receipts_enabled() and 0xFFFF) != 46973) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_push_gateway() != 7158.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_push_gateway() and 0xFFFF) != 3413) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as() != 7185.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_push_gateway_as() and 0xFFFF) != 53368) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_address() != 48307.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_address() and 0xFFFF) != 27361) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_avatar() != 51401.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_avatar() and 0xFFFF) != 52413) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_details() != 28546.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_details() and 0xFFFF) != 34495) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_history_visibility() != 3908.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_history_visibility() and 0xFFFF) != 5105) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_join_rule() != 62917.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_join_rule() and 0xFFFF) != 5428) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_list_listener() != 44096.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_list_listener() and 0xFFFF) != 54707) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_notification_mode() != 23352.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_notification_mode() and 0xFFFF) != 25485) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_permissions_matrix() != 50092.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_permissions_matrix() and 0xFFFF) != 54094) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_room_server_acl() != 40907.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_server_acl() and 0xFFFF) != 28402) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_share_presence() != 18609.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_share_presence() and 0xFFFF) != 38577) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_thread_listener() != 55577.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_thread_listener() and 0xFFFF) != 17351) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_timeline_listener() != 32706.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_timeline_listener() and 0xFFFF) != 54378) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_typing_enabled() != 23245.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_typing_enabled() and 0xFFFF) != 36842) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_typing_listener() != 32255.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_typing_listener() and 0xFFFF) != 41968) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_url_previews_enabled() != 26783.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_url_previews_enabled() and 0xFFFF) != 62958) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_set_verification_listener() != 62005.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_verification_listener() and 0xFFFF) != 34583) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_sign_out_device() != 26196.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_sign_out_device() and 0xFFFF) != 65419) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_space_children() != 57237.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_space_children() and 0xFFFF) != 13156) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_sso_login_url() != 45559.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_sso_login_url() and 0xFFFF) != 55959) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_sticker_packs() != 31430.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_sticker_packs() and 0xFFFF) != 2595) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_third_party_ids() != 12248.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_third_party_ids() and 0xFFFF) != 28924) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_toggle_reaction() != 55807.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_toggle_reaction() and 0xFFFF) != 32945) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_toggle_thread_reaction() != 24681.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_toggle_thread_reaction() and 0xFFFF) != 15715) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_turn_servers() != 37844.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_turn_servers() and 0xFFFF) != 62747) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_unban_user() != 9214.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_unban_user() and 0xFFFF) != 1108) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_unignore_user() != 53552.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_unignore_user() and 0xFFFF) != 2638) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_unpin_event() != 56990.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_unpin_event() and 0xFFFF) != 57002) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_upgrade_room() != 16224.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_upgrade_room() and 0xFFFF) != 13700) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_url_preview() != 19226.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_url_preview() and 0xFFFF) != 28259) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_user_presence() != 4819.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_user_presence() and 0xFFFF) != 39116) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_verification_qr_code() != 19264.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_verification_qr_code() and 0xFFFF) != 64669) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_coreapp_vote_poll() != 36787.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_vote_poll() and 0xFFFF) != 32726) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress() != 33410.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_mediaprogresslistener_on_progress() and 0xFFFF) != 7471) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_memberlistlistener_on_update() != 20923.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_memberlistlistener_on_update() and 0xFFFF) != 50899) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_roomlistlistener_on_update() != 35870.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_roomlistlistener_on_update() and 0xFFFF) != 57878) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_timelinelistener_on_update() != 44066.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_timelinelistener_on_update() and 0xFFFF) != 24581) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_typinglistener_on_update() != 31416.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_typinglistener_on_update() and 0xFFFF) != 55694) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_updateprogresslistener_progress() != 292.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_updateprogresslistener_progress() and 0xFFFF) != 3781) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_verificationlistener_on_request() != 26434.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_verificationlistener_on_request() and 0xFFFF) != 35300) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_verificationlistener_on_emojis() != 28225.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_verificationlistener_on_emojis() and 0xFFFF) != 25355) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_verificationlistener_on_done() != 17029.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_verificationlistener_on_done() and 0xFFFF) != 39374) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_method_verificationlistener_on_cancelled() != 16373.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_method_verificationlistener_on_cancelled() and 0xFFFF) != 44554) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_commune_core_checksum_constructor_coreapp_new() != 59711.toShort()) {
+    if ((lib.uniffi_commune_core_checksum_constructor_coreapp_new() and 0xFFFF) != 37989) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -2905,10 +2946,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
  * @suppress
  */
 public fun uniffiEnsureInitialized() {
-    IntegrityCheckingUniffiLib
-    // UniffiLib() initialized as objects are used, but we still need to explicitly
-    // reference it so initialization across crates works as expected.
-    UniffiLib
+    // Call arbitrary methods on IntegrityCheckingUniffiLib and UniffiLib to ensure that
+    // their init blocks run. This ensures initialization across crates works as expected.
+    IntegrityCheckingUniffiLib.ensureInitialized()
+    UniffiLib.ensureInitialized()
 }
 
 // Async support
@@ -3132,6 +3173,10 @@ private class JavaLangRefCleanable(
  */
 public object FfiConverterUByte: FfiConverter<UByte, Byte> {
     override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    fun lift(value: Int): UByte {
         return value.toUByte()
     }
 
@@ -3543,6 +3588,11 @@ open class AccountRoomsListenerImpl: Disposable, AutoCloseable, AccountRoomsList
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -3620,7 +3670,11 @@ open class AccountRoomsListenerImpl: Disposable, AutoCloseable, AccountRoomsList
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_accountroomslistener_on_update(
         it,
-        FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`userId`),FfiConverterBoolean.lower(`notificationsEnabled`),FfiConverterSequenceTypeFfiRoom.lower(`rooms`),_status)
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`userId`),
+        FfiConverterBoolean.lower(`notificationsEnabled`),
+        FfiConverterSequenceTypeFfiRoom.lower(`rooms`),_status)
 }
     }
     
@@ -3636,7 +3690,9 @@ open class AccountRoomsListenerImpl: Disposable, AutoCloseable, AccountRoomsList
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_accountroomslistener_on_gone(
         it,
-        FfiConverterString.lower(`sessionId`),FfiConverterString.lower(`userId`),_status)
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`userId`),_status)
 }
     }
     
@@ -3659,6 +3715,7 @@ open class AccountRoomsListenerImpl: Disposable, AutoCloseable, AccountRoomsList
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_accountroomslistener_on_notification(
         it,
+        
         FfiConverterTypeFfiSyncNotification.lower(`notification`),_status)
 }
     }
@@ -3955,6 +4012,11 @@ open class CallListenerImpl: Disposable, AutoCloseable, CallListener
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -4029,7 +4091,11 @@ open class CallListenerImpl: Disposable, AutoCloseable, CallListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_calllistener_on_incoming(
         it,
-        FfiConverterString.lower(`callId`),FfiConverterString.lower(`roomId`),FfiConverterString.lower(`caller`),FfiConverterString.lower(`sdp`),_status)
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`caller`),
+        FfiConverterString.lower(`sdp`),_status)
 }
     }
     
@@ -4044,7 +4110,9 @@ open class CallListenerImpl: Disposable, AutoCloseable, CallListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_calllistener_on_answer(
         it,
-        FfiConverterString.lower(`callId`),FfiConverterString.lower(`sdp`),_status)
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterString.lower(`sdp`),_status)
 }
     }
     
@@ -4059,7 +4127,9 @@ open class CallListenerImpl: Disposable, AutoCloseable, CallListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_calllistener_on_candidates(
         it,
-        FfiConverterString.lower(`callId`),FfiConverterSequenceTypeFfiIceCandidate.lower(`candidates`),_status)
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterSequenceTypeFfiIceCandidate.lower(`candidates`),_status)
 }
     }
     
@@ -4075,7 +4145,10 @@ open class CallListenerImpl: Disposable, AutoCloseable, CallListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_calllistener_on_negotiate(
         it,
-        FfiConverterString.lower(`callId`),FfiConverterString.lower(`sdp`),FfiConverterString.lower(`sessionType`),_status)
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterString.lower(`sdp`),
+        FfiConverterString.lower(`sessionType`),_status)
 }
     }
     
@@ -4090,7 +4163,9 @@ open class CallListenerImpl: Disposable, AutoCloseable, CallListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_calllistener_on_ended(
         it,
-        FfiConverterString.lower(`callId`),FfiConverterTypeFfiCallEnd.lower(`reason`),_status)
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterTypeFfiCallEnd.lower(`reason`),_status)
 }
     }
     
@@ -4395,6 +4470,11 @@ open class ConnectionListenerImpl: Disposable, AutoCloseable, ConnectionListener
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -4469,6 +4549,7 @@ open class ConnectionListenerImpl: Disposable, AutoCloseable, ConnectionListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_connectionlistener_on_connection_state(
         it,
+        
         FfiConverterTypeFfiConnectionState.lower(`state`),_status)
 }
     }
@@ -5556,7 +5637,12 @@ public interface CoreAppInterface {
      * back up.
      *
      * The queue disables itself on a recoverable error; re-enabling it
-     * respawns the sending tasks for everything still unsent.
+     * respawns the sending tasks for everything still unsent. A request
+     * that failed for good is parked instead, and since matrix-sdk 0.19
+     * it holds back everything queued after it in its room, so that
+     * nothing is sent out of order: those are put back in the queue here
+     * too, or a retry would leave the room stuck behind the one message
+     * it was pressed for.
      */
     suspend fun `retrySends`()
     
@@ -6241,6 +6327,11 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -6317,14 +6408,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_accept_verification(
                 uniffiHandle,
-                FfiConverterString.lower(`flowId`),
+                
+        FfiConverterString.lower(`flowId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -6369,7 +6461,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_add_notification_keyword(
                 uniffiHandle,
-                FfiConverterString.lower(`keyword`),
+                
+        FfiConverterString.lower(`keyword`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -6394,14 +6487,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_add_pack_image(
                 uniffiHandle,
-                FfiConverterString.lower(`stateKey`),FfiConverterString.lower(`shortcode`),FfiConverterString.lower(`body`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),
+                
+        FfiConverterString.lower(`stateKey`),
+        FfiConverterString.lower(`shortcode`),
+        FfiConverterString.lower(`body`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6420,14 +6518,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_add_pending_email(
                 uniffiHandle,
-                FfiConverterTypeFfiPendingEmail.lower(`pending`),FfiConverterOptionalString.lower(`currentPassword`),
+                
+        FfiConverterTypeFfiPendingEmail.lower(`pending`),
+        FfiConverterOptionalString.lower(`currentPassword`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6445,14 +6545,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_add_room_to_space(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`spaceId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`spaceId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6470,14 +6572,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_answer_call(
                 uniffiHandle,
-                FfiConverterString.lower(`callId`),FfiConverterString.lower(`sdp`),
+                
+        FfiConverterString.lower(`callId`),
+        FfiConverterString.lower(`sdp`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6495,14 +6599,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_ban_user(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`userId`),FfiConverterOptionalString.lower(`reason`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`userId`),
+        FfiConverterOptionalString.lower(`reason`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6522,14 +6629,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_bootstrap_cross_signing(
                 uniffiHandle,
-                FfiConverterString.lower(`password`),
+                
+        FfiConverterString.lower(`password`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6547,14 +6655,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_cancel_verification(
                 uniffiHandle,
-                FfiConverterString.lower(`flowId`),
+                
+        FfiConverterString.lower(`flowId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -6573,14 +6682,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_change_password(
                 uniffiHandle,
-                FfiConverterString.lower(`newPassword`),FfiConverterOptionalString.lower(`currentPassword`),
+                
+        FfiConverterString.lower(`newPassword`),
+        FfiConverterOptionalString.lower(`currentPassword`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6599,14 +6710,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_change_room_category(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiTargetRoomCategory.lower(`category`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiTargetRoomCategory.lower(`category`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6718,14 +6831,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_confirm_verification(
                 uniffiHandle,
-                FfiConverterString.lower(`flowId`),
+                
+        FfiConverterString.lower(`flowId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -6762,7 +6876,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_create_direct_chat(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -6788,7 +6903,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_create_image_pack(
                 uniffiHandle,
-                FfiConverterString.lower(`name`),
+                
+        FfiConverterString.lower(`name`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -6818,14 +6934,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_create_poll(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`question`),FfiConverterSequenceString.lower(`answers`),FfiConverterBoolean.lower(`isDisclosed`),FfiConverterULong.lower(`maxSelections`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`question`),
+        FfiConverterSequenceString.lower(`answers`),
+        FfiConverterBoolean.lower(`isDisclosed`),
+        FfiConverterULong.lower(`maxSelections`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6846,7 +6967,13 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_create_room(
                 uniffiHandle,
-                FfiConverterString.lower(`name`),FfiConverterOptionalString.lower(`topic`),FfiConverterBoolean.lower(`public`),FfiConverterBoolean.lower(`encrypted`),FfiConverterOptionalString.lower(`alias`),FfiConverterBoolean.lower(`isSpace`),
+                
+        FfiConverterString.lower(`name`),
+        FfiConverterOptionalString.lower(`topic`),
+        FfiConverterBoolean.lower(`public`),
+        FfiConverterBoolean.lower(`encrypted`),
+        FfiConverterOptionalString.lower(`alias`),
+        FfiConverterBoolean.lower(`isSpace`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -6871,14 +6998,20 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_create_thread_poll(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`question`),FfiConverterSequenceString.lower(`answers`),FfiConverterBoolean.lower(`isDisclosed`),FfiConverterULong.lower(`maxSelections`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterString.lower(`question`),
+        FfiConverterSequenceString.lower(`answers`),
+        FfiConverterBoolean.lower(`isDisclosed`),
+        FfiConverterULong.lower(`maxSelections`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6897,14 +7030,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_deactivate_account(
                 uniffiHandle,
-                FfiConverterOptionalString.lower(`currentPassword`),
+                
+        FfiConverterOptionalString.lower(`currentPassword`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6924,14 +7058,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_delete_image_pack(
                 uniffiHandle,
-                FfiConverterString.lower(`stateKey`),
+                
+        FfiConverterString.lower(`stateKey`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6949,14 +7084,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_delete_third_party_id(
                 uniffiHandle,
-                FfiConverterString.lower(`address`),FfiConverterBoolean.lower(`isEmail`),
+                
+        FfiConverterString.lower(`address`),
+        FfiConverterBoolean.lower(`isEmail`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -6975,14 +7112,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_discard_local_echo(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`uniqueId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7003,7 +7142,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_discover_login(
                 uniffiHandle,
-                FfiConverterString.lower(`homeserver`),
+                
+        FfiConverterString.lower(`homeserver`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7031,14 +7171,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_edit_message(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterString.lower(`newBody`),FfiConverterSequenceTypeFfiMention.lower(`mentions`),FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterString.lower(`newBody`),
+        FfiConverterSequenceTypeFfiMention.lower(`mentions`),
+        FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7104,14 +7249,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_enable_room_encryption(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7134,14 +7280,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_end_poll(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7161,7 +7309,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_event_permalink(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7186,7 +7336,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_event_source(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7216,7 +7368,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_event_thread_root(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7241,7 +7395,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_explore_rooms(
                 uniffiHandle,
-                FfiConverterOptionalString.lower(`search`),FfiConverterOptionalString.lower(`since`),
+                
+        FfiConverterOptionalString.lower(`search`),
+        FfiConverterOptionalString.lower(`since`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7265,14 +7421,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_export_room_keys(
                 uniffiHandle,
-                FfiConverterString.lower(`path`),FfiConverterString.lower(`passphrase`),
+                
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`passphrase`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7293,7 +7451,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_gif_preview(
                 uniffiHandle,
-                FfiConverterString.lower(`url`),
+                
+        FfiConverterString.lower(`url`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7318,7 +7477,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_history_media(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7347,7 +7508,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_history_media_for_save(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7372,7 +7535,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_history_media_streamed(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterOptionalTypeMediaProgressListener.lower(`listener`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterOptionalTypeMediaProgressListener.lower(`listener`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7414,7 +7580,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_pushed_notification(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterOptionalString.lower(`userId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterOptionalString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7444,7 +7613,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_timeline_media(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`uniqueId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7475,7 +7646,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_fetch_timeline_media_streamed(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),FfiConverterOptionalTypeMediaProgressListener.lower(`listener`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`uniqueId`),
+        FfiConverterOptionalTypeMediaProgressListener.lower(`listener`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7500,14 +7674,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_finish_oauth_login(
                 uniffiHandle,
-                FfiConverterString.lower(`redirectQuery`),
+                
+        FfiConverterString.lower(`redirectQuery`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7525,14 +7700,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_finish_sso_login(
                 uniffiHandle,
-                FfiConverterString.lower(`loginToken`),
+                
+        FfiConverterString.lower(`loginToken`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7555,14 +7731,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_forward_event(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterString.lower(`targetRoomId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterString.lower(`targetRoomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7580,7 +7759,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_avatar(
                 uniffiHandle,
-                FfiConverterString.lower(`mxcUri`),FfiConverterUInt.lower(`size`),
+                
+        FfiConverterString.lower(`mxcUri`),
+        FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7606,7 +7787,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_avatar_as(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`mxcUri`),FfiConverterUInt.lower(`size`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`mxcUri`),
+        FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7629,7 +7813,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_history_media(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7655,7 +7841,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_history_media_preview(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterUInt.lower(`size`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7683,7 +7872,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_history_media_thumbnail(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterUInt.lower(`size`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7707,7 +7899,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_mxc_media(
                 uniffiHandle,
-                FfiConverterString.lower(`mxc`),
+                
+        FfiConverterString.lower(`mxc`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7730,7 +7923,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_room_avatar(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterUInt.lower(`size`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7758,7 +7953,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_timeline_media(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`uniqueId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7789,7 +7986,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_timeline_media_preview(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),FfiConverterUInt.lower(`size`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`uniqueId`),
+        FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7817,7 +8017,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_get_timeline_media_thumbnail(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`uniqueId`),FfiConverterUInt.lower(`size`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`uniqueId`),
+        FfiConverterUInt.lower(`size`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -7841,14 +8044,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_hangup_call(
                 uniffiHandle,
-                FfiConverterString.lower(`callId`),
+                
+        FfiConverterString.lower(`callId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7901,14 +8105,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_ignore_user(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -7952,7 +8157,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_import_room_keys(
                 uniffiHandle,
-                FfiConverterString.lower(`path`),FfiConverterString.lower(`passphrase`),
+                
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`passphrase`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_u64(future, callback, continuation) },
@@ -7976,14 +8183,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_invite_user(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8001,7 +8210,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_join_room(
                 uniffiHandle,
-                FfiConverterString.lower(`roomIdOrAlias`),
+                
+        FfiConverterString.lower(`roomIdOrAlias`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8025,14 +8235,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_kick_user(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`userId`),FfiConverterOptionalString.lower(`reason`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`userId`),
+        FfiConverterOptionalString.lower(`reason`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8073,7 +8286,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_load_draft(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8097,14 +8311,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_login_with_password(
                 uniffiHandle,
-                FfiConverterString.lower(`homeserver`),FfiConverterString.lower(`username`),FfiConverterString.lower(`password`),
+                
+        FfiConverterString.lower(`homeserver`),
+        FfiConverterString.lower(`username`),
+        FfiConverterString.lower(`password`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8132,7 +8349,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8151,14 +8368,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_room_read(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -8178,14 +8396,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_room_read_as(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -8203,14 +8423,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_room_unread(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -8240,14 +8461,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_thread_read(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -8269,14 +8492,18 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_mark_thread_read_as(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8295,7 +8522,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_member_actions(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8319,7 +8548,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_message_permissions(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8345,7 +8575,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_mutual_rooms(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8462,14 +8693,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_open_focused_timeline(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterTypeTimelineListener.lower(`listener`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterTypeTimelineListener.lower(`listener`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8486,7 +8720,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_backwards(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8511,7 +8746,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_focused_backwards(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8540,7 +8777,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_focused_forwards(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8568,7 +8807,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_paginate_thread_backwards(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8592,7 +8833,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_parent_spaces(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8618,7 +8860,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_peek_room(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8642,14 +8885,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_pin_event(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8668,7 +8913,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_place_call(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`invitee`),FfiConverterString.lower(`sdp`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`invitee`),
+        FfiConverterString.lower(`sdp`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8701,7 +8949,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_poll_voters(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8769,14 +9019,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_recover(
                 uniffiHandle,
-                FfiConverterString.lower(`recoveryKey`),
+                
+        FfiConverterString.lower(`recoveryKey`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8817,14 +9068,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_redact_event(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8843,14 +9096,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_redact_event_because(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterOptionalString.lower(`reason`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterOptionalString.lower(`reason`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8870,14 +9126,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_register_user(
                 uniffiHandle,
-                FfiConverterString.lower(`username`),FfiConverterString.lower(`password`),
+                
+        FfiConverterString.lower(`username`),
+        FfiConverterString.lower(`password`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8897,14 +9155,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_reindex_room_search(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8922,14 +9181,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_reject_call(
                 uniffiHandle,
-                FfiConverterString.lower(`callId`),
+                
+        FfiConverterString.lower(`callId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8948,7 +9208,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_notification_keyword(
                 uniffiHandle,
-                FfiConverterString.lower(`keyword`),
+                
+        FfiConverterString.lower(`keyword`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -8972,14 +9233,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_pack_image(
                 uniffiHandle,
-                FfiConverterString.lower(`stateKey`),FfiConverterString.lower(`shortcode`),
+                
+        FfiConverterString.lower(`stateKey`),
+        FfiConverterString.lower(`shortcode`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -8998,14 +9261,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_push_gateway(
                 uniffiHandle,
-                FfiConverterString.lower(`pushkey`),
+                
+        FfiConverterString.lower(`pushkey`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9024,14 +9288,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_push_gateway_as(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`pushkey`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`pushkey`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9049,14 +9315,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_room_avatar(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9074,14 +9341,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_room_from_space(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`spaceId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`spaceId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9100,14 +9369,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_remove_session(
                 uniffiHandle,
-                FfiConverterString.lower(`sessionId`),
+                
+        FfiConverterString.lower(`sessionId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9125,14 +9395,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_rename_device(
                 uniffiHandle,
-                FfiConverterString.lower(`deviceId`),FfiConverterString.lower(`name`),
+                
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterString.lower(`name`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9150,14 +9422,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_rename_image_pack(
                 uniffiHandle,
-                FfiConverterString.lower(`stateKey`),FfiConverterString.lower(`name`),
+                
+        FfiConverterString.lower(`stateKey`),
+        FfiConverterString.lower(`name`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9176,14 +9450,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_report_event(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterOptionalString.lower(`reason`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterOptionalString.lower(`reason`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9204,14 +9481,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_report_room(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`reason`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`reason`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9231,14 +9510,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_report_user(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`reason`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`reason`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9257,7 +9538,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_request_email_validation(
                 uniffiHandle,
-                FfiConverterString.lower(`address`),FfiConverterOptionalTypeFfiPendingEmail.lower(`previous`),
+                
+        FfiConverterString.lower(`address`),
+        FfiConverterOptionalTypeFfiPendingEmail.lower(`previous`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9281,7 +9564,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_request_password_reset(
                 uniffiHandle,
-                FfiConverterString.lower(`email`),
+                
+        FfiConverterString.lower(`email`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9306,7 +9590,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_request_user_verification(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9357,14 +9642,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_reset_cross_signing(
                 uniffiHandle,
-                FfiConverterString.lower(`password`),
+                
+        FfiConverterString.lower(`password`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9383,14 +9669,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_reset_password(
                 uniffiHandle,
-                FfiConverterString.lower(`newPassword`),FfiConverterTypeFfiResetHandle.lower(`handle`),
+                
+        FfiConverterString.lower(`newPassword`),
+        FfiConverterTypeFfiResetHandle.lower(`handle`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9414,7 +9702,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -9461,7 +9749,12 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
      * back up.
      *
      * The queue disables itself on a recoverable error; re-enabling it
-     * respawns the sending tasks for everything still unsent.
+     * respawns the sending tasks for everything still unsent. A request
+     * that failed for good is parked instead, and since matrix-sdk 0.19
+     * it holds back everything queued after it in its room, so that
+     * nothing is sent out of order: those are put back in the queue here
+     * too, or a retry would leave the room stuck behind the one message
+     * it was pressed for.
      */
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `retrySends`() {
@@ -9476,7 +9769,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         UniffiNullRustCallStatusErrorHandler,
@@ -9496,7 +9789,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_addresses(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9520,7 +9814,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_history_visibility(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9544,7 +9839,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_invite(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9569,7 +9865,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_join_rule(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9599,7 +9896,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_media_history(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterOptionalString.lower(`from`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterOptionalString.lower(`from`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9629,7 +9928,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_media_index(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterOptionalString.lower(`from`),FfiConverterUInt.lower(`limit`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterOptionalString.lower(`from`),
+        FfiConverterUInt.lower(`limit`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9659,7 +9961,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_media_since(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterULong.lower(`since`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterULong.lower(`since`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9685,7 +9989,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_member(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9709,7 +10015,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_member_as(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),FfiConverterString.lower(`memberId`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`memberId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9733,7 +10042,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_members(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9756,7 +10066,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_notification_mode(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9782,7 +10093,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_permalink(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9808,7 +10120,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_permissions_matrix(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9833,7 +10146,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_server_acl(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9860,7 +10174,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_room_upgrade_info(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),
+                
+        FfiConverterString.lower(`roomId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9926,14 +10241,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_save_draft(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`text`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`text`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9952,14 +10269,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_scan_qr(
                 uniffiHandle,
-                FfiConverterString.lower(`flowId`),FfiConverterByteArray.lower(`data`),
+                
+        FfiConverterString.lower(`flowId`),
+        FfiConverterByteArray.lower(`data`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -9981,7 +10300,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_search_gifs(
                 uniffiHandle,
-                FfiConverterString.lower(`query`),FfiConverterUInt.lower(`page`),
+                
+        FfiConverterString.lower(`query`),
+        FfiConverterUInt.lower(`page`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -10007,7 +10328,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_search_room(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`searchTerm`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`searchTerm`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -10034,7 +10357,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_search_users(
                 uniffiHandle,
-                FfiConverterString.lower(`searchTerm`),FfiConverterULong.lower(`limit`),
+                
+        FfiConverterString.lower(`searchTerm`),
+        FfiConverterULong.lower(`limit`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -10089,14 +10414,18 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_attachment(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10118,14 +10447,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_attachment_captioned(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),FfiConverterOptionalString.lower(`caption`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),
+        FfiConverterOptionalString.lower(`caption`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10145,14 +10479,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_call_candidates(
                 uniffiHandle,
-                FfiConverterString.lower(`callId`),FfiConverterSequenceTypeFfiIceCandidate.lower(`candidates`),FfiConverterBoolean.lower(`endOfCandidates`),
+                
+        FfiConverterString.lower(`callId`),
+        FfiConverterSequenceTypeFfiIceCandidate.lower(`candidates`),
+        FfiConverterBoolean.lower(`endOfCandidates`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10171,14 +10508,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_call_negotiate(
                 uniffiHandle,
-                FfiConverterString.lower(`callId`),FfiConverterString.lower(`sdp`),FfiConverterString.lower(`sessionType`),
+                
+        FfiConverterString.lower(`callId`),
+        FfiConverterString.lower(`sdp`),
+        FfiConverterString.lower(`sessionType`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10197,14 +10537,18 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_call_stream_metadata(
                 uniffiHandle,
-                FfiConverterString.lower(`callId`),FfiConverterString.lower(`streamId`),FfiConverterBoolean.lower(`audioMuted`),FfiConverterBoolean.lower(`videoMuted`),
+                
+        FfiConverterString.lower(`callId`),
+        FfiConverterString.lower(`streamId`),
+        FfiConverterBoolean.lower(`audioMuted`),
+        FfiConverterBoolean.lower(`videoMuted`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10223,14 +10567,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_gif(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiGif.lower(`gif`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiGif.lower(`gif`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10249,14 +10595,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_location(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`geoUri`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`geoUri`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10275,14 +10623,18 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_message(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`body`),FfiConverterSequenceTypeFfiMention.lower(`mentions`),FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`body`),
+        FfiConverterSequenceTypeFfiMention.lower(`mentions`),
+        FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10302,14 +10654,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_message_as(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`roomId`),FfiConverterString.lower(`body`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`body`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10327,14 +10682,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_reply(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`inReplyTo`),FfiConverterString.lower(`body`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`inReplyTo`),
+        FfiConverterString.lower(`body`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10352,14 +10710,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_sticker(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiSticker.lower(`sticker`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiSticker.lower(`sticker`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10380,14 +10740,20 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_attachment(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),FfiConverterOptionalString.lower(`caption`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),
+        FfiConverterOptionalString.lower(`caption`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10406,14 +10772,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_gif(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterTypeFfiGif.lower(`gif`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterTypeFfiGif.lower(`gif`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10432,14 +10801,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_location(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`geoUri`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterString.lower(`geoUri`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10459,14 +10831,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_message(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`body`),FfiConverterSequenceTypeFfiMention.lower(`mentions`),FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterString.lower(`body`),
+        FfiConverterSequenceTypeFfiMention.lower(`mentions`),
+        FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10485,14 +10862,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_sticker(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterTypeFfiSticker.lower(`sticker`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterTypeFfiSticker.lower(`sticker`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10512,14 +10892,20 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_thread_voice_message(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterULong.lower(`durationMs`),FfiConverterSequenceFloat.lower(`waveform`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterULong.lower(`durationMs`),
+        FfiConverterSequenceFloat.lower(`waveform`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10537,7 +10923,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_send_typing(
         it,
-        FfiConverterString.lower(`roomId`),FfiConverterBoolean.lower(`isTyping`),_status)
+        
+        FfiConverterString.lower(`roomId`),
+        FfiConverterBoolean.lower(`isTyping`),_status)
 }
     }
     
@@ -10554,14 +10942,18 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_voice_message(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterULong.lower(`durationMs`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterULong.lower(`durationMs`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10581,14 +10973,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_send_voice_message_with_waveform(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterULong.lower(`durationMs`),FfiConverterSequenceFloat.lower(`waveform`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterULong.lower(`durationMs`),
+        FfiConverterSequenceFloat.lower(`waveform`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10670,14 +11067,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_account_avatar(
                 uniffiHandle,
-                FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),
+                
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10699,6 +11098,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_account_rooms_listener(
         it,
+        
         FfiConverterTypeAccountRoomsListener.lower(`listener`),_status)
 }
     }
@@ -10716,6 +11116,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_active_session(
         it,
+        
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
@@ -10735,6 +11136,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_call_listener(
         it,
+        
         FfiConverterTypeCallListener.lower(`listener`),_status)
 }
     }
@@ -10755,6 +11157,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_connection_listener(
         it,
+        
         FfiConverterTypeConnectionListener.lower(`listener`),_status)
 }
     }
@@ -10772,14 +11175,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_display_name(
                 uniffiHandle,
-                FfiConverterString.lower(`name`),
+                
+        FfiConverterString.lower(`name`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10799,7 +11203,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_member_list_listener(
         it,
-        FfiConverterString.lower(`roomId`),FfiConverterTypeMemberListListener.lower(`listener`),_status)
+        
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeMemberListListener.lower(`listener`),_status)
 }
     }
     
@@ -10816,14 +11222,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_member_power_level(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`userId`),FfiConverterLong.lower(`level`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`userId`),
+        FfiConverterLong.lower(`level`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10839,6 +11248,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_notifications_enabled(
         it,
+        
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
@@ -10857,14 +11267,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_pack_enabled(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`stateKey`),FfiConverterBoolean.lower(`enabled`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`stateKey`),
+        FfiConverterBoolean.lower(`enabled`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10883,7 +11296,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_pinned_listener(
         it,
-        FfiConverterString.lower(`roomId`),FfiConverterTypeTimelineListener.lower(`listener`),_status)
+        
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeTimelineListener.lower(`listener`),_status)
 }
     }
     
@@ -10898,6 +11313,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_public_read_receipts_enabled(
         it,
+        
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
@@ -10918,14 +11334,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_push_gateway(
                 uniffiHandle,
-                FfiConverterString.lower(`gatewayUrl`),FfiConverterString.lower(`pushkey`),
+                
+        FfiConverterString.lower(`gatewayUrl`),
+        FfiConverterString.lower(`pushkey`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10946,14 +11364,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_push_gateway_as(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),FfiConverterString.lower(`gatewayUrl`),FfiConverterString.lower(`pushkey`),
+                
+        FfiConverterString.lower(`userId`),
+        FfiConverterString.lower(`gatewayUrl`),
+        FfiConverterString.lower(`pushkey`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -10975,14 +11396,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_address(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiAddressAction.lower(`action`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiAddressAction.lower(`action`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11003,14 +11426,19 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_avatar(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`filePath`),FfiConverterString.lower(`mimeType`),FfiConverterOptionalUInt.lower(`width`),FfiConverterOptionalUInt.lower(`height`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterOptionalUInt.lower(`width`),
+        FfiConverterOptionalUInt.lower(`height`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11028,14 +11456,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_details(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`name`),FfiConverterString.lower(`topic`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`topic`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11053,14 +11484,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_history_visibility(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiHistoryVisibility.lower(`value`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiHistoryVisibility.lower(`value`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11080,14 +11513,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_join_rule(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiJoinRuleValue.lower(`value`),FfiConverterOptionalString.lower(`allowSpaceId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiJoinRuleValue.lower(`value`),
+        FfiConverterOptionalString.lower(`allowSpaceId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11106,6 +11542,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_list_listener(
         it,
+        
         FfiConverterTypeRoomListListener.lower(`listener`),_status)
 }
     }
@@ -11123,14 +11560,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_notification_mode(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiRoomNotificationMode.lower(`mode`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiRoomNotificationMode.lower(`mode`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11152,14 +11591,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_permissions_matrix(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterTypeFfiPowerLevelsMatrix.lower(`matrix`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeFfiPowerLevelsMatrix.lower(`matrix`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11177,14 +11618,18 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_room_server_acl(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterSequenceString.lower(`allow`),FfiConverterSequenceString.lower(`deny`),FfiConverterBoolean.lower(`allowIpLiterals`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterSequenceString.lower(`allow`),
+        FfiConverterSequenceString.lower(`deny`),
+        FfiConverterBoolean.lower(`allowIpLiterals`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11203,14 +11648,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_set_share_presence(
                 uniffiHandle,
-                FfiConverterBoolean.lower(`share`),
+                
+        FfiConverterBoolean.lower(`share`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11234,7 +11680,10 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_thread_listener(
         it,
-        FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterTypeTimelineListener.lower(`listener`),_status)
+        
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterTypeTimelineListener.lower(`listener`),_status)
 }
     }
     
@@ -11253,7 +11702,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_timeline_listener(
         it,
-        FfiConverterString.lower(`roomId`),FfiConverterTypeTimelineListener.lower(`listener`),_status)
+        
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeTimelineListener.lower(`listener`),_status)
 }
     }
     
@@ -11268,6 +11719,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_typing_enabled(
         it,
+        
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
@@ -11284,7 +11736,9 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_typing_listener(
         it,
-        FfiConverterString.lower(`roomId`),FfiConverterTypeTypingListener.lower(`listener`),_status)
+        
+        FfiConverterString.lower(`roomId`),
+        FfiConverterTypeTypingListener.lower(`listener`),_status)
 }
     }
     
@@ -11299,6 +11753,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_url_previews_enabled(
         it,
+        
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
@@ -11318,6 +11773,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_set_verification_listener(
         it,
+        
         FfiConverterTypeVerificationListener.lower(`listener`),_status)
 }
     }
@@ -11336,14 +11792,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_sign_out_device(
                 uniffiHandle,
-                FfiConverterString.lower(`deviceId`),FfiConverterString.lower(`password`),
+                
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterString.lower(`password`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11361,7 +11819,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_space_children(
                 uniffiHandle,
-                FfiConverterString.lower(`spaceId`),
+                
+        FfiConverterString.lower(`spaceId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -11461,14 +11920,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_toggle_reaction(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterString.lower(`key`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterString.lower(`key`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11490,14 +11952,18 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_toggle_thread_reaction(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`rootEventId`),FfiConverterString.lower(`eventId`),FfiConverterString.lower(`key`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`rootEventId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterString.lower(`key`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11539,14 +12005,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_unban_user(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`userId`),FfiConverterOptionalString.lower(`reason`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`userId`),
+        FfiConverterOptionalString.lower(`reason`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11564,14 +12033,15 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_unignore_user(
                 uniffiHandle,
-                FfiConverterString.lower(`userId`),
+                
+        FfiConverterString.lower(`userId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11589,14 +12059,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_unpin_event(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11614,14 +12086,16 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_upgrade_room(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`newVersion`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`newVersion`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11639,7 +12113,8 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_url_preview(
                 uniffiHandle,
-                FfiConverterString.lower(`url`),
+                
+        FfiConverterString.lower(`url`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -11661,6 +12136,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_user_presence(
         it,
+        
         FfiConverterString.lower(`userId`),_status)
 }
     }
@@ -11678,6 +12154,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_coreapp_verification_qr_code(
         it,
+        
         FfiConverterString.lower(`flowId`),_status)
 }
     }
@@ -11703,14 +12180,17 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_commune_core_fn_method_coreapp_vote_poll(
                 uniffiHandle,
-                FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),FfiConverterSequenceString.lower(`selections`),
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterSequenceString.lower(`selections`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
         // lift function
-        { Unit },
+        { },
         
         // Error FFI converter
         CoreException.ErrorHandler,
@@ -11905,6 +12385,11 @@ open class MediaProgressListenerImpl: Disposable, AutoCloseable, MediaProgressLi
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -11984,7 +12469,9 @@ open class MediaProgressListenerImpl: Disposable, AutoCloseable, MediaProgressLi
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_mediaprogresslistener_on_progress(
         it,
-        FfiConverterULong.lower(`received`),FfiConverterOptionalULong.lower(`total`),_status)
+        
+        FfiConverterULong.lower(`received`),
+        FfiConverterOptionalULong.lower(`total`),_status)
 }
     }
     
@@ -12230,6 +12717,11 @@ open class MemberListListenerImpl: Disposable, AutoCloseable, MemberListListener
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -12304,6 +12796,7 @@ open class MemberListListenerImpl: Disposable, AutoCloseable, MemberListListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_memberlistlistener_on_update(
         it,
+        
         FfiConverterSequenceTypeFfiMember.lower(`members`),_status)
 }
     }
@@ -12549,6 +13042,11 @@ open class RoomListListenerImpl: Disposable, AutoCloseable, RoomListListener
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -12623,6 +13121,7 @@ open class RoomListListenerImpl: Disposable, AutoCloseable, RoomListListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_roomlistlistener_on_update(
         it,
+        
         FfiConverterSequenceTypeFfiRoom.lower(`rooms`),_status)
 }
     }
@@ -12868,6 +13367,11 @@ open class TimelineListenerImpl: Disposable, AutoCloseable, TimelineListener
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -12942,6 +13446,7 @@ open class TimelineListenerImpl: Disposable, AutoCloseable, TimelineListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_timelinelistener_on_update(
         it,
+        
         FfiConverterSequenceTypeFfiTimelineItem.lower(`items`),_status)
 }
     }
@@ -13187,6 +13692,11 @@ open class TypingListenerImpl: Disposable, AutoCloseable, TypingListener
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -13261,6 +13771,7 @@ open class TypingListenerImpl: Disposable, AutoCloseable, TypingListener
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_typinglistener_on_update(
         it,
+        
         FfiConverterSequenceString.lower(`userIds`),_status)
 }
     }
@@ -13504,6 +14015,11 @@ open class UpdateProgressListenerImpl: Disposable, AutoCloseable, UpdateProgress
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -13578,7 +14094,9 @@ open class UpdateProgressListenerImpl: Disposable, AutoCloseable, UpdateProgress
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_updateprogresslistener_progress(
         it,
-        FfiConverterULong.lower(`downloaded`),FfiConverterULong.lower(`total`),_status)
+        
+        FfiConverterULong.lower(`downloaded`),
+        FfiConverterULong.lower(`total`),_status)
 }
     }
     
@@ -13839,6 +14357,11 @@ open class VerificationListenerImpl: Disposable, AutoCloseable, VerificationList
     private val wasDestroyed = AtomicBoolean(false)
     private val callCounter = AtomicLong(1)
 
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
     override fun destroy() {
         // Only allow a single call to this method.
         // TODO: maybe we should log a warning if called more than once?
@@ -13913,7 +14436,9 @@ open class VerificationListenerImpl: Disposable, AutoCloseable, VerificationList
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_verificationlistener_on_request(
         it,
-        FfiConverterString.lower(`flowId`),FfiConverterString.lower(`userId`),_status)
+        
+        FfiConverterString.lower(`flowId`),
+        FfiConverterString.lower(`userId`),_status)
 }
     }
     
@@ -13928,7 +14453,9 @@ open class VerificationListenerImpl: Disposable, AutoCloseable, VerificationList
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_verificationlistener_on_emojis(
         it,
-        FfiConverterString.lower(`flowId`),FfiConverterSequenceTypeFfiSasEmoji.lower(`emojis`),_status)
+        
+        FfiConverterString.lower(`flowId`),
+        FfiConverterSequenceTypeFfiSasEmoji.lower(`emojis`),_status)
 }
     }
     
@@ -13943,6 +14470,7 @@ open class VerificationListenerImpl: Disposable, AutoCloseable, VerificationList
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_verificationlistener_on_done(
         it,
+        
         FfiConverterString.lower(`flowId`),_status)
 }
     }
@@ -13958,7 +14486,9 @@ open class VerificationListenerImpl: Disposable, AutoCloseable, VerificationList
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_method_verificationlistener_on_cancelled(
         it,
-        FfiConverterString.lower(`flowId`),FfiConverterString.lower(`reason`),_status)
+        
+        FfiConverterString.lower(`flowId`),
+        FfiConverterString.lower(`reason`),_status)
 }
     }
     
@@ -18517,7 +19047,7 @@ public object FfiConverterTypeFfiAddressAction : FfiConverterRustBuffer<FfiAddre
         }
     }
 
-    override fun allocationSize(value: FfiAddressAction) = when(value) {
+    override fun allocationSize(value: FfiAddressAction): ULong = when(value) {
         is FfiAddressAction.Publish -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -19078,7 +19608,7 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
         }
     }
 
-    override fun allocationSize(value: FfiEventKind) = when(value) {
+    override fun allocationSize(value: FfiEventKind): ULong = when(value) {
         is FfiEventKind.Text -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -19474,7 +20004,7 @@ public object FfiConverterTypeFfiMatrixLink : FfiConverterRustBuffer<FfiMatrixLi
         }
     }
 
-    override fun allocationSize(value: FfiMatrixLink) = when(value) {
+    override fun allocationSize(value: FfiMatrixLink): ULong = when(value) {
         is FfiMatrixLink.Room -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -19588,7 +20118,7 @@ public object FfiConverterTypeFfiMediaFetch : FfiConverterRustBuffer<FfiMediaFet
         }
     }
 
-    override fun allocationSize(value: FfiMediaFetch) = when(value) {
+    override fun allocationSize(value: FfiMediaFetch): ULong = when(value) {
         is FfiMediaFetch.Fetched -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -19993,7 +20523,7 @@ public object FfiConverterTypeFfiNotificationBody : FfiConverterRustBuffer<FfiNo
         }
     }
 
-    override fun allocationSize(value: FfiNotificationBody) = when(value) {
+    override fun allocationSize(value: FfiNotificationBody): ULong = when(value) {
         is FfiNotificationBody.Text -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -20376,7 +20906,7 @@ public object FfiConverterTypeFfiRichBlockKind : FfiConverterRustBuffer<FfiRichB
         }
     }
 
-    override fun allocationSize(value: FfiRichBlockKind) = when(value) {
+    override fun allocationSize(value: FfiRichBlockKind): ULong = when(value) {
         is FfiRichBlockKind.Paragraph -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -20598,7 +21128,7 @@ public object FfiConverterTypeFfiRichInline : FfiConverterRustBuffer<FfiRichInli
         }
     }
 
-    override fun allocationSize(value: FfiRichInline) = when(value) {
+    override fun allocationSize(value: FfiRichInline): ULong = when(value) {
         is FfiRichInline.Text -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -20744,7 +21274,7 @@ public object FfiConverterTypeFfiRichMention : FfiConverterRustBuffer<FfiRichMen
         }
     }
 
-    override fun allocationSize(value: FfiRichMention) = when(value) {
+    override fun allocationSize(value: FfiRichMention): ULong = when(value) {
         is FfiRichMention.User -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -20914,7 +21444,7 @@ public object FfiConverterTypeFfiRoomDisplayName : FfiConverterRustBuffer<FfiRoo
         }
     }
 
-    override fun allocationSize(value: FfiRoomDisplayName) = when(value) {
+    override fun allocationSize(value: FfiRoomDisplayName): ULong = when(value) {
         is FfiRoomDisplayName.Named -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -21296,7 +21826,7 @@ public object FfiConverterTypeFfiStateChange : FfiConverterRustBuffer<FfiStateCh
         }
     }
 
-    override fun allocationSize(value: FfiStateChange) = when(value) {
+    override fun allocationSize(value: FfiStateChange): ULong = when(value) {
         is FfiStateChange.Name -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -21640,7 +22170,7 @@ public object FfiConverterTypeFfiTimelineItem : FfiConverterRustBuffer<FfiTimeli
         }
     }
 
-    override fun allocationSize(value: FfiTimelineItem) = when(value) {
+    override fun allocationSize(value: FfiTimelineItem): ULong = when(value) {
         is FfiTimelineItem.Event -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -23409,7 +23939,10 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_decode_blurhash(
     
-        FfiConverterString.lower(`blurhash`),FfiConverterUInt.lower(`width`),FfiConverterUInt.lower(`height`),_status)
+        
+        FfiConverterString.lower(`blurhash`),
+        FfiConverterUInt.lower(`width`),
+        FfiConverterUInt.lower(`height`),_status)
 }
     )
     }
@@ -23425,7 +23958,10 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
      suspend fun `downloadUpdate`(`asset`: FfiUpdateAsset, `destDir`: kotlin.String, `listener`: UpdateProgressListener?) : kotlin.String {
         return uniffiRustCallAsync(
-        UniffiLib.uniffi_commune_core_fn_func_download_update(FfiConverterTypeFfiUpdateAsset.lower(`asset`),FfiConverterString.lower(`destDir`),FfiConverterOptionalTypeUpdateProgressListener.lower(`listener`),),
+        UniffiLib.uniffi_commune_core_fn_func_download_update(
+        FfiConverterTypeFfiUpdateAsset.lower(`asset`),
+        FfiConverterString.lower(`destDir`),
+        FfiConverterOptionalTypeUpdateProgressListener.lower(`listener`),),
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
@@ -23463,6 +23999,7 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_init_core(
     
+        
         FfiConverterTypeFfiCoreConfig.lower(`ffiConfig`),_status)
 }
     
@@ -23480,6 +24017,7 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_parse_matrix_link(
     
+        
         FfiConverterString.lower(`uri`),_status)
 }
     )
@@ -23501,7 +24039,10 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_poll_selections_after_press(
     
-        FfiConverterTypeFfiPoll.lower(`poll`),FfiConverterSequenceString.lower(`current`),FfiConverterString.lower(`answerId`),_status)
+        
+        FfiConverterTypeFfiPoll.lower(`poll`),
+        FfiConverterSequenceString.lower(`current`),
+        FfiConverterString.lower(`answerId`),_status)
 }
     )
     }
@@ -23524,7 +24065,9 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_set_saved_file_time(
     
-        FfiConverterInt.lower(`fd`),FfiConverterULong.lower(`timestampMs`),_status)
+        
+        FfiConverterInt.lower(`fd`),
+        FfiConverterULong.lower(`timestampMs`),_status)
 }
     )
     }
@@ -23538,6 +24081,7 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_set_update_channel(
     
+        
         FfiConverterString.lower(`channel`),_status)
 }
     
@@ -23550,6 +24094,7 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_set_update_check_automatically(
     
+        
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     
@@ -23573,6 +24118,7 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_set_update_feed(
     
+        
         FfiConverterOptionalString.lower(`base`),_status)
 }
     
@@ -23585,6 +24131,7 @@ public object FfiConverterSequenceTypeFfiTimelineItem: FfiConverterRustBuffer<Li
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_commune_core_fn_func_set_update_skipped_version(
     
+        
         FfiConverterOptionalString.lower(`version`),_status)
 }
     

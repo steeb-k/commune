@@ -39,6 +39,35 @@ falling behind on the parts where being out of date is dangerous:
 * `src/login/` — authentication, OAuth, and the local redirect server.
 * Anything touching the session store or how credentials are held.
 
+The pins are in two files, the application's `Cargo.toml` and
+`commune-core/Cargo.toml`, and **must be the same revision with the same
+features in both**. Since 23 December 2026 they name a release:
+`matrix-sdk-0.21.0` (`4ce4c515`) by git revision, and ruma by version
+(`0.18.0`), because that is how that SDK release depends on ruma and a git
+revision here would compile a second copy of it. Three things follow the SDK
+by hand and are easy to miss, since nothing but a build failure points at
+them: `eyeball-im`, `rusqlite` (Android only, for its `bundled` feature) and
+`uniffi` in the core, and `qrcode` in the application — each must be the
+version the SDK's own workspace uses, or its types stop matching.
+A fourth is there for its features and not its types: `jiff` in the core,
+which gives the SDK's date dividers a time zone database on Android and
+Windows (`doc/sdk-unused.md`, "The pin moved on 23 December 2026"). It must
+stay the major version the SDK uses, or it is a second copy that fixes
+nothing.
+
+**Moving the pins migrates the user's data one way.** The SDK's stores carry
+a schema version and upgrade themselves on first start, and **nothing stops
+an older build from opening the upgraded data afterwards**: the stores only
+compare the version to decide whether to upgrade, so an older build runs its
+old queries against the new tables and fails wherever they no longer fit.
+Going back is not supported and not guarded against. Read
+`matrix-sdk-sqlite`'s migrations for the range before moving, and say in the
+release notes what the first start will do. The move to 0.21.0 emptied the
+event cache and the search index, which refill from the homeserver, and
+touched nothing that cannot be fetched again (`doc/search.md`; the state
+store gained one table and the crypto store lost one sliding-sync key that
+this client never wrote).
+
 A release that only fixes something in that list is still worth taking, even
 in a rebase that is otherwise painful. A release that only adds features can
 be skipped.

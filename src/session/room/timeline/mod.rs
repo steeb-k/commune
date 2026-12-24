@@ -1,8 +1,8 @@
 use std::{collections::HashMap, ops::ControlFlow, sync::Arc};
 
 use commune_core::session::{
-    MAX_BATCH_SIZE, NewPoll, Poll, PollError, StablePolls, Timeline as CoreTimeline, TimelineError,
-    TimelineFocusKind,
+    MAX_BATCH_SIZE, NewPoll, Poll, PollError, StablePolls, ThreadCountMap,
+    Timeline as CoreTimeline, TimelineError, TimelineFocusKind,
 };
 use futures_util::StreamExt;
 use gtk::{gio, glib, prelude::*, subclass::prelude::*};
@@ -90,6 +90,9 @@ mod imp {
         /// of this timeline already had, since the last time that was
         /// looked into.
         maybe_duplicated: Cell<bool>,
+        /// The homeserver's reply counts of the room's threads, as the rows
+        /// of this timeline were last told of them.
+        thread_counts: RefCell<ThreadCountMap>,
         /// Whether this timeline holds an event twice and hides the older
         /// copy; see `check_duplicates()`.
         has_duplicates: Cell<bool>,
@@ -240,6 +243,33 @@ mod imp {
             self.core.get().expect("core should be initialized")
         }
 
+        /// The homeserver's reply counts of the room's threads changed:
+        /// tell the rows of the roots whose number is another now, because
+        /// nothing in the SDK's item changed for them.
+        fn thread_counts_changed(&self, counts: &ThreadCountMap) {
+            let previous = self.thread_counts.replace(counts.clone());
+
+            let changed = counts
+                .iter()
+                .filter(|(root, count)| previous.get(*root) != Some(*count))
+                .map(|(root, _)| root)
+                .chain(previous.keys().filter(|root| !counts.contains_key(*root)));
+
+            let events = {
+                let event_map = self.event_map.borrow();
+                changed
+                    .filter_map(|root| {
+                        event_map
+                            .get(&TimelineEventItemId::EventId(root.clone()))
+                            .cloned()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for event in events {
+                event.emit_item_changed();
+            }
+        }
+
         /// Follow the core's timeline: build the SDK timeline through it,
         /// mirror its state and present its items.
         pub(super) async fn init_matrix_timeline(&self) {
@@ -263,6 +293,12 @@ mod imp {
                 .follow(core.subscribe_has_reached_end(), |obj: &T, reached| {
                     obj.imp().set_has_reached_end(reached);
                 })
+                .follow(
+                    self.room().core().thread_counts().subscribe(),
+                    |obj: &T, counts| {
+                        obj.imp().thread_counts_changed(&counts);
+                    },
+                )
                 .spawn();
             self.watch_handle.replace(Some(handle));
 

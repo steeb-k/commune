@@ -411,10 +411,7 @@ mod imp {
             // The count can be zero when every reply in the thread has been
             // redacted; a chip announcing a thread with nothing to read is
             // worse than none.
-            let num_replies = event
-                .thread_summary()
-                .map(|summary| summary.num_replies)
-                .filter(|count| *count > 0);
+            let num_replies = Some(event.thread_replies()).filter(|count| *count > 0);
 
             let compact = matches!(
                 self.content.format(),

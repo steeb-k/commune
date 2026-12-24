@@ -160,8 +160,8 @@ Seen in the rig, on the system's GTK 4.24.1: see "Seen in the rig" below.
 ### An event the SDK hands over twice is drawn once
 
 Two polls were each drawn twice in a room, the older copy never updating
-again. The server had one of each. It is not about polls: at the pinned
-revision of `matrix-sdk-ui`, `TimelineBuilder::build()` subscribes to the
+again. The server had one of each. It is not about polls: at the revision
+of `matrix-sdk-ui` pinned then (`db02d6c`), `TimelineBuilder::build()` subscribes to the
 room's event cache, then asks for the room's encryption state — a request to
 the homeserver when it is not known — and only then reads what the cache
 holds (`init_focus()`). An event that a sync delivers in between is in what
@@ -173,17 +173,28 @@ so the first copy stays as it was. It lives as long as the room's timeline
 does, which is until the application is restarted. Upstream fixed it on
 9 October 2026 (`e3a21fd`, "fix(ui): Avoid duplicated events when building a
 live timeline") by reading the initial events from the subscription itself;
-the pin is from August, and moving it past that commit also takes
-`2b1a28d`, which removes `EventCache::subscribe` that `session/mod.rs` uses.
-That is a rebase of the SDK pin and was not done here.
+the pin was from August then.
+
+**The pin is past that fix since the SDK update of 23 December 2026**
+(`matrix-sdk-0.21.0`, `4ce4c515`, which also has #7570 for the same symptom
+after a lagging subscriber). `EventCache::subscribe`, which `2b1a28d` removed
+and which was the reason the pin was not moved in the pass, is simply gone
+from `session/mod.rs`: the cache is always on now and is fed by the sync
+itself. Both guards below stay, as the net under the next cause.
 
 **Found by reading, not reproduced**: the pass could not reproduce it on
-demand and neither could this round. What was done instead:
+demand, and neither could the round after it. The round that moved the pin
+did not try on the old one; on the new one, five rounds of stopping both
+applications and starting them with polls in both forms, votes and messages
+arriving from two other users as the room opened showed every event once,
+on the emulator and in the desktop rig, and neither log has the sentence.
+That is what the fix predicts and not a proof of it, nor of the guards. What
+was done instead:
 
-* `build_sdk_timeline()` in the core asks for the encryption state itself
-  before it builds, so the builder's own question is answered from memory and
-  the window is as short as two awaits. This narrows it and does not close
-  it. It is shared code: Android gets it too.
+* `build_sdk_timeline()` in the core asked for the encryption state itself
+  before it built, so that the builder's own question was answered from
+  memory and the window was as short as two awaits. **Removed with the pin
+  move**: the builder no longer has the window.
 * The desktop's `Timeline` (`src/session/room/timeline/mod.rs`) notices when
   an event is created under an event ID that another event already has, and
   once the whole list of changes is in, `check_duplicates()` looks for events
@@ -191,9 +202,34 @@ demand and neither could this round. What was done instead:
   logs a warning naming the room and the event IDs — **this line is the
   proof the theory lacks; if duplicates are seen again without it, the cause
   is something else** — and the filter hides the older copies.
-* **Android is exposed to the same race and hides nothing.** Its list is
-  built from the facade's items and would show both copies. Not touched in
-  this round, because another change was in progress there.
+* **Android has the same protection since the pin move, in the core.**
+  `DuplicateGuard` (`commune-core/src/session/room/timeline.rs`) is asked by
+  both of the facade's loops that turn the SDK's items into `FfiTimelineItem`s
+  — `push_timeline_items()`, which is the room, the thread and the focused
+  timeline, and `push_pinned_items()` — and the items it names are left out
+  of the list that crosses the boundary, exactly as the items of a stable
+  poll's votes are. So Kotlin never sees the older copy and has nothing to
+  do. It logs the same sentence as the desktop, with the room, once for each
+  change in what is duplicated rather than once an update.
+
+  The rule is `superseded_positions()`, a function over (event ID, is it
+  remote) pairs so that it can be tested without a timeline: of the items
+  sharing an event ID the last remote one stays, or the last of them when
+  none is remote. "Last" because the SDK applies a vote, an edit or the end
+  of a poll to the last item it holds under the ID; "remote" because a local
+  echo keeps its place at the end of the list and would otherwise win over
+  the event it stands in for. An item with no event ID — a divider, the read
+  marker, an echo the server has not answered — is never hidden, and an echo
+  the server has answered is the only item under its ID until the event
+  replaces it in place, so sending is untouched. It is one pass and one hash
+  map an update, beside a loop that already converts every item an update;
+  the set it returns is not allocated unless something is duplicated.
+
+  It is in the core and not in Kotlin because the list is rebuilt there on
+  every change anyway, because one place covers the four kinds of timeline,
+  and because the core is where the item's event ID and origin are still
+  typed. The desktop keeps its own: its rows are objects it holds on to, and
+  the facade's loops are not in its path.
 
 ### A name is not markup
 
@@ -316,9 +352,10 @@ self-contained and removes itself on a new enough GTK; its one line in
 lines in upstream's files, listed under "A name is not markup". The duplicate
 check is three additions to the desktop's `Timeline`: the two cells, the
 `is_superseded()` test in the filter, and the lines at the end of
-`update_with_diff_list()` and in `create_item()`. Once the SDK pin is past
-`e3a21fd`, the check can stay as a diagnostic and the extra request in
-`build_sdk_timeline()` can go.
+`update_with_diff_list()` and in `create_item()`. The SDK pin is past
+`e3a21fd` now: the check stays as a diagnostic, the extra request in
+`build_sdk_timeline()` is gone, and the core's `DuplicateGuard` is two lines
+in each of the facade's two item loops.
 
 The pass of 22 December rewrote `video_player.rs` around a `Play` built in
 code (its `.blp` lost the `GstPlay.Play` object and the binding on the

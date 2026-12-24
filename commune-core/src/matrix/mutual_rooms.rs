@@ -60,6 +60,7 @@ pub async fn fetch_mutual_rooms(client: &Client, user_id: OwnedUserId) -> Option
 
             let response = match client
                 .http_client()
+                .raw()
                 .get(url)
                 .bearer_auth(&access_token)
                 .send()

@@ -113,7 +113,7 @@ pub use self::{
         UrlPreviewImage, UrlPreviewState, UrlPreviewSupport, url_host,
     },
     room::{
-        AclProblem, AliasError, AliasesState, ComposerChunk, ContentPreview,
+        AclProblem, AliasError, AliasesState, ComposerChunk, ContentPreview, DuplicateGuard,
         HistoryVisibilityValue, JoinRule, JoinRuleState, JoinRuleValue, MAX_BATCH_SIZE,
         MAX_POLL_ANSWERS, MIN_POLL_ANSWERS, MediaHistoryError, MediaHistoryEvent, MediaHistoryKind,
         MediaHistoryPage, MediaMeasure, Member, MemberList, MemberRole, Membership, NewPoll,
@@ -122,12 +122,12 @@ pub use self::{
         ReceiptPosition, Room, RoomAliases, RoomCategory, RoomDetailsError, RoomDisplayName,
         RoomHighlight, RoomSearch, RoomSettingsError, SearchError, SearchResult, ServerAclError,
         ServerNotice, StablePollContent, StablePollEvent, StablePolls, TargetRoomCategory,
-        ThreadList, ThreadListError, Timeline, TimelineError, TimelineFocusKind, UpgradeInfo,
-        acls_are_equal, add_room_to_space, aggregate_stable_polls, caption_content, check_acl,
-        check_upload_size, cmp_room_versions, compose_message, compute_join_rule, emoticon_plain,
-        media_history, parent_spaces, poll_preview, poll_question, polls_in_timelines,
-        remove_room_from_space, set_polls_in_timelines, tally, toggle_poll_selection,
-        unrestricted_acl,
+        ThreadCountMap, ThreadCounts, ThreadList, ThreadListError, Timeline, TimelineError,
+        TimelineFocusKind, UpgradeInfo, acls_are_equal, add_room_to_space, aggregate_stable_polls,
+        caption_content, check_acl, check_upload_size, cmp_room_versions, compose_message,
+        compute_join_rule, emoticon_plain, media_history, parent_spaces, poll_preview,
+        poll_question, polls_in_timelines, remove_room_from_space, set_polls_in_timelines,
+        superseded_positions, tally, toggle_poll_selection, unrestricted_acl,
     },
     room_list::{DirectChatError, JoinError, RoomList, RoomMetainfo},
     security::{
@@ -1120,11 +1120,9 @@ impl SessionInner {
 
         let handle = RUNTIME
             .spawn(async move {
-                // Make sure that the event cache is subscribed to sync responses to benefit
-                // from it.
-                if let Err(subscribe_error) = client.event_cache().subscribe() {
-                    error!("Could not subscribe event cache to sync responses: {subscribe_error}");
-                }
+                // The event cache needs no subscription since matrix-sdk 0.20: it
+                // is always enabled, and is handed the room updates by the sync
+                // response flow itself.
 
                 // TODO: only create the filter once and reuse it in the future
                 let filter = assign!(FilterDefinition::default(), {

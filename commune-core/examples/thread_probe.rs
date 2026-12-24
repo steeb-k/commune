@@ -89,7 +89,6 @@ async fn main() -> anyhow::Result<()> {
             },
         })
         .await?;
-    client.event_cache().subscribe()?;
     client.sync_once(SyncSettings::default()).await?;
 
     let sync_client = client.clone();

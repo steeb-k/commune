@@ -49,7 +49,8 @@ responses, ends and edits are folded into that item — and its own
 filter and had no arm for it.
 
 **The stable form is not aggregated by the SDK at all.** At the pinned
-revision (`db02d6c`) `default_event_filter` rejects `m.poll.start`, and the
+revision (`db02d6c` when this was written, and still at `matrix-sdk-0.21.0`,
+checked on 23 December 2026) `default_event_filter` rejects `m.poll.start`, and the
 event handler has no case for it or for `m.poll.response` and `m.poll.end`:
 each would become an item of kind `MsgLikeKind::Other`, which keeps the event
 type and nothing else. So the stable form is aggregated here, in
@@ -146,7 +147,11 @@ whose vote counts for the answer, each once.
   the responses with their timestamps are private to `matrix-sdk-ui`. Vote
   order for the unstable form — which is the form nearly every poll is in —
   needs an accessor in the SDK or a second aggregation here, and neither was
-  done.
+  done. **Looked at again with the move to `matrix-sdk-0.21.0`**: the one
+  change is that `PollResult::votes` holds `OwnedUserId`s where it held
+  strings; `PollState::response_data` and `ResponseData` are still
+  `pub(in crate::timeline)`, and ruma 0.18 still compiles the results into a
+  set. So the order stays by user ID.
 * **Not in `FfiPoll`.** The facade has `poll_voters(room_id, event_id)`,
   which returns an `FfiPollAnswerVoters { answer_id, user_ids }` an answer, in
   the order of the answers, found with `timeline_holding()` as a vote is. It
@@ -524,9 +529,10 @@ is not there on the next one.
   properly, delete `StablePolls` and the filter's first block.
 * `PollState::results()` is the only way into the SDK's poll state — its
   fields are private — and `PollResult::votes` is a map of answer ID to user
-  ID strings. A change to either fails the build in `Poll::from_state`. If a
-  bump makes the responses or their timestamps readable, order the unstable
-  form's voters by them there and correct "Who voted".
+  IDs (typed since `matrix-sdk` 0.20; strings before). A change to either
+  fails the build in `Poll::from_state`. If a bump makes the responses or
+  their timestamps readable, order the unstable form's voters by them there
+  and correct "Who voted".
 * The voters popover leans on two of upstream's pieces: `MemberTimestampRow`
   and the `avatar-row-list` class in `_common.scss`. If upstream reshapes the
   reaction-senders popover, this one follows it.
