@@ -327,6 +327,11 @@ kept for later when the device is offline: scheduling needs a connection at
 that moment. The proposal is in version 1.20 of the specification, but Synapse
 still serves it only under the unstable paths, which is what the SDK calls.
 
+**Done on 25 December 2026.** `doc/scheduled-messages.md`. Text messages of
+their own only, up to 30 days ahead, with a list that sends now or cancels.
+Tried against a throwaway Synapse 1.167; never against our own homeserver, and
+never left to arrive by itself after more than eight seconds.
+
 ## 10. Message retention
 
 **What changes for the user:** see that a room deletes messages after a time,

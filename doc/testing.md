@@ -291,3 +291,26 @@ not have is `Gone`. The variables it wants are in the comment above it.
 It cannot check an encrypted media: a session borrowed by token has none of
 the room's keys. The decryption is covered by the unit tests beside it, which
 encrypt with the SDK's own `AttachmentEncryptor`.
+
+## A second homeserver for one feature
+
+Scheduled messages (`doc/scheduled-messages.md`) need Synapse 1.164 or newer
+with `max_event_delay_duration` set, and the homeserver the rigs share may
+be older than that and cannot be replaced under them. A second one beside it
+takes a minute and touches nothing of the first:
+
+```sh
+D=/some/scratch/folder; U="$(id -u):$(id -g)"; I=ghcr.io/element-hq/synapse:v1.167.0
+docker run --rm --user $U -v $D:/data -e SYNAPSE_SERVER_NAME=sched.test \
+  -e SYNAPSE_REPORT_STATS=no $I generate
+printf '\nmax_event_delay_duration: 30d\n' >> $D/homeserver.yaml
+docker run -d --name commune-sched-probe --user $U -p 127.0.0.1:8019:8008 -v $D:/data $I
+docker exec commune-sched-probe register_new_matrix_user -u sched -p sched-is-testing \
+  --no-admin -c /data/homeserver.yaml http://localhost:8008
+```
+
+The generated file does not end with a newline, which is what the `\n` in
+front is for. The desktop rig signs in to `http://localhost:8019` with
+auto-discovery switched off, in a `COMMUNE_HEADLESS` folder of its own; the
+emulator reaches it as `http://10.0.2.2:8019`, as a second account beside
+the one that is there. `docker rm -f commune-sched-probe` when done.

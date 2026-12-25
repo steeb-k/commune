@@ -38,6 +38,7 @@ mod presence;
 mod remote;
 mod room;
 mod room_list;
+mod scheduled;
 mod search_backfill;
 mod security;
 mod sidebar;
@@ -138,6 +139,10 @@ pub use self::{
         superseded_positions, tally, toggle_poll_selection, unrestricted_acl,
     },
     room_list::{DirectChatError, JoinError, RoomList, RoomMetainfo},
+    scheduled::{
+        MAX_SCHEDULE_DAYS, ScheduleError, ScheduledMessage, cancel_scheduled, schedule_message,
+        scheduled_messages, scheduling_supported, send_scheduled_now,
+    },
     search_backfill::{
         BACKFILL_WEEKS, RoomCoverage, SearchBackfill, SearchBackfillRun, SearchBackfillState,
         SearchBackfillStatus,

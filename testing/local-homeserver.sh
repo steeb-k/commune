@@ -112,6 +112,9 @@ start_server() {
 
 # Added by testing/local-homeserver.sh.
 enable_registration: true
+# Scheduled messages (doc/scheduled-messages.md). The image also has to be
+# Synapse 1.164 or newer for the path the SDK schedules through.
+max_event_delay_duration: 30d
 enable_registration_without_verification: true
 rc_message:
   per_second: 1000

@@ -2189,3 +2189,38 @@ device short of room, closing the application in the middle of a compaction.
       a Clear.
 * [ ] Android: Settings ▸ Storage ▸ **Measure** shows the same rows, and
       Clear and Compact do the same.
+
+## Scheduled messages — `doc/scheduled-messages.md` — 25 December 2026
+
+Item 9 of `doc/sdk-0.21-plan.md`. Seen in a hidden desktop signed in to a
+throwaway Synapse 1.167: the two menu entries, the Send Later dialog, a
+message scheduled for five days on and one for an hour on in an encrypted
+room, both in the list with their words, Send Now delivering the encrypted
+one readable, Cancel dropping the other. Seen on the emulator against the
+same homeserver: the two entries, the system's date and time dialogs, the
+composer emptied, the list, Send Now and Cancel. Seen on the rigs' ordinary
+homeserver, which is too old: no entries on the desktop. Not seen: the
+user's own homeserver, a message arriving by itself after hours or days
+with the application closed, a refusal for being too far ahead, the entries
+staying hidden on Android against a homeserver without the feature, a
+message scheduled from another client showing in the list.
+
+* [ ] Desktop, on your homeserver: the composer's ⋯ menu has **Send
+      Later…** and **Scheduled Messages…**.
+* [ ] Send Later with a few words written schedules them, empties the
+      composer and says "Message scheduled".
+* [ ] The message arrives at the time that was picked, with the desktop
+      closed in between.
+* [ ] Scheduled Messages lists it with the room and the time, and **Send
+      Now** and **Cancel Message** each do what they say.
+* [ ] A message scheduled in an encrypted room arrives readable, on the
+      other side too.
+* [ ] Send Later while replying, or with nothing written, says why not.
+* [ ] The Send Later dialog reads well; its hour is always 0 to 23. Is that
+      acceptable, or should it follow the clock setting?
+* [ ] Android: the attach menu ends with **Send Later** and **Scheduled
+      Messages**; the date dialog offers today to thirty days on.
+* [ ] Android: the system's date and time dialogs look at home beside the
+      rest of the application, in the light and the dark theme.
+* [ ] A message scheduled on the phone shows on the desktop's list, with
+      its words if the room is not encrypted.

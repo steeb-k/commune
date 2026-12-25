@@ -1320,6 +1320,7 @@ class CommuneState(context: Context) {
         // Pull a first page of history in behind the cached events.
         paginateOlder()
         loadComposerEmoticons()
+        loadSchedulingSupport()
 
         restoreThread?.let { place ->
             restoreThread = null
@@ -4144,6 +4145,133 @@ class CommuneState(context: Context) {
     fun compactStores() =
         storageJob("Compacting…", "Could not compact the databases") { app.compactStores() }
 
+    /// Whether the homeserver keeps a message and sends it at a chosen
+    /// time; the composer offers Send Later only when it does. Asked when
+    /// a room opens, false until it has answered.
+    var schedulingSupported by mutableStateOf(false)
+        private set
+
+    fun loadSchedulingSupport() {
+        thread {
+            runBlocking {
+                val supported = try {
+                    app.schedulingSupported()
+                } catch (_: Exception) {
+                    false
+                }
+                main.post { schedulingSupported = supported }
+            }
+        }
+    }
+
+    /// Set when a message was scheduled, until the composer has emptied
+    /// itself of the words that went.
+    var scheduledDraftSent by mutableStateOf(false)
+        private set
+
+    fun takeScheduledDraftSent() {
+        scheduledDraftSent = false
+    }
+
+    /// Whether the composer's message can be scheduled, saying why when
+    /// it cannot: only a message of its own can.
+    fun canSchedule(body: String): Boolean {
+        if (replyingTo != null || editing != null) {
+            toast("A reply or an edit cannot be scheduled")
+            return false
+        }
+        if (body.isBlank()) {
+            toast("Write the message first, then choose when to send it")
+            return false
+        }
+        return true
+    }
+
+    /// Hand the composer's message to the homeserver to send at `sendAtMs`.
+    fun scheduleMessage(body: String, sendAtMs: Long) {
+        val room = openRoom ?: return
+        val mentions = composerMembers
+            .filter { body.contains("@" + it.displayName) || body.contains(it.userId) }
+            .map { io.github.steeb_k.commune.core.FfiMention(it.userId, it.displayName) }
+        val emoticons = composerEmoticons
+            .filter { body.contains(":" + it.shortcode + ":") }
+        setTyping(false)
+        thread {
+            runBlocking {
+                try {
+                    app.scheduleMessage(
+                        room.roomId, body, mentions, emoticons, sendAtMs.toULong(),
+                    )
+                    main.post { scheduledDraftSent = true }
+                    toast("Message scheduled")
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not schedule the message"))
+                }
+            }
+        }
+    }
+
+    /// The messages the homeserver is holding, for the sheet that lists
+    /// them: `messages` is null while they are being fetched.
+    class ScheduledList(
+        val messages: List<io.github.steeb_k.commune.core.FfiScheduledMessage>?,
+        val failed: Boolean = false,
+        val busy: Boolean = false,
+    )
+
+    var scheduledList by mutableStateOf<ScheduledList?>(null)
+        private set
+
+    fun showScheduledMessages() {
+        scheduledList = ScheduledList(null)
+        refreshScheduledMessages()
+    }
+
+    fun dismissScheduledMessages() {
+        scheduledList = null
+    }
+
+    private fun refreshScheduledMessages() {
+        thread {
+            runBlocking {
+                val next = try {
+                    ScheduledList(app.scheduledMessages())
+                } catch (_: Exception) {
+                    ScheduledList(emptyList(), failed = true)
+                }
+                // Still wanted: the sheet may have been closed meanwhile.
+                main.post { if (scheduledList != null) scheduledList = next }
+            }
+        }
+    }
+
+    /// Send the given scheduled message now, or drop it unsent.
+    fun changeScheduledMessage(delayId: String, sendNow: Boolean) {
+        val current = scheduledList ?: return
+        if (current.busy) return
+        scheduledList = ScheduledList(current.messages, busy = true)
+        thread {
+            runBlocking {
+                try {
+                    if (sendNow) {
+                        app.sendScheduledMessageNow(delayId)
+                    } else {
+                        app.cancelScheduledMessage(delayId)
+                    }
+                } catch (e: Exception) {
+                    toast(
+                        coreMessage(
+                            e,
+                            if (sendNow) "Could not send the message"
+                            else "Could not cancel the message",
+                        )
+                    )
+                }
+                refreshScheduledMessages()
+            }
+        }
+    }
+
     /// The versions of an edited message, for the sheet that lists them:
     /// `versions` is null while they are being fetched.
     class EditHistory(
@@ -5941,6 +6069,7 @@ class CommuneState(context: Context) {
                     reloadPacksSoon()
                     // The composer's completion should see it too.
                     loadComposerEmoticons()
+                    loadSchedulingSupport()
                 }
             }
         }

@@ -1068,6 +1068,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_bootstrap_cross_signing(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_cancel_scheduled_message(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_cancel_verification(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_change_password(
@@ -1352,6 +1354,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_scan_qr(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_schedule_message(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_scheduled_messages(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_scheduling_supported(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_search_backfill_enabled(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_search_coverage(
@@ -1383,6 +1391,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_commune_core_checksum_method_coreapp_send_message_as(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_send_reply(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_send_scheduled_message_now(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_send_sticker(
     ): Int
@@ -1633,6 +1643,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_ban_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_bootstrap_cross_signing(`ptr`: Long,`password`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_cancel_scheduled_message(`ptr`: Long,`delayId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_cancel_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
     ): Long
@@ -1918,6 +1930,12 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_scan_qr(`ptr`: Long,`flowId`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_schedule_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,`sendAtMs`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_scheduled_messages(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_scheduling_supported(`ptr`: Long,
+    ): Long
     external fun uniffi_commune_core_fn_method_coreapp_search_backfill_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_commune_core_fn_method_coreapp_search_coverage(`ptr`: Long,`roomId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1949,6 +1967,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_send_message_as(`ptr`: Long,`userId`: RustBuffer.ByValue,`roomId`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_send_reply(`ptr`: Long,`roomId`: RustBuffer.ByValue,`inReplyTo`: RustBuffer.ByValue,`body`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_send_scheduled_message_now(`ptr`: Long,`delayId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_send_sticker(`ptr`: Long,`roomId`: RustBuffer.ByValue,`sticker`: RustBuffer.ByValue,
     ): Long
@@ -2413,6 +2433,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_bootstrap_cross_signing() and 0xFFFF) != 64782) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_cancel_scheduled_message() and 0xFFFF) != 35497) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_cancel_verification() and 0xFFFF) != 18849) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2839,6 +2862,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_scan_qr() and 0xFFFF) != 18464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_schedule_message() and 0xFFFF) != 63880) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_scheduled_messages() and 0xFFFF) != 33757) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_scheduling_supported() and 0xFFFF) != 27211) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_search_backfill_enabled() and 0xFFFF) != 10439) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2885,6 +2917,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_send_reply() and 0xFFFF) != 51455) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_send_scheduled_message_now() and 0xFFFF) != 55383) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_send_sticker() and 0xFFFF) != 34771) {
@@ -4990,6 +5025,11 @@ public interface CoreAppInterface {
     suspend fun `bootstrapCrossSigning`(`password`: kotlin.String)
     
     /**
+     * Have the homeserver drop the given scheduled message unsent.
+     */
+    suspend fun `cancelScheduledMessage`(`delayId`: kotlin.String)
+    
+    /**
      * Cancel the verification — the emojis did not match, or the user
      * declined.
      */
@@ -6019,6 +6059,27 @@ public interface CoreAppInterface {
     suspend fun `scanQr`(`flowId`: kotlin.String, `data`: kotlin.ByteArray)
     
     /**
+     * Hand a message to the homeserver to send at the given time, in
+     * milliseconds since the epoch and at most
+     * [`MAX_SCHEDULE_DAYS`](crate::session::MAX_SCHEDULE_DAYS) ahead. The
+     * message is composed as [`CoreApp::send_message()`] composes one;
+     * in an encrypted room it is encrypted now.
+     */
+    suspend fun `scheduleMessage`(`roomId`: kotlin.String, `body`: kotlin.String, `mentions`: List<FfiMention>, `emoticons`: List<FfiSticker>, `sendAtMs`: kotlin.ULong)
+    
+    /**
+     * The messages the homeserver is holding for the account, in every
+     * room, soonest first.
+     */
+    suspend fun `scheduledMessages`(): List<FfiScheduledMessage>
+    
+    /**
+     * Whether the homeserver keeps a message and sends it at a chosen
+     * time (MSC4140). The embedder offers scheduling only when it does.
+     */
+    suspend fun `schedulingSupported`(): kotlin.Boolean
+    
+    /**
      * Whether the search index is filled in the background: three months
      * of every encrypted room, paged back so that a search finds what
      * this device never loaded. On unless it was switched off.
@@ -6132,6 +6193,11 @@ public interface CoreAppInterface {
      * Send a plain-text reply to the given event in the given room.
      */
     suspend fun `sendReply`(`roomId`: kotlin.String, `inReplyTo`: kotlin.String, `body`: kotlin.String)
+    
+    /**
+     * Have the homeserver send the given scheduled message now.
+     */
+    suspend fun `sendScheduledMessageNow`(`delayId`: kotlin.String)
     
     /**
      * Send a sticker from a pack.
@@ -6925,6 +6991,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`password`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Have the homeserver drop the given scheduled message unsent.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `cancelScheduledMessage`(`delayId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_cancel_scheduled_message(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`delayId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
@@ -10791,6 +10883,89 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Hand a message to the homeserver to send at the given time, in
+     * milliseconds since the epoch and at most
+     * [`MAX_SCHEDULE_DAYS`](crate::session::MAX_SCHEDULE_DAYS) ahead. The
+     * message is composed as [`CoreApp::send_message()`] composes one;
+     * in an encrypted room it is encrypted now.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `scheduleMessage`(`roomId`: kotlin.String, `body`: kotlin.String, `mentions`: List<FfiMention>, `emoticons`: List<FfiSticker>, `sendAtMs`: kotlin.ULong) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_schedule_message(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`body`),
+        FfiConverterSequenceTypeFfiMention.lower(`mentions`),
+        FfiConverterSequenceTypeFfiSticker.lower(`emoticons`),
+        FfiConverterULong.lower(`sendAtMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The messages the homeserver is holding for the account, in every
+     * room, soonest first.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `scheduledMessages`() : List<FfiScheduledMessage> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_scheduled_messages(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeFfiScheduledMessage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Whether the homeserver keeps a message and sends it at a chosen
+     * time (MSC4140). The embedder offers scheduling only when it does.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `schedulingSupported`() : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_scheduling_supported(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
+
+    
+    /**
      * Whether the search index is filled in the background: three months
      * of every encrypted room, paged back so that a search finds what
      * this device never loaded. On unless it was switched off.
@@ -11228,6 +11403,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         FfiConverterString.lower(`roomId`),
         FfiConverterString.lower(`inReplyTo`),
         FfiConverterString.lower(`body`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Have the homeserver send the given scheduled message now.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendScheduledMessageNow`(`delayId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_send_scheduled_message_now(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`delayId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
@@ -18936,6 +19137,78 @@ public object FfiConverterTypeFfiSasEmoji: FfiConverterRustBuffer<FfiSasEmoji> {
 
 
 /**
+ * A message the homeserver is holding to send later.
+ */
+data class FfiScheduledMessage (
+    /**
+     * The homeserver's name for it, for cancelling or sending now.
+     */
+    var `delayId`: kotlin.String
+    , 
+    /**
+     * The room it goes to.
+     */
+    var `roomId`: kotlin.String
+    , 
+    /**
+     * The name of that room, or its ID when the room is not known here.
+     */
+    var `roomName`: kotlin.String
+    , 
+    /**
+     * When it is sent, in milliseconds since the epoch.
+     */
+    var `sendAtMs`: kotlin.ULong
+    , 
+    /**
+     * What it says. `None` for an encrypted message that was scheduled
+     * from another device.
+     */
+    var `body`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiScheduledMessage: FfiConverterRustBuffer<FfiScheduledMessage> {
+    override fun read(buf: ByteBuffer): FfiScheduledMessage {
+        return FfiScheduledMessage(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiScheduledMessage) = (
+            FfiConverterString.allocationSize(value.`delayId`) +
+            FfiConverterString.allocationSize(value.`roomId`) +
+            FfiConverterString.allocationSize(value.`roomName`) +
+            FfiConverterULong.allocationSize(value.`sendAtMs`) +
+            FfiConverterOptionalString.allocationSize(value.`body`)
+    )
+
+    override fun write(value: FfiScheduledMessage, buf: ByteBuffer) {
+            FfiConverterString.write(value.`delayId`, buf)
+            FfiConverterString.write(value.`roomId`, buf)
+            FfiConverterString.write(value.`roomName`, buf)
+            FfiConverterULong.write(value.`sendAtMs`, buf)
+            FfiConverterOptionalString.write(value.`body`, buf)
+    }
+}
+
+
+
+/**
  * How far back a room can be searched on this device.
  */
 data class FfiSearchCoverage (
@@ -25807,6 +26080,34 @@ public object FfiConverterSequenceTypeFfiSasEmoji: FfiConverterRustBuffer<List<F
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiSasEmoji.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiScheduledMessage: FfiConverterRustBuffer<List<FfiScheduledMessage>> {
+    override fun read(buf: ByteBuffer): List<FfiScheduledMessage> {
+        val len = buf.getInt()
+        return List<FfiScheduledMessage>(len) {
+            FfiConverterTypeFfiScheduledMessage.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiScheduledMessage>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiScheduledMessage.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiScheduledMessage>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiScheduledMessage.write(it, buf)
         }
     }
 }

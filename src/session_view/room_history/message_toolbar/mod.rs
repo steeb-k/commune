@@ -30,6 +30,7 @@ mod completion;
 mod composer_parser;
 mod composer_state;
 mod poll_dialog;
+mod scheduled;
 mod sticker_picker;
 mod voice_recorder;
 
@@ -233,6 +234,27 @@ mod imp {
             });
 
             klass.install_property_action("message-toolbar.markdown", "markdown-enabled");
+
+            // Scheduled messages; both are enabled once the homeserver
+            // has said that it keeps them.
+            klass.install_action_async(
+                "message-toolbar.send-later",
+                None,
+                |obj, _, _| async move {
+                    obj.imp().send_later().await;
+                },
+            );
+            klass.install_action("message-toolbar.scheduled-messages", None, |obj, _, _| {
+                let Some(session) = obj
+                    .imp()
+                    .timeline
+                    .upgrade()
+                    .and_then(|timeline| timeline.room().session())
+                else {
+                    return;
+                };
+                scheduled::present_scheduled_messages(&session, obj);
+            });
         }
 
         fn instance_init(obj: &InitializingObject<Self>) {
@@ -464,6 +486,7 @@ mod imp {
             self.update_visible_page();
 
             obj.notify_timeline();
+            self.update_scheduling_actions();
             self.update_current_composer_state(old_timeline);
         }
 
@@ -1133,6 +1156,86 @@ mod imp {
 
             // Clear the composer state.
             composer_state.clear();
+        }
+
+        /// Enable the two scheduling actions if the homeserver keeps
+        /// messages for later. Off until it has answered.
+        pub(super) fn update_scheduling_actions(&self) {
+            let obj = self.obj();
+            obj.action_set_enabled("message-toolbar.send-later", false);
+            obj.action_set_enabled("message-toolbar.scheduled-messages", false);
+
+            let Some(session) = self
+                .timeline
+                .upgrade()
+                .and_then(|timeline| timeline.room().session())
+            else {
+                return;
+            };
+            spawn!(clone!(
+                #[weak]
+                obj,
+                async move {
+                    let client = session.client();
+                    if commune_core::session::scheduling_supported(&client).await {
+                        obj.action_set_enabled("message-toolbar.send-later", true);
+                        obj.action_set_enabled("message-toolbar.scheduled-messages", true);
+                    }
+                }
+            ));
+        }
+
+        /// Hand the message in the composer to the homeserver to send at
+        /// a time that is asked for. Only a message of its own: a reply,
+        /// an edit and a message in a thread are sent now or not at all.
+        async fn send_later(&self) {
+            let Some(_send_guard) = self.send_guard.try_lock() else {
+                return;
+            };
+            if !self.can_compose_message() {
+                return;
+            }
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
+            let obj = self.obj();
+
+            let composer_state = self.current_composer_state();
+            if composer_state.related_to().is_some() || timeline.thread_root().is_some() {
+                toast!(
+                    obj,
+                    gettext("A reply, an edit or a message in a thread cannot be scheduled")
+                );
+                return;
+            }
+            let Some(content) = ComposerParser::new(&composer_state, None)
+                .into_message_event_content(self.markdown_enabled.get())
+                .await
+            else {
+                toast!(
+                    obj,
+                    gettext("Write the message first, then choose when to send it")
+                );
+                return;
+            };
+
+            let Some(send_at_ms) = scheduled::ask_send_time(&*obj).await else {
+                return;
+            };
+
+            let matrix_room = timeline.room().matrix_room().clone();
+            match commune_core::session::schedule_message(&matrix_room, content.into(), send_at_ms)
+                .await
+            {
+                Ok(_) => {
+                    composer_state.clear();
+                    toast!(obj, gettext("Message scheduled"));
+                }
+                Err(error) => {
+                    error!("Could not schedule message: {error}");
+                    toast!(obj, scheduled::schedule_error_message(&error));
+                }
+            }
         }
 
         /// Open the emoji chooser in the message entry.

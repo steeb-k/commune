@@ -52,6 +52,8 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.PendingActions
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -240,6 +242,19 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
                     onVoice = { state.startVoiceRecording() },
                     onLocation = { state.shareLocation() },
                     onPoll = { state.openPollComposer() },
+                    canSchedule = { state.canSchedule(it) },
+                    onSchedule = if (state.schedulingSupported) {
+                        { body, at -> state.scheduleMessage(body, at) }
+                    } else {
+                        null
+                    },
+                    onScheduledList = if (state.schedulingSupported) {
+                        { state.showScheduledMessages() }
+                    } else {
+                        null
+                    },
+                    scheduledSent = state.scheduledDraftSent,
+                    onScheduledSentTaken = { state.takeScheduledDraftSent() },
                     members = state.composerMembers,
                     emoticons = state.composerEmoticons,
                     loadDraft = { state.app.loadDraft(room.roomId) },
@@ -256,6 +271,7 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
     EventActionSheet(state)
     ReactionChooserSheet(state)
     EventSourceDialog(state)
+    ScheduledMessagesSheet(state)
     AttachmentPreviewDialog(state)
     LocationPreviewDialog(state)
     PollCreatePage(state)
@@ -664,6 +680,123 @@ private fun EditHistorySheet(state: CommuneState) {
                     }
                     if (index != versions.lastIndex) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Ask for the day and then the time a message is to be sent, with the
+/// system's own two dialogs, and hand back the moment that was picked.
+/// The days offered are today to thirty days on, which is as far as the
+/// core lets a message be scheduled.
+private fun pickSendTime(context: android.content.Context, onPicked: (Long) -> Unit) {
+    val start = java.util.Calendar.getInstance().apply { add(java.util.Calendar.HOUR_OF_DAY, 1) }
+    val days = android.app.DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            android.app.TimePickerDialog(
+                context,
+                { _, hour, minute ->
+                    val picked = java.util.Calendar.getInstance().apply {
+                        set(year, month, day, hour, minute, 0)
+                        set(java.util.Calendar.MILLISECOND, 0)
+                    }
+                    onPicked(picked.timeInMillis)
+                },
+                start.get(java.util.Calendar.HOUR_OF_DAY),
+                start.get(java.util.Calendar.MINUTE),
+                android.text.format.DateFormat.is24HourFormat(context),
+            ).show()
+        },
+        start.get(java.util.Calendar.YEAR),
+        start.get(java.util.Calendar.MONTH),
+        start.get(java.util.Calendar.DAY_OF_MONTH),
+    )
+    val now = System.currentTimeMillis()
+    days.datePicker.minDate = now
+    days.datePicker.maxDate = now + 30L * 24 * 60 * 60 * 1000
+    days.show()
+}
+
+/// The messages the homeserver is holding for the account, in every room,
+/// each with a way to send it now or to drop it.
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduledMessagesSheet(state: CommuneState) {
+    val list = state.scheduledList ?: return
+    val messages = list.messages
+
+    ModalBottomSheet(onDismissRequest = { state.dismissScheduledMessages() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text("Scheduled Messages", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.size(12.dp))
+            when {
+                messages == null -> Text(
+                    "Loading…",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                list.failed -> Text(
+                    "Could not load the scheduled messages",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                messages.isEmpty() -> Text(
+                    "Nothing is scheduled. Choose Send Later in the composer’s menu to " +
+                        "have a message sent at a time you pick.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> messages.forEachIndexed { index, message ->
+                    val time = Clock.format(
+                        "EEE, MMM d, yyyy, ${Clock.pattern}",
+                        message.sendAtMs.toLong(),
+                    )
+                    Text(
+                        "${message.roomName} · $time",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val body = message.body
+                    if (body != null) {
+                        Text(
+                            body,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 4,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            "An encrypted message scheduled from another device",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontStyle = FontStyle.Italic,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { state.changeScheduledMessage(message.delayId, false) },
+                            enabled = !list.busy,
+                        ) {
+                            Text("Cancel Message", color = MaterialTheme.colorScheme.error)
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = { state.changeScheduledMessage(message.delayId, true) },
+                            enabled = !list.busy,
+                        ) {
+                            Text("Send Now")
+                        }
+                    }
+                    if (index != messages.lastIndex) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     }
                 }
             }
@@ -3220,6 +3353,16 @@ internal fun Composer(
     onLocation: (() -> Unit)? = null,
     // Opens the page a poll is written on.
     onPoll: (() -> Unit)? = null,
+    // Scheduled messages, where the homeserver keeps them: the first is
+    // handed what is written and says whether it can be scheduled, the
+    // second is handed it again with the time that was picked, and the
+    // third opens the list of what is waiting. `scheduledSent` turns true
+    // when the words have gone, for the entry to be emptied.
+    canSchedule: ((String) -> Boolean)? = null,
+    onSchedule: ((String, Long) -> Unit)? = null,
+    onScheduledList: (() -> Unit)? = null,
+    scheduledSent: Boolean = false,
+    onScheduledSentTaken: () -> Unit = {},
     members: List<io.github.steeb_k.commune.core.FfiMember> = emptyList(),
     emoticons: List<io.github.steeb_k.commune.core.FfiSticker> = emptyList(),
     // The room's saved draft, and where to keep it: the GTK composer
@@ -3244,6 +3387,12 @@ internal fun Composer(
     }
     val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(scheduledSent) {
+        if (scheduledSent) {
+            draft = androidx.compose.ui.text.input.TextFieldValue("")
+            onScheduledSentTaken()
+        }
+    }
     LaunchedEffect(focusRequest) {
         if (focusRequest == null) return@LaunchedEffect
         // Twice: at once, which is enough after a swipe, and again when the
@@ -3479,7 +3628,8 @@ internal fun Composer(
                     if (!justDismissed) attachMenuOpen = true
                 },
                 enabled = onAttach != null || onTakePhoto != null || onLocation != null ||
-                    onPickMedia != null || onRecordVideo != null || onPoll != null,
+                    onPickMedia != null || onRecordVideo != null || onPoll != null ||
+                    onSchedule != null,
             ) {
                 Icon(
                     androidx.compose.ui.res.painterResource(
@@ -3521,6 +3671,19 @@ internal fun Composer(
                     Triple("Attach File", Icons.Outlined.AttachFile, onAttach),
                     Triple("Share Location", Icons.Outlined.MyLocation, onLocation),
                     Triple("Poll", Icons.Outlined.Poll, onPoll),
+                    Triple(
+                        "Send Later",
+                        Icons.Outlined.Schedule,
+                        onSchedule?.let { schedule ->
+                            {
+                                val body = draft.text.trim()
+                                if (canSchedule?.invoke(body) != false) {
+                                    pickSendTime(context) { at -> schedule(body, at) }
+                                }
+                            }
+                        },
+                    ),
+                    Triple("Scheduled Messages", Icons.Outlined.PendingActions, onScheduledList),
                 )
                 for ((label, icon, action) in entries) {
                     if (action == null) continue

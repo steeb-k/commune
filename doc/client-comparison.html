@@ -1122,6 +1122,11 @@
     { f: "Ignoring a user", g: "Server", kind: "spec", tag: "Spec",
       c: { commune:1, fractal:1, ew:1, ex:1, ec:1, sc:1, fc:1, nh:1, nc:1, ci:1 } },
 
+    { f: "Scheduled messages", g: "Messaging", kind: "spec", tag: "Spec",
+      note: "A message the homeserver holds and sends at a chosen time (MSC4140, delayed events).",
+      c: { commune:1, fractal:0, ew:-1, ex:-1, ec:-1, sc:-1, fc:-1, nh:-1, nc:-1, ci:-1 },
+      cn: { commune:"Built 25 December 2026: Send Later and Scheduled Messages in the composer's menu of both applications, shown only where the homeserver keeps delayed events. Text only, up to 30 days ahead, with Send Now and Cancel. The other clients were not checked for this row." } },
+
     { f: "Storage used, and clearing the media cache", g: "Account", kind: "none", tag: "Client",
       note: "How much the account takes on the device, by kind, with a way to give it back.",
       c: { commune:1, fractal:0, ew:-1, ex:-1, ec:-1, sc:-1, fc:-1, nh:-1, nc:-1, ci:-1 },

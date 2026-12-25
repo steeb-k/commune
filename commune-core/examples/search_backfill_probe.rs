@@ -266,6 +266,43 @@ async fn main() -> anyhow::Result<()> {
                 commune_core::session::measure_storage(client.clone(), dir.clone(), dir).await;
             println!("after: {after:#?}");
         }
+        // Scheduled messages, against a homeserver that holds delayed
+        // events: `schedule <room> <seconds> <words>`, `scheduled`,
+        // `cancel <delay id>`, `send-now <delay id>`.
+        "schedule" => {
+            use commune_core::session as core;
+            let room_id = RoomId::parse(args.next().expect("room id"))?;
+            let seconds: u64 = args.next().expect("seconds").parse()?;
+            let words = args.collect::<Vec<_>>().join(" ");
+            client
+                .sync_once(matrix_sdk::config::SyncSettings::default())
+                .await?;
+            println!("supported: {}", core::scheduling_supported(&client).await);
+            let room = client.get_room(&room_id).expect("room");
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis() as u64;
+            let message = core::schedule_message(
+                &room,
+                ruma::events::room::message::RoomMessageEventContent::text_plain(words),
+                now + seconds * 1000,
+            )
+            .await;
+            println!("{message:?}");
+        }
+        "scheduled" => {
+            for message in commune_core::session::scheduled_messages(&client).await? {
+                println!("{message:?}");
+            }
+        }
+        "cancel" => {
+            let id = args.next().expect("delay id");
+            commune_core::session::cancel_scheduled(&client, id).await?;
+        }
+        "send-now" => {
+            let id = args.next().expect("delay id");
+            commune_core::session::send_scheduled_now(&client, id).await?;
+        }
         other => anyhow::bail!("unknown mode {other}"),
     }
 

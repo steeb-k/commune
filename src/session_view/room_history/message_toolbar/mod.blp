@@ -23,6 +23,20 @@ menu message-menu-model {
       action: "message-toolbar.markdown";
     }
   }
+
+  section {
+    item {
+      label: _("Send _Later…");
+      action: "message-toolbar.send-later";
+      hidden-when: "action-disabled";
+    }
+
+    item {
+      label: _("_Scheduled Messages…");
+      action: "message-toolbar.scheduled-messages";
+      hidden-when: "action-disabled";
+    }
+  }
 }
 
 template $MessageToolbar: Adw.Bin {

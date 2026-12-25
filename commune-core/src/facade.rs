@@ -5115,6 +5115,93 @@ impl CoreApp {
         })
     }
 
+    /// Whether the homeserver keeps a message and sends it at a chosen
+    /// time (MSC4140). The embedder offers scheduling only when it does.
+    pub async fn scheduling_supported(&self) -> bool {
+        let Ok(session) = self.session() else {
+            return false;
+        };
+        crate::session::scheduling_supported(&session.client()).await
+    }
+
+    /// Hand a message to the homeserver to send at the given time, in
+    /// milliseconds since the epoch and at most
+    /// [`MAX_SCHEDULE_DAYS`](crate::session::MAX_SCHEDULE_DAYS) ahead. The
+    /// message is composed as [`CoreApp::send_message()`] composes one;
+    /// in an encrypted room it is encrypted now.
+    pub async fn schedule_message(
+        &self,
+        room_id: String,
+        body: String,
+        mentions: Vec<FfiMention>,
+        emoticons: Vec<FfiSticker>,
+        send_at_ms: u64,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let permissions = room.permissions();
+        permissions.ensure_loaded().await;
+        let allow_at_room = !room.is_direct() && permissions.state().can_notify_room;
+
+        let Some(content) = crate::session::compose_message(
+            &composer_chunks(&body, &mentions, &emoticons, allow_at_room),
+            MARKDOWN_ENABLED,
+        ) else {
+            return Err(CoreError::from(
+                "There is no message to schedule".to_owned(),
+            ));
+        };
+
+        crate::session::schedule_message(room.matrix_room(), content.into(), send_at_ms)
+            .await
+            .map(|_| ())
+            .map_err(schedule_failure)
+    }
+
+    /// The messages the homeserver is holding for the account, in every
+    /// room, soonest first.
+    pub async fn scheduled_messages(&self) -> Result<Vec<FfiScheduledMessage>, CoreError> {
+        let session = self.session()?;
+        let messages = crate::session::scheduled_messages(&session.client())
+            .await
+            .map_err(schedule_failure)?;
+        let rooms = session.room_list();
+
+        Ok(messages
+            .into_iter()
+            .map(|message| FfiScheduledMessage {
+                room_name: rooms
+                    .get(&message.room_id)
+                    .and_then(|room| match room.display_name() {
+                        RoomDisplayName::Named(name) | RoomDisplayName::EmptyWas(name) => {
+                            Some(name)
+                        }
+                        RoomDisplayName::Empty | RoomDisplayName::Unknown => None,
+                    })
+                    .unwrap_or_else(|| message.room_id.to_string()),
+                delay_id: message.delay_id,
+                room_id: message.room_id.to_string(),
+                send_at_ms: message.send_at_ms,
+                body: message.body,
+            })
+            .collect())
+    }
+
+    /// Have the homeserver drop the given scheduled message unsent.
+    pub async fn cancel_scheduled_message(&self, delay_id: String) -> Result<(), CoreError> {
+        let session = self.session()?;
+        crate::session::cancel_scheduled(&session.client(), delay_id)
+            .await
+            .map_err(schedule_failure)
+    }
+
+    /// Have the homeserver send the given scheduled message now.
+    pub async fn send_scheduled_message_now(&self, delay_id: String) -> Result<(), CoreError> {
+        let session = self.session()?;
+        crate::session::send_scheduled_now(&session.client(), delay_id)
+            .await
+            .map_err(schedule_failure)
+    }
+
     /// Whether the search index is filled in the background: three months
     /// of every encrypted room, paged back so that a search finds what
     /// this device never loaded. On unless it was switched off.
@@ -9341,6 +9428,38 @@ pub struct FfiStorageUsage {
     pub audio: FfiMediaKindUsage,
     /// Other files among the kept messages.
     pub files: FfiMediaKindUsage,
+}
+
+/// A message the homeserver is holding to send later.
+#[derive(uniffi::Record, Clone)]
+pub struct FfiScheduledMessage {
+    /// The homeserver's name for it, for cancelling or sending now.
+    pub delay_id: String,
+    /// The room it goes to.
+    pub room_id: String,
+    /// The name of that room, or its ID when the room is not known here.
+    pub room_name: String,
+    /// When it is sent, in milliseconds since the epoch.
+    pub send_at_ms: u64,
+    /// What it says. `None` for an encrypted message that was scheduled
+    /// from another device.
+    pub body: Option<String>,
+}
+
+/// The sentence for a failure of scheduling.
+fn schedule_failure(error: crate::session::ScheduleError) -> CoreError {
+    use crate::session::ScheduleError;
+
+    tracing::error!("Scheduled messages: {error}");
+    CoreError::from(match error {
+        ScheduleError::InPast => "That time has already passed".to_owned(),
+        ScheduleError::TooFarAhead => format!(
+            "A message can be scheduled up to {} days ahead",
+            crate::session::MAX_SCHEDULE_DAYS
+        ),
+        ScheduleError::Unsupported => "Your homeserver does not keep messages for later".to_owned(),
+        _ => "Could not reach the scheduled messages".to_owned(),
+    })
 }
 
 /// How many media messages of one kind are kept, and how many bytes of
