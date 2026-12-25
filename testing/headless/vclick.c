@@ -1,4 +1,5 @@
-// vclick W H x y [x y ...] [scroll N] — pointer clicks in a wlroots compositor
+// vclick W H x y [x y ...] [scroll N] [right 0] — pointer clicks in a wlroots
+// compositor. After `right 0` every click is with the secondary button.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,7 @@ int main(int argc, char **argv) {
   if (!mgr) { fprintf(stderr, "no virtual pointer manager\n"); return 1; }
   struct zwlr_virtual_pointer_v1 *p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(mgr, NULL);
   wl_display_roundtrip(dpy); usleep(300000);
-  int W = atoi(argv[1]), H = atoi(argv[2]); uint32_t t = 1000;
+  int W = atoi(argv[1]), H = atoi(argv[2]); uint32_t t = 1000, button = 0x110;
   for (int i = 3; i + 1 < argc; i += 2) {
     if (!strcmp(argv[i], "scroll")) {
       int n = atoi(argv[i + 1]);
@@ -32,14 +33,15 @@ int main(int argc, char **argv) {
       }
       continue;
     }
+    if (!strcmp(argv[i], "right")) { button = 0x111; continue; }
     int x = atoi(argv[i]), y = atoi(argv[i + 1]);
     zwlr_virtual_pointer_v1_motion_absolute(p, t += 20, x - 2, y - 2, W, H); zwlr_virtual_pointer_v1_frame(p);
     wl_display_roundtrip(dpy); usleep(80000);
     zwlr_virtual_pointer_v1_motion_absolute(p, t += 20, x, y, W, H); zwlr_virtual_pointer_v1_frame(p);
     wl_display_roundtrip(dpy); usleep(200000);
-    zwlr_virtual_pointer_v1_button(p, t += 20, 0x110, 1); zwlr_virtual_pointer_v1_frame(p);
+    zwlr_virtual_pointer_v1_button(p, t += 20, button, 1); zwlr_virtual_pointer_v1_frame(p);
     wl_display_roundtrip(dpy); usleep(80000);
-    zwlr_virtual_pointer_v1_button(p, t += 20, 0x110, 0); zwlr_virtual_pointer_v1_frame(p);
+    zwlr_virtual_pointer_v1_button(p, t += 20, button, 0); zwlr_virtual_pointer_v1_frame(p);
     wl_display_roundtrip(dpy); usleep(500000);
   }
   zwlr_virtual_pointer_v1_destroy(p); wl_display_roundtrip(dpy);

@@ -4098,6 +4098,42 @@ class CommuneState(context: Context) {
         actionSheetEvent = null
     }
 
+    /// The versions of an edited message, for the sheet that lists them:
+    /// `versions` is null while they are being fetched.
+    class EditHistory(
+        val versions: List<io.github.steeb_k.commune.core.FfiEditRevision>?,
+        val failed: Boolean = false,
+    )
+
+    var editHistory by mutableStateOf<EditHistory?>(null)
+        private set
+
+    /// Open the sheet with the versions of the given message. It opens at
+    /// once and fills when they arrive: the homeserver may have to be
+    /// asked.
+    fun showEditHistory(event: FfiTimelineItem.Event) {
+        val roomId = openRoom?.roomId ?: return
+        val eventId = event.eventId ?: return
+        val pending = EditHistory(null)
+        editHistory = pending
+        thread {
+            runBlocking {
+                val fresh = try {
+                    EditHistory(app.editHistory(roomId, eventId))
+                } catch (_: Exception) {
+                    EditHistory(emptyList(), failed = true)
+                }
+                // Not if the sheet was closed, or opened for another
+                // message, in the meantime.
+                main.post { if (editHistory === pending) editHistory = fresh }
+            }
+        }
+    }
+
+    fun dismissEditHistory() {
+        editHistory = null
+    }
+
     /// The quick reactions the action sheet offers, in the core's order:
     /// the account's most used first, the defaults filling out the seven.
     /// Kept between openings so the sheet never opens on an empty row.

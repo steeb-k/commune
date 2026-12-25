@@ -2088,3 +2088,21 @@ Not seen on our own homeserver or with another client in the picture.
       same.
 * [ ] An account on a homeserver that does not support this (matrix.org at
       the time of writing?) shows no such row.
+
+## Edit history — `doc/edit-history.md` — 25 December 2026
+
+Item 2 of `doc/sdk-0.21-plan.md`. Seen in the hidden desktop and on the
+emulator, in a room that is not encrypted, on a message another account
+edited twice. Not seen: an encrypted room, a thread, the pinned list, a
+version that cannot be decrypted, our own homeserver.
+
+* [ ] Desktop: the menu of an edited message has **Edit History**; a message
+      that was never edited does not.
+* [ ] The dialog lists Original, each Edit and Current, oldest first, with
+      times that are right.
+* [ ] The same in an encrypted room, for a message edited before this
+      session signed in.
+* [ ] Android: a tap on "(edited)" opens the sheet with the same list.
+* [ ] Android: **Edit History** in the long-press sheet does the same, from a
+      thread and from the pinned list too.
+* [ ] An edited caption under a picture lists its captions.

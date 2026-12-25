@@ -186,6 +186,46 @@ async fn upload_gif(
     }
 }
 
+/// One version of a message: what it said and when that was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditRevision {
+    /// When this version was sent, in milliseconds since the epoch.
+    pub timestamp_ms: Option<u64>,
+    /// What this version said.
+    pub content: EditRevisionContent,
+}
+
+/// What one version of a message said, as far as a list of versions has
+/// to tell them apart. Not a sentence: the embedder words the last three.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditRevisionContent {
+    /// Its text: the body of a message, or the caption or the file name
+    /// of one that carries a file.
+    Text(String),
+    /// This version could not be decrypted.
+    UnableToDecrypt,
+    /// This version was removed.
+    Removed,
+    /// Something that has no text to show: a sticker, a poll, a call.
+    Other,
+}
+
+impl EditRevisionContent {
+    fn from_content(content: &matrix_sdk_ui::timeline::TimelineItemContent) -> Self {
+        use matrix_sdk_ui::timeline::{MsgLikeKind, TimelineItemContent};
+
+        let TimelineItemContent::MsgLike(msg_like) = content else {
+            return Self::Other;
+        };
+        match &msg_like.kind {
+            MsgLikeKind::Message(message) => Self::Text(message.body().to_owned()),
+            MsgLikeKind::UnableToDecrypt(_) => Self::UnableToDecrypt,
+            MsgLikeKind::Redacted => Self::Removed,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// The timeline of a room.
 ///
 /// Cheap to clone; every clone shares the same state.
@@ -524,6 +564,36 @@ impl Timeline {
             MsgLikeKind::Sticker(sticker) => Some(sticker.content().clone().into()),
             _ => None,
         }
+    }
+
+    /// Every version of the given message, oldest first: what was sent,
+    /// then each edit in the order it was made. From the event cache, or
+    /// from the homeserver for what the cache does not hold. Empty when
+    /// the message cannot be found.
+    ///
+    /// It does not matter which timeline of the room is asked: the lookup
+    /// is by event ID and works from a thread or the pinned list as well.
+    pub async fn edit_revisions(
+        &self,
+        event_id: OwnedEventId,
+    ) -> Result<Vec<EditRevision>, TimelineError> {
+        let matrix_timeline = self
+            .matrix_timeline()
+            .await
+            .ok_or(TimelineError::NoTimeline)?;
+
+        let revisions = RUNTIME
+            .spawn(async move { matrix_timeline.edit_revisions(&event_id).await })
+            .await
+            .expect("task was not aborted")?;
+
+        Ok(revisions
+            .into_iter()
+            .map(|revision| EditRevision {
+                timestamp_ms: revision.timestamp.map(|timestamp| timestamp.get().into()),
+                content: EditRevisionContent::from_content(&revision.content),
+            })
+            .collect())
     }
 
     /// The underlying SDK timeline, built on first use.

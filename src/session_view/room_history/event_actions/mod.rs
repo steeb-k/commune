@@ -1,4 +1,5 @@
 mod context_menu;
+mod edit_history_dialog;
 mod group;
 mod properties_dialog;
 mod quick_reaction_chooser;

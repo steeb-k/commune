@@ -18,6 +18,7 @@ H=${COMMUNE_HEADLESS:-/tmp/commune-headless}
 $D "python3 testing/headless/ax.py tree"            # what is on screen
 $D "python3 testing/headless/ax.py click 'button::Log In'"
 $D "$H/vclick 1100 900 397 609"                     # a pointer click at x y
+$D "$H/vclick 1100 900 right 0 397 609"             # the same with the secondary button
 $D "wtype -s 700 -d 20 'some text'"                 # keys, to what has focus
 $D "grim $H/shot.png"                               # a screenshot
 touch $H/quit                                       # the end

@@ -4031,6 +4031,54 @@ impl CoreApp {
             .expect("task was not aborted")
     }
 
+    /// Every version of the given message, oldest first: what was sent
+    /// and then each edit, with its time. Empty when the message cannot
+    /// be found.
+    pub async fn edit_history(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> Result<Vec<FfiEditRevision>, CoreError> {
+        let room = self.room(&room_id)?;
+        let event_id = parse_event_id(&event_id)?;
+
+        RUNTIME
+            .spawn(async move {
+                room.live_timeline()
+                    .edit_revisions(event_id)
+                    .await
+                    .map_err(|error| timeline_failure(error, "Could not load the edits"))
+            })
+            .await
+            .expect("task was not aborted")
+            .map(|revisions| {
+                revisions
+                    .into_iter()
+                    .map(|revision| {
+                        use crate::session::EditRevisionContent;
+
+                        let (kind, body) = match revision.content {
+                            EditRevisionContent::Text(body) => (FfiEditRevisionKind::Text, body),
+                            EditRevisionContent::UnableToDecrypt => {
+                                (FfiEditRevisionKind::UnableToDecrypt, String::new())
+                            }
+                            EditRevisionContent::Removed => {
+                                (FfiEditRevisionKind::Removed, String::new())
+                            }
+                            EditRevisionContent::Other => {
+                                (FfiEditRevisionKind::Other, String::new())
+                            }
+                        };
+                        FfiEditRevision {
+                            timestamp_ms: revision.timestamp_ms,
+                            kind,
+                            body,
+                        }
+                    })
+                    .collect()
+            })
+    }
+
     /// Redact the given event in the given room.
     pub async fn redact_event(&self, room_id: String, event_id: String) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
@@ -9222,6 +9270,30 @@ impl CoreApp {
         self.set_active_session(session_id);
         Ok(())
     }
+}
+
+/// One version of a message.
+#[derive(uniffi::Record, Clone)]
+pub struct FfiEditRevision {
+    /// When this version was sent, in milliseconds since the epoch.
+    pub timestamp_ms: Option<u64>,
+    /// What kind of thing this version is.
+    pub kind: FfiEditRevisionKind,
+    /// Its text, for [`FfiEditRevisionKind::Text`]; empty otherwise.
+    pub body: String,
+}
+
+/// What one version of a message is.
+#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq)]
+pub enum FfiEditRevisionKind {
+    /// Text: a message's body, or a file's caption or name.
+    Text,
+    /// It could not be decrypted.
+    UnableToDecrypt,
+    /// It was removed.
+    Removed,
+    /// Something with no text to show.
+    Other,
 }
 
 /// The refusing of every invitation by the homeserver.

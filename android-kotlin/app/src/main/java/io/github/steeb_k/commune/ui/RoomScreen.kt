@@ -615,6 +615,82 @@ internal fun ComposerActionBar(state: CommuneState) {
 /// to a message without a composer, and the way to it in the room.
 internal enum class SheetPlace { Room, Thread, Pinned }
 
+/// The versions of an edited message, oldest first: `doc/edit-history.md`.
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun EditHistorySheet(state: CommuneState) {
+    val history = state.editHistory ?: return
+    val versions = history.versions
+
+    ModalBottomSheet(onDismissRequest = { state.dismissEditHistory() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text("Message Edits", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.size(12.dp))
+            when {
+                versions == null -> Text(
+                    "Loading…",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                history.failed -> Text(
+                    "Could not load the edits",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                versions.isEmpty() -> Text(
+                    "No edits found",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> versions.forEachIndexed { index, version ->
+                    val which = when (index) {
+                        0 -> "Original"
+                        versions.lastIndex -> "Current"
+                        else -> "Edit"
+                    }
+                    val time = version.timestampMs?.toLong()?.let {
+                        Clock.format("MMM d, yyyy, ${Clock.pattern}", it)
+                    }
+                    Text(
+                        if (time != null) "$which · $time" else which,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val isText =
+                        version.kind == io.github.steeb_k.commune.core.FfiEditRevisionKind.TEXT
+                    val words = when (version.kind) {
+                        io.github.steeb_k.commune.core.FfiEditRevisionKind.TEXT -> version.body
+                        io.github.steeb_k.commune.core.FfiEditRevisionKind.UNABLE_TO_DECRYPT ->
+                            "This version could not be decrypted"
+                        io.github.steeb_k.commune.core.FfiEditRevisionKind.REMOVED ->
+                            "This version was removed"
+                        io.github.steeb_k.commune.core.FfiEditRevisionKind.OTHER ->
+                            "This version has no text to show"
+                    }
+                    if (isText) {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(words, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    } else {
+                        Text(
+                            words,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontStyle = FontStyle.Italic,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (index != versions.lastIndex) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The long-press action sheet: quick reactions, then the event actions,
 /// the ones reached for most first and the destructive one last.
 ///
@@ -625,6 +701,8 @@ internal enum class SheetPlace { Room, Thread, Pinned }
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlace.Room) {
+    // Here because every screen with messages composes this one.
+    EditHistorySheet(state)
     val pressed = state.actionSheetEvent ?: return
     // The sheet follows the message: a reaction or a pin made from another
     // device while it is open shows.
@@ -712,6 +790,12 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
                 ) {
                     SheetAction("Edit", Icons.Outlined.Edit) {
                         state.startEdit(event)
+                        state.dismissActionSheet()
+                    }
+                }
+                if (sent && event.isEdited) {
+                    SheetAction("Edit History", Icons.Outlined.Edit) {
+                        state.showEditHistory(event)
                         state.dismissActionSheet()
                     }
                 }
@@ -2282,6 +2366,7 @@ internal fun MessageBubble(
                             "(edited)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clickable { state.showEditHistory(event) },
                         )
                     }
                     if (showShield) {

@@ -112,8 +112,9 @@ pub use self::{
     thread_counts::{ThreadCountMap, ThreadCounts},
     thread_list::{ContentPreview, ThreadList, ThreadListError},
     timeline::{
-        DuplicateGuard, MAX_BATCH_SIZE, MediaMeasure, ReceiptPosition, Timeline, TimelineError,
-        TimelineFocusKind, caption_content, check_upload_size, superseded_positions,
+        DuplicateGuard, EditRevision, EditRevisionContent, MAX_BATCH_SIZE, MediaMeasure,
+        ReceiptPosition, Timeline, TimelineError, TimelineFocusKind, caption_content,
+        check_upload_size, superseded_positions,
     },
     upgrade::{UpgradeInfo, cmp_room_versions},
 };

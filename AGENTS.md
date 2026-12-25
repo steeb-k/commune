@@ -60,6 +60,7 @@ timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,
 `doc/policy-lists.md` for reading the moderation policy rules,
 `doc/guardrails.md` for the small guards from the SDK audit,
 `doc/invite-blocking.md` for the switch that refuses every invitation,
+`doc/edit-history.md` for the earlier versions of an edited message,
 `doc/android-notifications.md` for the Android message notifications,
 `doc/android-room-screen.md` for long press, swipe to reply and Take Photo
 in the Android room,

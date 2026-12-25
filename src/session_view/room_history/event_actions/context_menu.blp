@@ -121,6 +121,12 @@ menu event-actions-menu {
     }
 
     item {
+      label: _("Edit Histor_y");
+      action: "event.edit-history";
+      hidden-when: "action-missing";
+    }
+
+    item {
       label: _("_Properties");
       action: "event.properties";
       hidden-when: "action-missing";

@@ -1112,6 +1112,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_discover_login(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_edit_history(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_edit_message(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_emoticon_packs(
@@ -1667,6 +1669,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_discard_local_echo(`ptr`: Long,`roomId`: RustBuffer.ByValue,`uniqueId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_discover_login(`ptr`: Long,`homeserver`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_edit_history(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_edit_message(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`newBody`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`emoticons`: RustBuffer.ByValue,
     ): Long
@@ -2457,6 +2461,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_discover_login() and 0xFFFF) != 47860) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_edit_history() and 0xFFFF) != 39280) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_edit_message() and 0xFFFF) != 27466) {
@@ -5095,6 +5102,13 @@ public interface CoreAppInterface {
     suspend fun `discoverLogin`(`homeserver`: kotlin.String): FfiLoginMethods
     
     /**
+     * Every version of the given message, oldest first: what was sent
+     * and then each edit, with its time. Empty when the message cannot
+     * be found.
+     */
+    suspend fun `editHistory`(`roomId`: kotlin.String, `eventId`: kotlin.String): List<FfiEditRevision>
+    
+    /**
      * Replace the given event's content with the given plain text.
      *
      * The mentions and emoticons are the ones the new text holds, found
@@ -7391,6 +7405,34 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeFfiLoginMethods.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Every version of the given message, oldest first: what was sent
+     * and then each edit, with its time. Empty when the message cannot
+     * be found.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `editHistory`(`roomId`: kotlin.String, `eventId`: kotlin.String) : List<FfiEditRevision> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_edit_history(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeFfiEditRevision.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -15910,6 +15952,61 @@ public object FfiConverterTypeFfiDevice: FfiConverterRustBuffer<FfiDevice> {
 
 
 /**
+ * One version of a message.
+ */
+data class FfiEditRevision (
+    /**
+     * When this version was sent, in milliseconds since the epoch.
+     */
+    var `timestampMs`: kotlin.ULong?
+    , 
+    /**
+     * What kind of thing this version is.
+     */
+    var `kind`: FfiEditRevisionKind
+    , 
+    /**
+     * Its text, for [`FfiEditRevisionKind::Text`]; empty otherwise.
+     */
+    var `body`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiEditRevision: FfiConverterRustBuffer<FfiEditRevision> {
+    override fun read(buf: ByteBuffer): FfiEditRevision {
+        return FfiEditRevision(
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterTypeFfiEditRevisionKind.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiEditRevision) = (
+            FfiConverterOptionalULong.allocationSize(value.`timestampMs`) +
+            FfiConverterTypeFfiEditRevisionKind.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`body`)
+    )
+
+    override fun write(value: FfiEditRevision, buf: ByteBuffer) {
+            FfiConverterOptionalULong.write(value.`timestampMs`, buf)
+            FfiConverterTypeFfiEditRevisionKind.write(value.`kind`, buf)
+            FfiConverterString.write(value.`body`, buf)
+    }
+}
+
+
+
+/**
  * A GIF the picker can present and send.
  */
 data class FfiGif (
@@ -20653,6 +20750,57 @@ public object FfiConverterTypeFfiCryptoIdentityState: FfiConverterRustBuffer<Ffi
 
 
 /**
+ * What one version of a message is.
+ */
+
+enum class FfiEditRevisionKind {
+    
+    /**
+     * Text: a message's body, or a file's caption or name.
+     */
+    TEXT,
+    /**
+     * It could not be decrypted.
+     */
+    UNABLE_TO_DECRYPT,
+    /**
+     * It was removed.
+     */
+    REMOVED,
+    /**
+     * Something with no text to show.
+     */
+    OTHER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiEditRevisionKind: FfiConverterRustBuffer<FfiEditRevisionKind> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiEditRevisionKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiEditRevisionKind) = 4UL
+
+    override fun write(value: FfiEditRevisionKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * What kind of event a timeline item is.
  */
 sealed class FfiEventKind {
@@ -24856,6 +25004,34 @@ public object FfiConverterSequenceTypeFfiDevice: FfiConverterRustBuffer<List<Ffi
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiDevice.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiEditRevision: FfiConverterRustBuffer<List<FfiEditRevision>> {
+    override fun read(buf: ByteBuffer): List<FfiEditRevision> {
+        val len = buf.getInt()
+        return List<FfiEditRevision>(len) {
+            FfiConverterTypeFfiEditRevision.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiEditRevision>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiEditRevision.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiEditRevision>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiEditRevision.write(it, buf)
         }
     }
 }

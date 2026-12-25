@@ -7,7 +7,7 @@ use matrix_sdk_ui::timeline::MembershipChange;
 use ruma::events::room::{message::MessageType, power_levels::PowerLevelUserAction};
 use tracing::error;
 
-use super::EventPropertiesDialog;
+use super::{EventPropertiesDialog, edit_history_dialog::present_edit_history_dialog};
 use crate::{
     components::{
         RoomMemberDestructiveAction, confirm_report_dialog,
@@ -85,6 +85,22 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     ))
                     .build(),
             ]);
+
+            // The versions of a message that was edited.
+            if event.is_edited() {
+                action_group.add_action_entries([gio::ActionEntry::builder("edit-history")
+                    .activate(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_, _, _| {
+                            let Some(event) = imp.event() else {
+                                return;
+                            };
+                            present_edit_history_dialog(&event, &*imp.obj());
+                        }
+                    ))
+                    .build()]);
+            }
 
             // Nobody reports what they said themselves: the report goes to
             // the homeserver's administrators about the sender.

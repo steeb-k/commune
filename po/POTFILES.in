@@ -193,6 +193,7 @@ src/session_view/room_history/call_row.rs
 src/session_view/room_history/divider_row.rs
 src/session_view/room_history/event_actions/context_menu.blp
 src/session_view/room_history/event_actions/context_menu.rs
+src/session_view/room_history/event_actions/edit_history_dialog.rs
 src/session_view/room_history/event_actions/group.rs
 src/session_view/room_history/event_actions/properties_dialog.blp
 src/session_view/room_history/event_actions/properties_dialog.rs
