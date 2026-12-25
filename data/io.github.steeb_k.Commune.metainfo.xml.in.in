@@ -73,6 +73,28 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc13" type="development" date="2026-12-25">
+      <description>
+        <p>
+          The thirteenth release candidate corrects verifying a session and the camera in
+          calls on Linux.
+        </p>
+        <ul>
+          <li>
+            On Android, accepting a verification request no longer starts comparing emoji by
+            itself, which could leave both sessions waiting. You choose: compare emoji, or
+            scan the QR code.
+          </li>
+          <li>
+            On the desktop, a verification that is finished no longer stays in the sidebar.
+          </li>
+          <li>
+            In the Flatpak, a video call asks for the camera and sends it. It used to send
+            colored test bars.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc12" type="development" date="2026-12-25">
       <description>
         <p>
