@@ -74,6 +74,24 @@ fun AppSettingsScreen(state: CommuneState) {
         SettingsGroup("Media")
         MediaRows(state)
 
+        SettingsGroup("Search")
+        SettingSwitch(
+            title = "Make Older Messages Searchable",
+            subtitle = "Fetch the last three months of every encrypted room in the " +
+                "background, so that a search finds messages this device never loaded",
+            checked = state.searchFill.enabled,
+            onChange = { state.searchFill.changeEnabled(it) },
+        )
+        if (state.searchFill.enabled) {
+            SettingSwitch(
+                title = "Also on Mobile Data",
+                subtitle = "Otherwise the older messages are fetched only on a " +
+                    "connection that is not metered",
+                checked = state.searchFill.onMobileData,
+                onChange = { state.searchFill.changeOnMobileData(it) },
+            )
+        }
+
         SettingsGroup("About")
         UpdateRows()
 

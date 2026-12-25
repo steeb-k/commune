@@ -166,6 +166,16 @@ template $AccountSettingsGeneralPage: Adw.PreferencesPage {
     }
   }
 
+  Adw.PreferencesGroup search_group {
+    title: _("Search");
+
+    Adw.SwitchRow search_backfill_row {
+      title: _("Make Older Messages Searchable");
+      subtitle: _("Fetch the last three months of every encrypted room in the background, so that a search finds messages this device never loaded.");
+      notify::active => $search_backfill_changed() swapped;
+    }
+  }
+
   Adw.PreferencesGroup {
     title: _("Privacy");
 

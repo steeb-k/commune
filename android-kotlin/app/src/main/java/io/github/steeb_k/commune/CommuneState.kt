@@ -107,6 +107,10 @@ class CommuneState(context: Context) {
     /// Where saved media goes, and the saving of new media on its own.
     val mediaSaver = MediaSaver(appContext) { app }
 
+    /// The filling of the search index in the background, and when it may
+    /// use the connection.
+    val searchFill = SearchIndexFill(appContext) { app }
+
     /// The saves of whole rooms, which run in the background and carry on
     /// across restarts.
     val saveJobs = MediaSaveJobs(appContext, { app }, mediaSaver)
@@ -403,6 +407,7 @@ class CommuneState(context: Context) {
                 if (securityState == null) checkSessionSetup()
                 shareShortcuts.update(rooms)
                 mediaSaver.onRooms(rooms)
+                searchFill.start()
                 // The session is ready, so a save that was cut off by the
                 // last end of the process can carry on.
                 if (!savesWoken) {

@@ -153,6 +153,19 @@ fun RoomSearchScreen(state: CommuneState, room: FfiRoom) {
                 // index only knows what arrived after it existed; the GTK
                 // search page offers the same button in the same place.
                 if (room.isEncrypted) {
+                    // How far back the index goes in this room, which is
+                    // what an empty answer most needs beside it.
+                    val coverage = remember(room.roomId, searched) {
+                        state.searchFill.coverageText(room.roomId)
+                    }
+                    if (coverage != null && state.roomSearchError == null) {
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            coverage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Spacer(Modifier.size(8.dp))
                     androidx.compose.material3.OutlinedButton(
                         onClick = { state.reindexRoomSearch(query.trim()) },

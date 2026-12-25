@@ -190,9 +190,170 @@ Three things about where the button appears:
   stops — see the two `LoadingState::Error` arms in `reindex()`, one for the
   task dying and one for the index refusing.
 
+The button is kept now that the sweep below exists. What it does is not what
+the sweep does: it re-offers what is loaded, at once, in the one room, and it
+is the only remedy on Windows, where there is no sweep.
+
 `doc/macos.md` carries this as row 40 of its by-hand list, with a note that it
 is not a macOS problem, so that nobody tests a bundle and goes looking for a
 port bug.
+
+## The sweep that fills the index
+
+Since 25 December 2026 (`doc/sdk-0.21-plan.md`, item 1). Everything above
+makes searchable what the device has loaded. This makes it load: **every
+joined encrypted room that is not a space is paged back about three months in
+the background**, so that a search finds a message this device never showed.
+It is `SearchBackfill` in `commune-core/src/session/search_backfill.rs`, one
+for each session, reached through `Session::search_backfill()` — which builds
+it on first use and starts it, so the embedder asks for it once the session
+is ready, as it does for the media saver.
+
+### Not the SDK's sweep
+
+`EventCache::run_search_backfill()` exists and is not called. It does nothing
+unless the client is built with `with_enable_automatic_back_pagination(true)`,
+a switch that also lets the SDK page rooms back for the room list's latest
+message and for read receipts; it pages unencrypted rooms, which are never
+searched on the device; it reports nothing; and the queue under it is public
+with private requests, so it cannot be driven from outside. What is kept of it
+is its order and its one trick with memory.
+
+### How a run goes
+
+* **Twenty seconds after the session is ready**, then again six hours after a
+  run ends — fifteen minutes when a room was left short — or at once when the
+  switch or the connection changes. A later run walks a finished room only
+  back to where its last complete walk began, less an hour: that is what
+  closes the gap a limited sync leaves, and on a quiet room it asks the
+  homeserver nothing.
+* **Three passes**: every room back one week, then every room back four, then
+  every room back thirteen (`PASSES`), the room written in last first. So the
+  last week of everything is searchable within minutes of a first start, and
+  three months of the busiest room does not hold the rest up. Each pass caps
+  the requests it spends on one room at 10, 40 and 150; a room that spends its
+  cap is carried on by the next run from what is stored.
+* **A page is `RoomEventCache::pagination().run_backwards_once(30)`.** An event
+  that arrives that way is indexed by the SDK as the cache stores it, and
+  again if it could only be decrypted a moment later — the keys of old
+  messages come from the backup one failure at a time, and since `matrix-sdk`
+  0.20 the index hears of the redecryption. Seen: on a device signed in
+  seconds earlier, whose every key came from the backup, the words planted 7,
+  25, 60 and 85 days back were all found after one run, with nothing handed
+  to the index by us.
+* **A page that comes from the store** was not necessarily ever indexed: it
+  may have been stored by a build that had no index. Those events are handed
+  to the index (`hand_over()`, in batches of 600) unless the sweep has been
+  through them before, which the room's record says.
+* **A subscription to the room is held for the walk and dropped at its end**
+  (`RoomEventCache::subscribe()`). Dropping the last subscriber is the only
+  thing that makes the cache let go of all but its newest chunk; without it
+  every event fetched would stay in memory until the application closed. It
+  also means a walk holds everything it has been through, which is why
+  **one walk stops at 12,000 events** (`MAX_WALK_EVENTS`). A room with more
+  than that in three months is covered that far and counts as covered.
+* **0.3 s after each request and 0.2 s between rooms.** Nothing else is done
+  to give way to the room that is open; on the test homeserver nothing needed
+  it.
+* **It stops** when the switch goes off (in the middle of a room, keeping what
+  it reached), when the embedder says the connection may not be used, and at
+  logout (`SessionInner::clean_up()`); dropping the session aborts it. A
+  request that fails is tried again after 30 s, 2, 10 and 30 minutes, and
+  then the room is left for the next run.
+
+### The record
+
+`search_backfill/record.json` and `config.json`, **beside the index** —
+in the session's cache directory on the desktop, with its data on Android
+(`matrix::search_backfill_dir()`). Beside it on purpose: whatever takes the
+index away takes the record of having filled it, and a record that outlived
+its index would keep the sweep from filling the new one. For each room: the
+oldest timestamp reached, whether that was the start of the room, and when
+the last complete walk began. `SearchBackfill::forget()` empties it.
+
+**What does not reset it**: the SDK recreating a room's index because it
+cannot open it, as the move to `matrix-sdk` 0.20 did to every room. The
+record would then say "covered" over an empty index. Nothing detects that;
+an SDK bump that changes the index's key derivation again has to delete
+`search_backfill/` in the same migration.
+
+### What it cost, measured
+
+`commune-core/examples/search_backfill_probe.rs` signs in as a new device,
+recovers, runs one sweep and says what it grew. On the test homeserver, a
+debug build, 22 encrypted rooms of which one holds 6,000 messages across 120
+days (seeded with their real timestamps by encrypting with a bot's session
+and sending through the application service):
+
+| | |
+| --- | --- |
+| A first run, nothing stored | 207 requests, 5,196 events, 92 to 103 s |
+| The event cache | 4 MB to 31 MB: about 5 KB a message, both forms of it |
+| The index | 1.3 MB for all of it |
+| Memory at the end of that run | 58 MB to about 330 MB resident; 167 MB after asking glibc to give back what was free; 705 events still held by the cache |
+| The same history again, from the store | no requests, 12 s |
+| A run with nothing to do | no requests, 4.5 s |
+| Switched off after 12 s | stopped inside a second, 13 rooms recorded |
+| The connection cut for 20 s | waited, carried on, finished |
+
+Requests for room keys are not in those counts. The memory is the number to
+watch: it is a debug build on glibc, half of it is the allocator not giving
+back, and neither says what Android does. **Not measured**: a real account,
+a phone's battery, a release build, and the homeserver's rate limit — the
+test homeserver has none for these users.
+
+**A request can bring nothing and still be progress.** A device that was
+online while a room was busy holds that stretch as many small pieces with a
+gap between each, and paging back through it spends one request on every gap
+to learn that nothing is missing there — the SDK then drops the gap and the
+next page comes from the store. Seen in the hidden desktop and on the
+emulator, both of which had received the 6,000 messages as they were seeded:
+28 requests for 90 new events. The first version of the walk took 25 such
+answers in a row for a stall and gave the room up for that run; the next run
+finished it, since a closed gap stays closed. Now only empty answers from
+the store count toward giving up, the cap of the pass bounds the rest, and a
+run that leaves a room short comes back in fifteen minutes, not six hours.
+
+### What the user sees
+
+* **A switch**, on by default: **Make Older Messages Searchable**, in Account
+  Settings under Search on the desktop and in the application's settings on
+  Android. It is kept in `config.json` with the record, so it is the
+  session's — on the desktop. Android keeps it in its own preferences and
+  tells the core at every start, because that page holds what is the
+  application's (`doc/android-settings.md`). The group is hidden where
+  `SearchBackfill::is_supported()` is false.
+* **On Android, a second switch: Also on Mobile Data**, off by default.
+  `SearchIndexFill.kt` follows the default network and tells the core whether
+  it may be used (`set_search_backfill_network_allowed`); on a metered
+  connection the sweep waits. It runs while the process does and no longer —
+  there is no background job.
+* **A sentence in the search pane**, on the page before a term is typed and on
+  the page for no results, in an encrypted room: "Messages since {date} can be
+  found…", "…can be found so far. Older ones are still being fetched.",
+  "Every message of this room can be found", or that the room has not been
+  reached yet. The date is the record's, so it is what the sweep reached: a
+  device that loaded more than that by other means can find more than the
+  sentence says, never less.
+
+### Windows is left out
+
+The index is in memory there, because the SDK names each room's directory
+after the room ID and Windows refuses the colon
+(`matrix-sdk-search/src/index/builder.rs`; upstream's pull request 7632 would
+change it). Three months fetched and forgotten at every exit would be traffic
+for nothing, so `is_supported()` is false, nothing starts and no switch shows.
+
+### Not done in it
+
+* Saying how many results there are in all. A search still shows at most 500
+  (`LOCAL_MAX_RESULTS`), which three months of a busy room can exceed.
+* Telling a device with no key backup apart in anything but one sentence: the
+  sweep runs there too, and indexes what the device has keys for.
+* A choice of depth. It is thirteen weeks (`BACKFILL_WEEKS`).
+* Running on Android while the application is closed.
+* Progress in the settings. The status is there to subscribe to
+  (`subscribe_status()`: state, rooms, rooms done) and nothing draws it.
 
 ## The query parser has a syntax, and a search field does not
 
@@ -471,6 +632,14 @@ Integration points, which are where a rebase will conflict:
 | `src/shortcuts-dialog.blp` | Search Messages, `<primary>F` |
 | `data/resources/stylesheet/_room_details.scss` | The drop target's `statuspage` rule scoped to `dragoverlay > overlay > revealer > statuspage`. Upstream owns the rule |
 | `commune-core/src/session/room/search.rs` | Where both backends, `index_loaded_events()` and `reindex()` live now; `src/session/room/search.rs` wraps it |
+| `commune-core/src/session/search_backfill.rs` | The sweep that fills the index, its record and its switch |
+| `commune-core/src/session/mod.rs` | `Session::search_backfill()`, and stopping it in `clean_up()` |
+| `commune-core/src/matrix/mod.rs` | `search_backfill_dir()`, next to `search_index_store()` |
+| `commune-core/src/facade.rs` | The four `search_backfill_*` / `search_coverage` methods and `FfiSearchCoverage` |
+| `commune-core/examples/search_backfill_probe.rs` | The measuring harness |
+| `src/session/mod.rs` | `attach()` asks for the sweep, which starts it |
+| `src/account_settings/general_page/mod.rs`, `.blp` | The Search group and its switch |
+| `android-kotlin/.../SearchIndexFill.kt` | The metered-network rule, the two switches' state and the coverage sentence |
 
 ## Rebase guide
 
@@ -503,16 +672,27 @@ Integration points, which are where a rebase will conflict:
    whether `search_indexing_task` now hears about redecryptions. If it does,
    the sweep is redundant but harmless; do not remove it until a test shows a
    message decrypted late being found without it.
-7. `dragoverlay > overlay > revealer > statuspage` in `_room_details.scss`.
+   Since 25 December 2026 there is such a test for the sweep that fills the
+   index — the probe, on a fresh sign-in — and it passes without the
+   search-time sweep. The search-time one stays for Windows and for what was
+   stored before the index existed and is newer than the sweep's record.
+7. The background sweep (`search_backfill.rs`) uses three things of the event
+   cache that an SDK bump can move: `RoomEventCache::subscribe()` and what
+   dropping the last subscriber does, `pagination().run_backwards_once()` with
+   `BackPaginationOutcome::from_network`, and the index hearing of a late
+   decryption. Run the probe after a bump: a fresh sign-in must find the old
+   words, and the "events held in memory" line must stay small. If the index's
+   key derivation changed, delete `search_backfill/` in the same migration.
+8. `dragoverlay > overlay > revealer > statuspage` in `_room_details.scss`.
    The rule is upstream's, and a rebase that takes their version of that file
    brings back the descendant selector and the accent-purple search pane. The
    compiler says nothing; only looking at the pane does.
-8. Any new `.rs` file here calls `gettext`, so it belongs in `po/POTFILES.in`,
+9. Any new `.rs` file here calls `gettext`, so it belongs in `po/POTFILES.in`,
    alphabetically. `hooks/checks-bin` catches it, but read its message with
    care: the two for that check are swapped, so "Found N file(s) in
    POTFILES.in without translatable strings" in fact means those files _have_
    translatable strings and are _missing_ from POTFILES.in.
-9. The Esc controller and the `stop-search` handler sit at the end of
+10. The Esc controller and the `stop-search` handler sit at the end of
    `init_search()` in `room_history/mod.rs`, and `close_search()` next to
    `header_bar()` in the public impl; `search_bar` is `pub(super)` for it. The
    conflict will be there and in `Content::set_item()`, both upstream's. If
@@ -528,18 +708,11 @@ Integration points, which are where a rebase will conflict:
   zero on both sides; going to the message in the timeline is the answer
   instead.
 * Searching state events, membership changes or attachment filenames.
-* Any explanation, in an encrypted room, of _why_ results are limited to what
-  this device has seen.
-* Searching what was never loaded. Every search now indexes what the room has
-  loaded, decrypted late or not — so scrolling back and searching works, with
-  no button. But a room that has never been scrolled back still cannot find
-  what it never loaded; nothing paginates on the search's behalf.
-* Re-indexing every room at once, or on upgrade. The sweep is per room, at
-  search time, so a device coming from a build without an index stays
-  unsearchable in a room until that room is searched — which is now the same
-  moment it is needed, rather than a second visit to press a button.
+* Searching what is older than about three months and was never loaded. The
+  sweep above stops there; scrolling back and searching still works past it.
 * A persistent index on Windows. It is in memory there, so every launch starts
-  from nothing and only the history loaded since is searchable.
+  from nothing and only the history loaded since is searchable; the sweep
+  does not run.
 * Highlighting the matched terms within a result row — on the desktop. The
   Android page does (below).
 
@@ -560,3 +733,10 @@ facade exports as `open_focused_timeline()` with pagination both ways. It
 used to be the first half alone, with forty pages of history pulled in to
 look for the message and a toast when that was not enough.
 `doc/android-room-screen.md`, "Going to a message", has the mechanism.
+
+**The sweep that fills the index** runs on Android since 25 December 2026,
+from the same core (above). `CommuneState` starts it with the first delivery
+of the room list; the search page shows the coverage sentence above the
+"Index the loaded messages" button; the two switches are under Search in the
+application's settings. The index and the record are with the session's
+data there, so clearing the cache takes neither.

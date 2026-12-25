@@ -1342,6 +1342,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_scan_qr(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_search_backfill_enabled(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_search_coverage(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_search_gifs(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_search_room(
@@ -1447,6 +1451,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_commune_core_checksum_method_coreapp_set_room_send_listener(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_room_server_acl(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_search_backfill_enabled(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_search_backfill_network_allowed(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_share_presence(
     ): Int
@@ -1886,6 +1894,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_scan_qr(`ptr`: Long,`flowId`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_search_backfill_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_commune_core_fn_method_coreapp_search_coverage(`ptr`: Long,`roomId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_commune_core_fn_method_coreapp_search_gifs(`ptr`: Long,`query`: RustBuffer.ByValue,`page`: Int,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_search_room(`ptr`: Long,`roomId`: RustBuffer.ByValue,`searchTerm`: RustBuffer.ByValue,
@@ -1992,6 +2004,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_room_server_acl(`ptr`: Long,`roomId`: RustBuffer.ByValue,`allow`: RustBuffer.ByValue,`deny`: RustBuffer.ByValue,`allowIpLiterals`: Byte,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_search_backfill_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_search_backfill_network_allowed(`ptr`: Long,`allowed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_share_presence(`ptr`: Long,`share`: Byte,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_set_thread_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -2780,6 +2796,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_scan_qr() and 0xFFFF) != 18464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_search_backfill_enabled() and 0xFFFF) != 10439) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_search_coverage() and 0xFFFF) != 42338) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_search_gifs() and 0xFFFF) != 59162) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2937,6 +2959,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_room_server_acl() and 0xFFFF) != 28402) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_search_backfill_enabled() and 0xFFFF) != 14461) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_search_backfill_network_allowed() and 0xFFFF) != 62046) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_share_presence() and 0xFFFF) != 38577) {
@@ -5907,6 +5935,21 @@ public interface CoreAppInterface {
     suspend fun `scanQr`(`flowId`: kotlin.String, `data`: kotlin.ByteArray)
     
     /**
+     * Whether the search index is filled in the background: three months
+     * of every encrypted room, paged back so that a search finds what
+     * this device never loaded. On unless it was switched off.
+     */
+    fun `searchBackfillEnabled`(): kotlin.Boolean
+    
+    /**
+     * How far back the given room can be searched on this device, when
+     * the filling of the index has reached it. Nothing for a room it has
+     * not reached, and for one that is not encrypted, which the
+     * homeserver searches.
+     */
+    fun `searchCoverage`(`roomId`: kotlin.String): FfiSearchCoverage?
+    
+    /**
      * Search the GIF service.
      *
      * Pages are 1-indexed. GIFs without both a preview and a sendable
@@ -6264,6 +6307,21 @@ public interface CoreAppInterface {
      * Replace the room's server ACL.
      */
     suspend fun `setRoomServerAcl`(`roomId`: kotlin.String, `allow`: List<kotlin.String>, `deny`: List<kotlin.String>, `allowIpLiterals`: kotlin.Boolean)
+    
+    /**
+     * Set whether the search index is filled in the background.
+     * Switching it off stops the filling where it is and keeps what it
+     * has reached.
+     */
+    fun `setSearchBackfillEnabled`(`enabled`: kotlin.Boolean)
+    
+    /**
+     * Say whether the connection there is now may be used to fill the
+     * search index, which the application says no to on a metered one.
+     * The first call is also what starts the filling, so it is made once
+     * the session is ready and again whenever the connection changes.
+     */
+    fun `setSearchBackfillNetworkAllowed`(`allowed`: kotlin.Boolean)
     
     /**
      * Set whether our own presence is shared with the homeserver, and
@@ -10496,6 +10554,44 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Whether the search index is filled in the background: three months
+     * of every encrypted room, paged back so that a search finds what
+     * this device never loaded. On unless it was switched off.
+     */override fun `searchBackfillEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_search_backfill_enabled(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * How far back the given room can be searched on this device, when
+     * the filling of the index has reached it. Nothing for a room it has
+     * not reached, and for one that is not encrypted, which the
+     * homeserver searches.
+     */override fun `searchCoverage`(`roomId`: kotlin.String): FfiSearchCoverage? {
+            return FfiConverterOptionalTypeFfiSearchCoverage.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_search_coverage(
+        it,
+        
+        FfiConverterString.lower(`roomId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Search the GIF service.
      *
      * Pages are 1-indexed. GIFs without both a preview and a sendable
@@ -11881,6 +11977,43 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         CoreException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * Set whether the search index is filled in the background.
+     * Switching it off stops the filling where it is and keeps what it
+     * has reached.
+     */override fun `setSearchBackfillEnabled`(`enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_set_search_backfill_enabled(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Say whether the connection there is now may be used to fill the
+     * search index, which the application says no to on a metered one.
+     * The first call is also what starts the filling, so it is made once
+     * the session is ready and again whenever the connection changes.
+     */override fun `setSearchBackfillNetworkAllowed`(`allowed`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_set_search_backfill_network_allowed(
+        it,
+        
+        FfiConverterBoolean.lower(`allowed`),_status)
+}
+    }
+    
+    
 
     
     /**
@@ -18363,6 +18496,72 @@ public object FfiConverterTypeFfiSasEmoji: FfiConverterRustBuffer<FfiSasEmoji> {
 
 
 /**
+ * How far back a room can be searched on this device.
+ */
+data class FfiSearchCoverage (
+    /**
+     * The time of the oldest message reached, in milliseconds since the
+     * epoch, when any was.
+     */
+    var `reachedMs`: kotlin.ULong?
+    , 
+    /**
+     * Whether that is the first message of the room.
+     */
+    var `reachedStart`: kotlin.Boolean
+    , 
+    /**
+     * Whether the room is covered as far back as the filling goes: to its
+     * start, or to about three months ago.
+     */
+    var `isComplete`: kotlin.Boolean
+    , 
+    /**
+     * Whether this device has a key backup to ask. Without one, a
+     * message it has no keys for was fetched and cannot be found.
+     */
+    var `hasKeyBackup`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiSearchCoverage: FfiConverterRustBuffer<FfiSearchCoverage> {
+    override fun read(buf: ByteBuffer): FfiSearchCoverage {
+        return FfiSearchCoverage(
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiSearchCoverage) = (
+            FfiConverterOptionalULong.allocationSize(value.`reachedMs`) +
+            FfiConverterBoolean.allocationSize(value.`reachedStart`) +
+            FfiConverterBoolean.allocationSize(value.`isComplete`) +
+            FfiConverterBoolean.allocationSize(value.`hasKeyBackup`)
+    )
+
+    override fun write(value: FfiSearchCoverage, buf: ByteBuffer) {
+            FfiConverterOptionalULong.write(value.`reachedMs`, buf)
+            FfiConverterBoolean.write(value.`reachedStart`, buf)
+            FfiConverterBoolean.write(value.`isComplete`, buf)
+            FfiConverterBoolean.write(value.`hasKeyBackup`, buf)
+    }
+}
+
+
+
+/**
  * One message found by an in-room search.
  */
 data class FfiSearchResult (
@@ -24093,6 +24292,38 @@ public object FfiConverterOptionalTypeFfiRelease: FfiConverterRustBuffer<FfiRele
         } else {
             buf.put(1)
             FfiConverterTypeFfiRelease.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeFfiSearchCoverage: FfiConverterRustBuffer<FfiSearchCoverage?> {
+    override fun read(buf: ByteBuffer): FfiSearchCoverage? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeFfiSearchCoverage.read(buf)
+    }
+
+    override fun allocationSize(value: FfiSearchCoverage?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeFfiSearchCoverage.allocationSize(value)
+        }
+    }
+
+    override fun write(value: FfiSearchCoverage?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeFfiSearchCoverage.write(value, buf)
         }
     }
 }

@@ -38,6 +38,7 @@ mod presence;
 mod remote;
 mod room;
 mod room_list;
+mod search_backfill;
 mod security;
 mod sidebar;
 mod user_sessions;
@@ -136,6 +137,10 @@ pub use self::{
         superseded_positions, tally, toggle_poll_selection, unrestricted_acl,
     },
     room_list::{DirectChatError, JoinError, RoomList, RoomMetainfo},
+    search_backfill::{
+        BACKFILL_WEEKS, RoomCoverage, SearchBackfill, SearchBackfillRun, SearchBackfillState,
+        SearchBackfillStatus,
+    },
     security::{
         BootstrapError, CryptoIdentityState, RecoveryError, RecoveryOutcome, RecoveryState,
         RoomKeysError, SessionSecurity, SessionVerificationState,
@@ -314,6 +319,8 @@ struct SessionInner {
     image_packs: std::sync::OnceLock<ImagePacks>,
     /// The saving of media to a folder, built on first use.
     media_saver: std::sync::OnceLock<crate::media_save::MediaSaver>,
+    /// The filling of the search index, built on first use.
+    search_backfill: std::sync::OnceLock<SearchBackfill>,
     /// The account's other sessions.
     user_sessions: std::sync::OnceLock<UserSessions>,
     /// The security of this session, built on first use.
@@ -399,6 +406,7 @@ impl Session {
             notifications_settings: std::sync::OnceLock::new(),
             image_packs: std::sync::OnceLock::new(),
             media_saver: std::sync::OnceLock::new(),
+            search_backfill: std::sync::OnceLock::new(),
             user_sessions: std::sync::OnceLock::new(),
             security: std::sync::OnceLock::new(),
             verification_list: std::sync::OnceLock::new(),
@@ -736,6 +744,29 @@ impl Session {
             saver.start();
             crate::media_save::spawn_sweeps(&saver, self.downgrade());
             saver
+        })
+    }
+
+    /// The filling of the search index with history this device never
+    /// loaded: three months of every encrypted room, paged back in the
+    /// background.
+    ///
+    /// Built on first use, which is also what starts it — so the embedder
+    /// asks for it once the session is ready, as it does for
+    /// [`Self::media_saver`]. This has no counterpart in the application's
+    /// own session; see `doc/search.md`.
+    #[must_use]
+    pub fn search_backfill(&self) -> &SearchBackfill {
+        self.inner.search_backfill.get_or_init(|| {
+            let backfill = SearchBackfill::new(
+                self.client(),
+                crate::matrix::search_backfill_dir(
+                    &self.inner.info.data_path(),
+                    &self.inner.info.cache_path(),
+                ),
+            );
+            backfill.start();
+            backfill
         })
     }
 
@@ -1357,6 +1388,10 @@ impl SessionInner {
             .take()
         {
             handle.abort();
+        }
+        // Neither is there a history left to page back.
+        if let Some(backfill) = self.search_backfill.get() {
+            backfill.stop();
         }
         // The saves name rooms that are no longer there to be fetched.
         if let Some(saver) = self.media_saver.get() {

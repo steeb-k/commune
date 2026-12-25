@@ -85,6 +85,10 @@ mod imp {
         #[template_child]
         save_new_media_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        search_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        search_backfill_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
         save_jobs: TemplateChild<crate::components::MediaSaveJobs>,
         #[template_child]
         share_presence_row: TemplateChild<adw::SwitchRow>,
@@ -251,6 +255,18 @@ mod imp {
                 .core()
                 .media_saver()
                 .set_auto_all(self.save_new_media_row.is_active());
+        }
+
+        /// Keep whether the search index is filled in the background.
+        #[template_callback]
+        fn search_backfill_changed(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            session
+                .core()
+                .search_backfill()
+                .set_enabled(self.search_backfill_row.is_active());
         }
 
         /// Bind the Updates group to the application's updater.
@@ -462,6 +478,12 @@ mod imp {
             self.save_new_media_row
                 .set_active(session.core().media_saver().auto_all());
             self.save_jobs.set_session(&session, None);
+            // Where the index does not outlive the run there is nothing to
+            // fill, and no switch.
+            self.search_group
+                .set_visible(commune_core::session::SearchBackfill::is_supported());
+            self.search_backfill_row
+                .set_active(session.core().search_backfill().is_enabled());
             self.update_save_folder();
             self.homeserver.set_subtitle(session.homeserver().as_str());
             self.session_id.set_subtitle(session.session_id());

@@ -197,6 +197,18 @@ fn search_index_store(
     SearchIndexStoreKind::EncryptedDirectory(cache_path.join("search_index"), passphrase.to_owned())
 }
 
+/// Where the record of how far the search index was filled lives: beside
+/// the index, wherever that is, so that whatever takes the index away takes
+/// the record of having filled it too. A record that outlived its index
+/// would keep the sweep from filling the new one.
+pub(crate) fn search_backfill_dir(data_path: &Path, cache_path: &Path) -> std::path::PathBuf {
+    if cfg!(target_os = "android") {
+        data_path.join("search_backfill")
+    } else {
+        cache_path.join("search_backfill")
+    }
+}
+
 /// Where the message search index for a session should live.
 ///
 /// On Android it is with the session's data and not in the cache. The

@@ -5022,6 +5022,50 @@ impl CoreApp {
             .map_err(CoreError::from)
     }
 
+    /// Whether the search index is filled in the background: three months
+    /// of every encrypted room, paged back so that a search finds what
+    /// this device never loaded. On unless it was switched off.
+    pub fn search_backfill_enabled(&self) -> bool {
+        self.first_ready_session()
+            .is_some_and(|session| session.search_backfill().is_enabled())
+    }
+
+    /// Set whether the search index is filled in the background.
+    /// Switching it off stops the filling where it is and keeps what it
+    /// has reached.
+    pub fn set_search_backfill_enabled(&self, enabled: bool) {
+        if let Some(session) = self.first_ready_session() {
+            session.search_backfill().set_enabled(enabled);
+        }
+    }
+
+    /// Say whether the connection there is now may be used to fill the
+    /// search index, which the application says no to on a metered one.
+    /// The first call is also what starts the filling, so it is made once
+    /// the session is ready and again whenever the connection changes.
+    pub fn set_search_backfill_network_allowed(&self, allowed: bool) {
+        if let Some(session) = self.first_ready_session() {
+            session.search_backfill().set_network_allowed(allowed);
+        }
+    }
+
+    /// How far back the given room can be searched on this device, when
+    /// the filling of the index has reached it. Nothing for a room it has
+    /// not reached, and for one that is not encrypted, which the
+    /// homeserver searches.
+    pub fn search_coverage(&self, room_id: String) -> Option<FfiSearchCoverage> {
+        let session = self.first_ready_session()?;
+        let room_id = ruma::RoomId::parse(&room_id).ok()?;
+        let coverage = session.search_backfill().coverage(&room_id)?;
+
+        Some(FfiSearchCoverage {
+            reached_ms: coverage.reached_ms,
+            reached_start: coverage.reached_start,
+            is_complete: coverage.is_complete,
+            has_key_backup: session.search_backfill().has_key_backup(),
+        })
+    }
+
     /// Pin the given event in the given room.
     pub async fn pin_event(&self, room_id: String, event_id: String) -> Result<(), CoreError> {
         let room = self.room(&room_id)?;
@@ -9134,6 +9178,22 @@ impl CoreApp {
         self.set_active_session(session_id);
         Ok(())
     }
+}
+
+/// How far back a room can be searched on this device.
+#[derive(uniffi::Record, Clone, Copy)]
+pub struct FfiSearchCoverage {
+    /// The time of the oldest message reached, in milliseconds since the
+    /// epoch, when any was.
+    pub reached_ms: Option<u64>,
+    /// Whether that is the first message of the room.
+    pub reached_start: bool,
+    /// Whether the room is covered as far back as the filling goes: to its
+    /// start, or to about three months ago.
+    pub is_complete: bool,
+    /// Whether this device has a key backup to ask. Without one, a
+    /// message it has no keys for was fetched and cannot be found.
+    pub has_key_backup: bool,
 }
 
 /// Why a message could not be decrypted. Each cause reads differently,

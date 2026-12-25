@@ -888,7 +888,7 @@
           <tr>
             <td><span class="feat">Local search index</span></td>
             <td class="mod">— none —</td>
-            <td class="state">A per-room tantivy index over decrypted events, so an encrypted room can be searched at all — the server can return nothing for one by definition. The spec has no position on a client indexing its own decrypted history. Not a departure; an extension in a space the standard leaves empty.</td>
+            <td class="state">A per-room tantivy index over decrypted events, so an encrypted room can be searched at all — the server can return nothing for one by definition. Since 25 December 2026 it is filled in the background: every encrypted room is paged back about three months with ordinary <code>GET /messages</code> requests, thirty events at a time and a pause between them, and only on an unmetered connection on Android unless the user says otherwise. The spec has no position on a client indexing its own decrypted history. Not a departure; an extension in a space the standard leaves empty.</td>
             <td><span class="chip out">Outside</span><span class="chip-note">Nothing to conform to.</span></td>
           </tr>
           <tr>

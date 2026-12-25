@@ -7,6 +7,7 @@ mod row;
 
 use self::row::RoomHistorySearchRow;
 use crate::{
+    gettext_f,
     prelude::*,
     session::{Room, RoomSearch, RoomSearchResult},
     utils::{BoundObject, LoadingState},
@@ -28,6 +29,8 @@ mod imp {
     pub struct RoomHistorySearch {
         #[template_child]
         stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        empty_page: TemplateChild<adw::StatusPage>,
         #[template_child]
         no_results_page: TemplateChild<adw::StatusPage>,
         #[template_child]
@@ -277,7 +280,13 @@ mod imp {
                     "empty"
                 };
                 self.stack.set_visible_child_name(visible_child_name);
-                self.update_reindex_buttons();
+                let description = if self.update_reindex_buttons() {
+                    self.coverage_description()
+                } else {
+                    None
+                }
+                .unwrap_or_else(|| gettext("Type to search the messages of this room"));
+                self.empty_page.set_description(Some(&description));
                 return;
             }
 
@@ -296,10 +305,12 @@ mod imp {
                 // An encrypted room can only be searched locally, which cannot find
                 // messages that this device never received.
                 let description = if is_encrypted {
-                    gettext(
-                        "Messages of encrypted rooms are searched on this device, so messages \
-                         received before it joined the room cannot be found",
-                    )
+                    self.coverage_description().unwrap_or_else(|| {
+                        gettext(
+                            "Messages of encrypted rooms are searched on this device, so \
+                             messages received before it joined the room cannot be found",
+                        )
+                    })
                 } else {
                     gettext("No message of this room matches the search")
                 };
@@ -307,6 +318,75 @@ mod imp {
             }
 
             self.stack.set_visible_child_name(visible_child_name);
+        }
+
+        /// How far back this encrypted room can be searched, as a sentence,
+        /// when the sweep that fills the index has something to say about
+        /// it. See `doc/search.md`, "The sweep that fills the index".
+        fn coverage_description(&self) -> Option<String> {
+            let room = self.room.borrow().clone()?;
+            let session = room.session()?;
+            let backfill = session.core().search_backfill();
+
+            if !commune_core::session::SearchBackfill::is_supported() || !backfill.is_enabled() {
+                return None;
+            }
+
+            let Some(coverage) = backfill.coverage(room.room_id()) else {
+                return Some(gettext(
+                    "Older messages of this room are still being fetched. Until they are, \
+                     only the messages this device has loaded can be found.",
+                ));
+            };
+
+            // Without a key backup "covered" only means fetched.
+            let with_keys_note = |sentence: String| {
+                if backfill.has_key_backup() {
+                    sentence
+                } else {
+                    format!(
+                        "{sentence} {}",
+                        gettext(
+                            "This device has no key backup, so messages it has no keys for \
+                             are not among them."
+                        )
+                    )
+                }
+            };
+
+            if coverage.is_complete && coverage.reached_start {
+                return Some(with_keys_note(gettext(
+                    "Every message of this room can be found.",
+                )));
+            }
+
+            let since = coverage
+                .reached_ms
+                .and_then(|ms| glib::DateTime::from_unix_local((ms / 1000).try_into().ok()?).ok())
+                // Translators: This is a date format, as in "October 3, 2026".
+                // Please use `-` before specifiers that add spaces on single
+                // digits. See `man strftime` or the documentation of
+                // g_date_time_format for the available specifiers:
+                // <https://docs.gtk.org/glib/method.DateTime.format.html>
+                .and_then(|date| date.format(&gettext("%B %-e, %Y")).ok())?;
+
+            Some(with_keys_note(if coverage.is_complete {
+                gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}',
+                    // this is a variable name.
+                    "Messages since {date} can be found. Older ones can only be found once \
+                     this device has loaded them.",
+                    &[("date", &since)],
+                )
+            } else {
+                gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}',
+                    // this is a variable name.
+                    "Messages since {date} can be found so far. Older ones are still being \
+                     fetched.",
+                    &[("date", &since)],
+                )
+            }))
         }
 
         /// Update the visibility of the buttons rebuilding the search index,

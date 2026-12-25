@@ -2033,3 +2033,39 @@ not one. No other cause could be provoked.
       an ellipsis and does not push the row out of shape.
 * [ ] Removing somebody's message with a reason from this client shows the
       reason on the row at once, before the server has answered.
+
+## Old messages are searchable — `doc/search.md` — 25 December 2026
+
+Item 1 of `doc/sdk-0.21-plan.md`: the sweep that pages every encrypted room
+back three months so that a search finds what the device never loaded. Seen
+in the hidden desktop and on the emulator against the local homeserver, and
+through the probe on a device signed in seconds earlier: a word from 60 and
+from 85 days back found, one from 110 days back not. Not seen with a real
+account, on a telephone, on mobile data or in a release build — and the
+numbers in the ledger are a debug build's.
+
+* [ ] After the update, leave the application open a few minutes, then search
+      an encrypted room that has not been scrolled back for a word from about
+      two months ago. It is found.
+* [ ] The search pane of an encrypted room says how far back it reaches —
+      "Messages since … can be found" — before a term is typed and when
+      nothing is found, and the date is about three months ago, or "Every
+      message of this room can be found" for a room younger than that.
+* [ ] Right after a first sign-in the sentence says older messages are still
+      being fetched, and stops saying it a few minutes later.
+* [ ] An unencrypted room's search pane says none of this.
+* [ ] Account Settings has **Search → Make Older Messages Searchable**, on.
+      Switching it off and searching still works for what is already there.
+* [ ] The application is no slower to use in the first minutes after a start,
+      and scrolling a busy room while the sweep runs does not stutter.
+* [ ] Memory: the desktop's use after the first sweep of a real account is not
+      alarming, and it does not keep growing over a day.
+* [ ] Android: the settings have **Search** with the same switch and **Also on
+      Mobile Data** under it, off.
+* [ ] Android, on mobile data with that switch off: nothing is fetched — the
+      sentence in an encrypted room's search stays at "still being fetched" —
+      and joining Wi-Fi starts it.
+* [ ] Android: the telephone is not warm and the battery is not visibly
+      shorter on the day of the first sweep.
+* [ ] The disk: the cache folder grows by something like 5 KB a message
+      fetched. On a real account, how much is that?

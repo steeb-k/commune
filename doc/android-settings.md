@@ -29,6 +29,7 @@ is on**:
 | `SharedPreferences` `"push"` (`Push.kt`) | Settings | Notifications ▸ Delivery |
 | The system | Settings | Notifications ▸ Notifications Are Blocked, Full-Screen Call Alerts (each shown only when the system is refusing) |
 | `SharedPreferences` `"media_save"` (`MediaSaver.kt`) | Settings | Media ▸ Save Folder, Save New Media in Every Room, Only on Wi-Fi, and the running save jobs |
+| `SharedPreferences` `"search_fill"` (`SearchIndexFill.kt`) | Settings | Search ▸ Make Older Messages Searchable, Also on Mobile Data. The core keeps the first with the session as well, and is told this value at every start |
 | The core's update settings | Settings | About ▸ Version, Check for Updates Automatically, Update Channel, Updates |
 | The session's local settings (the core, per session) | Account Settings | Notifications ▸ Enable Notifications for This Account; Privacy ▸ Send Read Receipts, Send Typing Notifications, Show Link Previews |
 | The homeserver (account data, profile, devices) | Account Settings | everything else |

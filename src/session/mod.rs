@@ -461,6 +461,9 @@ mod imp {
             // on a save of a whole room that the last run was closed over,
             // and what starts the saving of new media as it arrives.
             let _ = self.core().media_saver();
+            // And the filling of the search index, which starts when it is
+            // asked for; see `doc/search.md`.
+            let _ = self.core().search_backfill();
             self.room_list().load();
             self.verification_list().init();
             #[cfg(not(target_os = "android"))]

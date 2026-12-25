@@ -31,10 +31,10 @@ the proposals' own pages on 24 December 2026:
 
 | # | Feature | Status | Apps | Size |
 | --- | --- | --- | --- | --- |
-| 1 | [Fill the search index](#1-fill-the-search-index) | Spec | Both | Large; **decided: first** |
+| 1 | [Fill the search index](#1-fill-the-search-index) | Spec | Both | **Done** 25 December 2026, but for Windows and a count of results |
 | 2 | [Edit history](#2-edit-history) | Spec | Both | Medium |
-| 3 | [Say why a message cannot be decrypted](#3-say-why-a-message-cannot-be-decrypted) | Spec | Android | **Done** 25 December 2026 |
-| 4 | [Show the reason for a removal](#4-show-the-reason-for-a-removal) | Spec | Both | **Done** 25 December 2026, and removed messages are now drawn |
+| 3 | [Say why a message cannot be decrypted](#3-say-why-a-message-cannot-be-decrypted) | Spec | Android | **Done** 25 December 2026, `6245b439` |
+| 4 | [Show the reason for a removal](#4-show-the-reason-for-a-removal) | Spec | Both | **Done** 25 December 2026, `6245b439`, and removed messages are now drawn |
 | 5 | [Block invites](#5-block-invites) | Spec | Both | Small |
 | 6 | [Replace an attachment](#6-replace-an-attachment) | Spec | Both | Medium |
 | 7 | [Storage breakdown](#7-storage-breakdown) | Spec | Both | Small to medium |
@@ -62,6 +62,25 @@ tried today.
 
 **Decided on 24 December 2026: this is wanted, and it goes first.** The user
 called it "a pretty huge usability feature".
+
+**Built on 25 December 2026.** `doc/search.md`, "The sweep that fills the
+index", is the ledger: how a run goes, the record, what it cost when measured
+and what the user sees. What follows is the plan as it was written, kept for
+its reasoning. Where the build differs:
+
+* **Three passes, not thirteen** — one week, four, thirteen — with a cap on
+  requests for each room and pass.
+* **Stored events are handed to the index page by page** as the walk reads
+  them, not in a step of their own.
+* **Android: unmetered by default and no rule about charging.** A switch
+  allows mobile data. Nothing runs while the application is closed.
+* **No "skip and say why" without a key backup.** The sweep runs and the
+  sentence in the search pane says that messages without keys are not found.
+* **Not done:** the count of results and a next page (point 10), progress in
+  the settings, a choice of depth, and Windows.
+* **Not measured:** a real account, a telephone's battery, a release build,
+  the homeserver's rate limit. The two decisions at the end of this section
+  are still the user's, and are now better asked after a week of use.
 
 **What changes for the user:** a search in an encrypted room finds messages from
 about the last three months, including ones this device never loaded. Today it
