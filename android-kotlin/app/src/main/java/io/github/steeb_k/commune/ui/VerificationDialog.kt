@@ -68,51 +68,42 @@ fun VerificationDialog(state: CommuneState) {
             },
         )
 
-        state.verificationAccepted -> {
-            // The flow says when a QR code is worth showing; ask until it
-            // does, or until the emoji arrive and this branch is left.
-            var qr by androidx.compose.runtime.remember(flowId) {
-                androidx.compose.runtime.mutableStateOf<ByteArray?>(null)
-            }
-            androidx.compose.runtime.LaunchedEffect(flowId) {
-                while (qr == null) {
-                    qr = state.app.verificationQrCode(flowId)
-                    kotlinx.coroutines.delay(500)
-                }
-            }
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Waiting for the Other Session") },
-                text = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "Scan this QR code from the other session, or wait for " +
-                                "it to start the emoji comparison.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        qr?.let { QrCodeImage(it, modifier = Modifier.fillMaxWidth()) }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { state.scanQrCode?.invoke() }) { Text("Scan Theirs") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { state.cancelVerification() }) { Text("Cancel") }
-                },
-            )
-        }
-
-        state.verificationOutgoing -> AlertDialog(
+        state.verificationScanned -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("Verify This Session") },
+            title = { Text("Almost Done") },
+            text = {
+                Text("The code was scanned. Confirm it on the other session to finish.")
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { state.cancelVerification() }) { Text("Cancel") }
+            },
+        )
+
+        // Nothing is started for the user. The emoji comparison used to
+        // start by itself the moment a request was accepted, which raced
+        // the other session and left both waiting: `doc/verification.md`.
+        state.verificationAccepted || state.verificationOutgoing -> AlertDialog(
+            onDismissRequest = {},
+            title = {
+                Text(if (state.verificationOutgoing) "Verify This Session" else "Choose How to Verify")
+            },
             text = {
                 Text(
-                    "Accept the request on one of your other sessions to " +
-                        "compare emoji, or scan the QR code it shows.",
+                    if (state.verificationOutgoing) {
+                        "Accept the request on one of your other sessions. Then scan " +
+                            "the QR code it shows, or compare emoji."
+                    } else {
+                        "Scan the QR code the other session shows, or compare emoji."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             },
             confirmButton = {
-                TextButton(onClick = { state.scanQrCode?.invoke() }) { Text("Scan QR") }
+                Row {
+                    TextButton(onClick = { state.compareEmoji() }) { Text("Compare Emoji") }
+                    TextButton(onClick = { state.scanQrCode?.invoke() }) { Text("Scan QR") }
+                }
             },
             dismissButton = {
                 TextButton(onClick = { state.cancelVerification() }) { Text("Cancel") }

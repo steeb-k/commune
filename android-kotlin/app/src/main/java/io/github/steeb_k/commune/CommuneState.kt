@@ -5242,6 +5242,7 @@ class CommuneState(context: Context) {
                     verificationDone = false
                     verificationOutgoing = false
                     verificationAccepted = false
+                    verificationScanned = false
                     // The sheet is already showing when the app is on
                     // screen; when it is not, this is the only sign the
                     // request arrived, the way the desktop posts one.
@@ -5286,6 +5287,8 @@ class CommuneState(context: Context) {
                         verificationEmojis = emptyList()
                         verificationDone = false
                         verificationOutgoing = true
+                        verificationAccepted = false
+                        verificationScanned = false
                     }
                 } catch (e: Exception) {
                     toast(coreMessage(e, "Could not request verification"))
@@ -5305,6 +5308,8 @@ class CommuneState(context: Context) {
                         verificationEmojis = emptyList()
                         verificationDone = false
                         verificationOutgoing = true
+                        verificationAccepted = false
+                        verificationScanned = false
                     }
                 } catch (_: Exception) {
                     // Nothing to wait for.
@@ -5313,6 +5318,11 @@ class CommuneState(context: Context) {
         }
     }
 
+    /// Whether the other session's QR code was scanned and taken: what is
+    /// left is for that session to confirm it.
+    var verificationScanned by mutableStateOf(false)
+        private set
+
     /// Feed the scanned QR payload into the pending verification.
     fun submitScannedQr(data: ByteArray) {
         val flowId = verificationFlowId ?: return
@@ -5320,8 +5330,25 @@ class CommuneState(context: Context) {
             runBlocking {
                 try {
                     app.scanQr(flowId, data)
-                } catch (_: Exception) {
-                    // The listener reports the outcome either way.
+                    main.post { if (verificationFlowId == flowId) verificationScanned = true }
+                } catch (e: Exception) {
+                    // A code that is not a verification's, or not this
+                    // one's: the request is still there to try again.
+                    toast(coreMessage(e, "That QR code could not be used"))
+                }
+            }
+        }
+    }
+
+    /// Start the emoji comparison, once the request was accepted by both.
+    fun compareEmoji() {
+        val flowId = verificationFlowId ?: return
+        thread {
+            runBlocking {
+                try {
+                    app.startSasVerification(flowId)
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not start the emoji comparison"))
                 }
             }
         }
@@ -5350,6 +5377,8 @@ class CommuneState(context: Context) {
         verificationEmojis = emptyList()
         verificationDone = false
         verificationOutgoing = false
+        verificationAccepted = false
+        verificationScanned = false
         VerificationNotification.dismiss(appContext)
     }
 

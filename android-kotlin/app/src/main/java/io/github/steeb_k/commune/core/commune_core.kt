@@ -1498,6 +1498,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_sso_login_url(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_start_sas_verification(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_sticker_packs(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_storage_usage(
@@ -2073,6 +2075,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_space_children(`ptr`: Long,`spaceId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_sso_login_url(`ptr`: Long,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_start_sas_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_sticker_packs(`ptr`: Long,
     ): Long
@@ -3076,6 +3080,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_sso_login_url() and 0xFFFF) != 55959) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_start_sas_verification() and 0xFFFF) != 46994) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_sticker_packs() and 0xFFFF) != 2595) {
@@ -6549,6 +6556,13 @@ public interface CoreAppInterface {
      * the login token back on the application's fixed Android scheme.
      */
     suspend fun `ssoLoginUrl`(): kotlin.String
+    
+    /**
+     * Start the emoji comparison of the verification with the given flow
+     * ID, once the request was accepted. The emojis arrive through the
+     * listener.
+     */
+    suspend fun `startSasVerification`(`flowId`: kotlin.String)
     
     /**
      * The sticker packs on the account, as the application resolves
@@ -12690,6 +12704,34 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Start the emoji comparison of the verification with the given flow
+     * ID, once the request was accepted. The emojis arrive through the
+     * listener.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `startSasVerification`(`flowId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_start_sas_verification(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`flowId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
         // Error FFI converter
         CoreException.ErrorHandler,
     )

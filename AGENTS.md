@@ -52,6 +52,7 @@ room the homeserver talks to the user in,
 `doc/mutual-rooms.md` for the shared rooms on a profile,
 `doc/policy-servers.md` for the `m.room.policy` state event in the
 timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,
+`doc/verification.md` for what was changed in verifying a session,
 `doc/invite-by-email.md` for inviting somebody who has no account yet,
 `doc/message-shields.md` for the per-message trust verdicts,
 `doc/failed-sends.md` for retrying a message that failed to send,

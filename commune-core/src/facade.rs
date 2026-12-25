@@ -4401,6 +4401,21 @@ impl CoreApp {
         }
     }
 
+    /// Start the emoji comparison of the verification with the given flow
+    /// ID, once the request was accepted. The emojis arrive through the
+    /// listener.
+    pub async fn start_sas_verification(&self, flow_id: String) -> Result<(), CoreError> {
+        let verification = self.verification(&flow_id)?;
+
+        if verification.state() != crate::session::VerificationState::Ready {
+            return Err(CoreError::Failed {
+                msg: "The other session has not accepted the request yet".to_owned(),
+            });
+        }
+
+        verification.start_sas().await.map_err(CoreError::from)
+    }
+
     /// Confirm that the emojis matched.
     pub async fn confirm_verification(&self, flow_id: String) {
         if let Ok(verification) = self.verification(&flow_id)
@@ -9831,10 +9846,13 @@ impl VerificationBridge {
     /// Follow one verification to its end, reporting what the listener can
     /// take: the request, the emojis, done, or cancelled.
     ///
-    /// Where the application asks the user to choose a method, this side
-    /// has no page for it and starts SAS — the one method it can drive to
-    /// completion — as the application itself does when SAS is the only
-    /// method both sides support.
+    /// Nothing is started from here. This used to start SAS as soon as a
+    /// request this side had accepted was ready, for want of a page to
+    /// choose a method on. The request reports ready before the event that
+    /// says so has left, so the start could reach the other session first,
+    /// which drops it: this side then waited for an answer that would never
+    /// come, and the other session's own start met a request already busy.
+    /// The embedder asks, with `start_sas_verification()`.
     fn follow(self: Arc<Self>, verification: crate::session::IdentityVerification) {
         use crate::session::VerificationState;
 
@@ -9852,11 +9870,6 @@ impl VerificationBridge {
                         let flow_id = flow_id.clone();
                         let user_id = verification.other_user_id().to_string();
                         self.emit(move |listener| listener.on_request(flow_id, user_id));
-                    }
-                    VerificationState::Ready if !verification.started_by_us() => {
-                        if let Err(start_error) = verification.start_sas().await {
-                            tracing::error!("Could not start SAS for {flow_id}: {start_error}");
-                        }
                     }
                     VerificationState::SasConfirm if !reported_emojis => {
                         reported_emojis = true;

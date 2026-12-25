@@ -646,6 +646,19 @@ impl IdentityVerification {
     /// internally.
     pub(crate) fn remove_from_list(&self) {
         self.emit_by_name::<()>("remove-from-list", &[]);
+
+        // The list is a view over the core's since the convergence, and
+        // nothing listens for the signal any more: the core's list is what
+        // has to let go. Without this the verification that the setup view
+        // finished — which stops it short of `Done` to show its own last
+        // page — stayed in the sidebar for good, on the emoji page, with
+        // no emoji left to show.
+        let core = self.imp().core();
+        self.user()
+            .session()
+            .core()
+            .verification_list()
+            .remove(&core.key());
     }
 
     /// Connect to the signal emitted when the SAS data changed.
