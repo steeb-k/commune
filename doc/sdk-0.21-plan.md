@@ -36,7 +36,7 @@ the proposals' own pages on 24 December 2026:
 | 3 | [Say why a message cannot be decrypted](#3-say-why-a-message-cannot-be-decrypted) | Spec | Android | **Done** 25 December 2026, `6245b439` |
 | 4 | [Show the reason for a removal](#4-show-the-reason-for-a-removal) | Spec | Both | **Done** 25 December 2026, `6245b439`, and removed messages are now drawn |
 | 5 | [Block invites](#5-block-invites) | Spec | Both | **Done** 25 December 2026, `6ba86f10`; `doc/invite-blocking.md` |
-| 6 | [Replace an attachment](#6-replace-an-attachment) | Spec | Both | **Done** 25 December 2026; `doc/replace-attachment.md` |
+| 6 | [Replace an attachment](#6-replace-an-attachment) | Spec | Both | **Done** 25 December 2026, `7e15ca2a`; `doc/replace-attachment.md` |
 | 7 | [Storage breakdown](#7-storage-breakdown) | Spec | Both | Small to medium |
 | 8 | [Sign in with a QR code](#8-sign-in-with-a-qr-code) | **PROPOSAL** | Both | Large; **not possible on our homeserver** |
 | 9 | [Scheduled messages](#9-scheduled-messages) | Accepted | Both | Medium |
