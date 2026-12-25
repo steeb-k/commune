@@ -24,6 +24,10 @@ extend-ignore-re = [
   # reach. Narrow on purpose, like them: matching hex anywhere would swallow
   # `defaced`, which is seven hexadecimal characters and a real word.
   "Since [0-9a-f]{7,40}",
+  # The masthead of doc/eyeball-run.html names the commit after the
+  # application's name and a middle dot, outside a code span: `6ba86f10`
+  # carries `ba`.
+  "Commune &middot; [0-9a-f]{7,40}",
   # uniffi-bindgen writes this comment into the generated Kotlin bindings,
   # typo and all; regeneration would undo a hand-correction.
   "different implmentations available",
