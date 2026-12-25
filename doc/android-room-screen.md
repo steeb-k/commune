@@ -681,18 +681,63 @@ The thread's composer is this one with the same callbacks, minus the draft
 and the share prefill; `doc/threads.md`, "The Android thread view", says how
 its sends find the thread.
 
-### The preview page
+### The attachment dialog
 
-Everything picked lands on one page (`AttachmentPreviewPage`, a full-window
-dialog) in place of the "Send File? (4 picked)" dialog that stepped through
-them: each file with its picture or a video's first frame, its name and size
-and a button that takes it back out, then one caption field and Send.
-`CommuneState.pendingAttachments` is the list; the queue and its "Send All"
-are gone. Where the sections above and the older entries of
-`doc/eyeball-android.md` say "Send File?", `pendingAttachment` or "Send All",
-this page is what they now mean.
+The files picked are asked about one at a time (`AttachmentPreviewDialog` in
+`RoomScreen.kt`, a dialog, composed by the room and by the thread page): a
+preview of this file — its picture, a video's first frame, or only the row
+with its name and size — a caption field for **this file**, and _Cancel_,
+_Send_ and, when more wait behind it, _Send All (n)_, where n counts this
+file and the ones behind it. It is the desktop's `AttachmentDialog` and
+`send_files_inner`:
 
-The caption goes on the **first** file. A caption is a field of one message —
+* **Send** sends this file with its caption and the dialog moves to the next
+  file, with an empty caption field.
+* **Send All** sends this file with its caption and every one behind it
+  without asking; those have no caption.
+* **Cancel**, or the back key, stops at this file: it and everything behind
+  it are dropped and their cached copies deleted. What was already sent stays
+  sent. A touch outside the dialog does nothing, since it would throw away
+  every remaining file and a caption half typed.
+
+**Why it changed, twice.** Until 22 December 2026 this was a "Send File? (4
+picked)" dialog that stepped through the files with no caption at all. The
+second round of that day replaced it with a full-window page
+(`AttachmentPreviewPage`) that showed everything picked as cards, each with a
+button to take it back out, and one caption that went on the first file. On
+25 December 2026 the user asked for the stepping dialog back, with the
+caption the page had brought: a caption for each attachment, or "send all"
+with one, as on the desktop — the full-screen, single-caption page read as a
+step back. The page and `removePendingAttachment` are gone; taking one file
+out of a batch is no longer possible short of Cancel. Where older entries
+here or in `doc/eyeball-android.md` say "the preview page", this dialog is
+what they now mean.
+
+The state is all in `CommuneState`, and the dialog reads nothing else:
+
+* `pendingAttachments: List<PendingAttachment>` — what is picked and not
+  sent, in the order picked. The first is the one shown;
+  `size - 1` is what waits behind it. The dialog is open while it is not
+  empty. `PendingAttachment` is `path`, `name`, `mime`, `size`.
+* `queueAttachmentsFromUris(uris)` — appends. The picker, the photo picker,
+  Take Photo, Record Video and a share into the app all come through it.
+* `sendPendingAttachment(caption, all = false)` — Send and Send All.
+* `cancelPendingAttachments()` — Cancel; also called when the room or the
+  thread is left.
+
+Sends go through one single-thread executor (`attachmentSends`), each call
+into the core awaited before the next. A thread for each press would not
+keep the order: Send on the second file can be pressed while the first, a
+video, is still being measured.
+
+The dialog's window fits the system bars and the keyboard by itself, and
+nothing inside pads for them. The page did both — the window, the safe
+drawing insets and `imePadding` each took the keyboard off the height — and
+was blank while a caption was typed. Inside, the preview is the part that
+scrolls and gives way; the caption field and the buttons are outside it.
+**Built and not seen on a screen**: `doc/eyeball-tests.md` has the checks.
+
+A caption is a field of one message —
 MSC2530, in the specification since 1.10: `body` is the caption and
 `filename` the name — and `send_attachment_captioned()` hands it to the SDK's
 `AttachmentConfig`. The same call turns on the send queue's upload-progress
@@ -720,7 +765,7 @@ builds are not swept; they go when the system clears the cache.
 
 A share that picks its room closes the media viewer too
 (`CommuneState.shareTo`): sharing a picture from the viewer's own _Share_
-button back into Commune left the viewer over the room and over this page.
+button back into Commune left the viewer over the room and over this dialog.
 
 ### Delivery state
 
@@ -1003,11 +1048,8 @@ answer no longer says "Could not log out: Could not log the session out".
 
 **Not done.** HTML tables rendered run together when this was written;
 "Tables in a message" below is what was done about it. A caption for each file of a
-multi-file send is not there: the send page holds one caption and
-`send_attachments` puts it on the first file. It would take a caption per
-queued attachment in `CommuneState`, a field under each picture on the
-preview page rather than one under the strip, and nothing in the core, which
-already takes a caption with each file.
+multi-file send was not there when this was written; the attachment dialog
+of 25 December 2026, above, is what was done about it.
 
 ## Back after a jump inside the room — third pass, 23 December 2026
 

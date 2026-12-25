@@ -2106,3 +2106,43 @@ version that cannot be decrypted, our own homeserver.
 * [ ] Android: **Edit History** in the long-press sheet does the same, from a
       thread and from the pinned list too.
 * [ ] An edited caption under a picture lists its captions.
+
+## The Android attachment dialog, one file at a time — 25 December 2026
+
+`doc/android-room-screen.md`, "The attachment dialog". Compiled only: none of
+it has been on a screen. It replaces the full-window preview page, so the
+entries under "The preview page and uploads" in `doc/eyeball-android.md` that
+describe cards, an ✕ on each and one caption for the first file no longer
+describe anything.
+
+* [ ] **One picture picked** opens a dialog, not a page: the picture, its
+      name and size, a caption field, _Cancel_ and _Send_. There is no
+      _Send All_.
+* [ ] **Four pictures picked** open the same dialog on the first with
+      _Send All (4)_. _Send_ moves to the second, the caption field is empty
+      again, and the button reads _Send All (3)_; on the last one it is gone.
+* [ ] **A caption for each**: send three pictures with _Send_, typing a
+      different caption under each. They arrive in the order picked, each
+      with its own caption.
+* [ ] **Send All with a caption**: the file on screen carries the caption and
+      the ones behind it have none.
+* [ ] **Cancel on the second of three** leaves the first sent and sends
+      nothing more. So does the back key. Picking the same pictures again
+      sends them under their own names, not `1-name.jpg`.
+* [ ] **A touch outside the dialog** does not close it.
+* [ ] **Typing a caption** with the keyboard up: the field and the buttons
+      stay visible and the dialog is not blank; on a short screen the picture
+      is what shrinks or scrolls. Also with the phone on its side.
+* [ ] **A video** shows its first frame under a play glyph; **a PDF** shows
+      only the row with its name and size.
+* [ ] **Order under haste**: pick a long video and then a small picture,
+      press _Send_ twice quickly. The video's message is above the picture's.
+* [ ] **In a thread**, files picked from the thread's composer open the same
+      dialog and each is sent into the thread with its caption.
+* [ ] **Take Photo, Record Video and a share from another app** open the same
+      dialog; a share of several files offers _Send All_.
+* [ ] **Leaving the room** with the dialog open — it takes the back key
+      first, so through a notification — drops the files; they are not
+      offered in the next room.
+* [ ] **A file that cannot be sent** toasts "Could not send" with its name
+      and the dialog still moves on to the next.

@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
     // The system photo picker: pictures and videos, several at once, with
     // no storage permission — it hands over only what was picked. On a
     // device without one the contract falls back to the document picker
-    // by itself. What comes back goes onto the same preview page as a
+    // by itself. What comes back goes onto the same attachment dialog as a
     // picked file.
     private val visualMediaPicker =
         registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
 
     /// The composer's "Take Photo". A shot that came back goes through
     /// `queueAttachmentsFromUris` exactly as a picked file does, so it
-    /// lands in the same attachment preview page and nothing is sent until
+    /// lands in the same attachment dialog and nothing is sent until
     /// that is confirmed. A cancelled shot leaves behind the empty file the
     /// camera was given, and that is removed here rather than left to sit
     /// in the cache.

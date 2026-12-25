@@ -3848,8 +3848,8 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// Drop what a composer was in the middle of — files on the preview
-    /// page, a location being confirmed, a recording, the sticker picker
+    /// Drop what a composer was in the middle of — files in the attachment
+    /// dialog, a location being confirmed, a recording, the sticker picker
     /// — when the page it belongs to is left: the room's composer and a
     /// thread's send to different places, and neither takes over what was
     /// started on the other.
@@ -4920,7 +4920,7 @@ class CommuneState(context: Context) {
                     pendingAttachments = pendingAttachments + picked
                 } else {
                     // The page they were picked on was left while they
-                    // were being copied; its preview page went with it.
+                    // were being copied; its attachment dialog went with it.
                     picked.forEach { java.io.File(it.path).delete() }
                 }
             }
@@ -4998,7 +4998,7 @@ class CommuneState(context: Context) {
         closeExplore()
         closeAccountSwitcher()
         // The viewer too, when the share came from its own Share button:
-        // it stayed over the room, and over the preview page.
+        // it stayed over the room, and over the attachment dialog.
         closeViewer()
         closeRoom()
         openRoom(room)
@@ -6632,9 +6632,9 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// What has been picked and not yet sent, in the order picked: the
-    /// preview page shows all of it, and nothing goes until it is
-    /// confirmed there.
+    /// What has been picked and not yet sent, in the order picked. The
+    /// first is the one the attachment dialog is asking about; the rest
+    /// wait behind it, and nothing goes until it is confirmed there.
     var pendingAttachments by mutableStateOf<List<PendingAttachment>>(emptyList())
         private set
 
@@ -6645,24 +6645,25 @@ class CommuneState(context: Context) {
         val size: Long,
     )
 
-    /// Take one file back out of what is about to be sent.
-    fun removePendingAttachment(path: String) {
-        pendingAttachments = pendingAttachments.filterNot { it.path == path }
-        java.io.File(path).delete()
-    }
+    /// One thread for every attachment send, so the messages land in the
+    /// order the files were picked: Send on the second file can be
+    /// pressed while the first is still being measured, and a thread for
+    /// each would let the smaller file overtake.
+    private val attachmentSends = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    /// Send everything on the preview page, in order — each awaited before
-    /// the next so the messages land in the order the files were picked.
-    /// The caption goes on the first of them: a caption is a field of one
-    /// message, and the first is the one a reader meets it on.
-    fun confirmPendingAttachments(caption: String) {
+    /// Send the file the dialog is showing, with the caption typed under
+    /// it, and move on to the next. With `all`, everything behind it goes
+    /// too without being asked about — those have no caption, as on the
+    /// desktop (`send_files_inner` in the GTK toolbar).
+    fun sendPendingAttachment(caption: String, all: Boolean = false) {
         val room = openRoom ?: return
         val threadRoot = openThreadRoot
-        val batch = pendingAttachments
-        if (batch.isEmpty()) return
-        pendingAttachments = emptyList()
+        val queue = pendingAttachments
+        if (queue.isEmpty()) return
+        val batch = if (all) queue else queue.take(1)
+        pendingAttachments = queue.drop(batch.size)
         val words = caption.trim().takeIf { it.isNotEmpty() }
-        thread {
+        attachmentSends.execute {
             batch.forEachIndexed { index, pending ->
                 try {
                     // What the GTK toolbar measures before sending —
@@ -6704,7 +6705,8 @@ class CommuneState(context: Context) {
         }
     }
 
-    /// Drop everything on the preview page.
+    /// Stop at the file the dialog is showing: it and everything behind
+    /// it are dropped. What was already sent stays sent.
     fun cancelPendingAttachments() {
         val dropped = pendingAttachments
         pendingAttachments = emptyList()

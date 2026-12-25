@@ -256,7 +256,7 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
     EventActionSheet(state)
     ReactionChooserSheet(state)
     EventSourceDialog(state)
-    AttachmentPreviewPage(state)
+    AttachmentPreviewDialog(state)
     LocationPreviewDialog(state)
     PollCreatePage(state)
     if (state.gifPickerOpen) {
@@ -264,184 +264,150 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
     }
 }
 
-/// Everything picked, shown before anything is sent: each file with a way
-/// to take it back out, one caption, and Send. A page over the whole
-/// window rather than a small dialog, since it has pictures to show.
+/// The files picked, shown one at a time before anything is sent — the
+/// GTK attachment dialog: a preview of this file, a caption for it, and
+/// Cancel, Send and, when more wait behind it, Send All.
+///
+/// It is a dialog again rather than the full-window page of 22 December
+/// 2026, which showed everything picked at once and had one caption for
+/// the lot: a caption for each file is what the desktop has and what was
+/// asked back for (25 December 2026).
 @Composable
-internal fun AttachmentPreviewPage(state: CommuneState) {
-    val pending = state.pendingAttachments
-    if (pending.isEmpty()) return
-    var caption by remember { mutableStateOf("") }
+internal fun AttachmentPreviewDialog(state: CommuneState) {
+    val file = state.pendingAttachments.firstOrNull() ?: return
+    val remaining = state.pendingAttachments.size - 1
     val context = androidx.compose.ui.platform.LocalContext.current
 
     androidx.compose.ui.window.Dialog(
         onDismissRequest = { state.cancelPendingAttachments() },
+        // The window fits the bars and the keyboard by itself, so nothing
+        // in here pads for them. The full-window page did both at once —
+        // the window, the safe drawing insets and `imePadding` each took
+        // the keyboard off the height — and was blank for as long as a
+        // caption was being typed.
+        //
+        // A touch outside does not dismiss: Cancel drops every file that
+        // is left, and a caption half typed with them. Back still does.
         properties = androidx.compose.ui.window.DialogProperties(
-            usePlatformDefaultWidth = false,
-            // The page pads itself for the bars and the keyboard. With the
-            // window fitting them too the keyboard was taken off the
-            // height three times over — by the window, by the safe
-            // drawing insets and by `imePadding` — and the page was
-            // blank for as long as a caption was being typed.
-            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false,
         ),
     ) {
-        androidx.compose.material3.Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(WindowInsets.safeDrawing.asPaddingValues()),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { state.cancelPendingAttachments() }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cancel")
-                    }
-                    Text(
-                        if (pending.size == 1) "Send 1 File" else "Send ${pending.size} Files",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+        // Keyed by the file, so the next one starts with an empty caption:
+        // a caption belongs to the file it was typed under.
+        androidx.compose.runtime.key(file.path) {
+            var caption by remember { mutableStateOf("") }
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 16.dp,
-                        vertical = 8.dp,
-                    ),
-                ) {
-                    items(pending.size, key = { pending[it].path }) { index ->
-                        val file = pending[index]
-                        Box(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                            ) {
-                                if (file.mime.startsWith("image/")) {
-                                    MediaImage(
-                                        file.path,
-                                        contentDescription = file.name,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 320.dp),
-                                        targetSizePx = 720,
-                                    )
-                                } else if (file.mime.startsWith("video/")) {
-                                    VideoFrame(file.path)
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(
-                                        start = 12.dp,
-                                        end = 48.dp,
-                                        top = 8.dp,
-                                        bottom = 8.dp,
-                                    ),
-                                ) {
-                                    Icon(
-                                        when {
-                                            file.mime.startsWith("image/") ->
-                                                Icons.Outlined.PhotoLibrary
-                                            file.mime.startsWith("video/") ->
-                                                Icons.Outlined.Videocam
-                                            else -> Icons.AutoMirrored.Filled.InsertDriveFile
-                                        },
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Spacer(Modifier.size(8.dp))
-                                    Column {
-                                        Text(
-                                            file.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow =
-                                                androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            android.text.format.Formatter
-                                                .formatFileSize(context, file.size),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
+            androidx.compose.material3.Surface(
+                shape = androidx.compose.material3.AlertDialogDefaults.shape,
+                color = androidx.compose.material3.AlertDialogDefaults.containerColor,
+                tonalElevation = androidx.compose.material3.AlertDialogDefaults.TonalElevation,
+            ) {
+                Column(modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) {
+                    Text(
+                        "Send File?",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+
+                    // The preview is the part that gives way when the
+                    // keyboard leaves little room: the caption field and
+                    // the buttons stay where they can be reached.
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(horizontal = 24.dp)
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                        ) {
+                            if (file.mime.startsWith("image/")) {
+                                MediaImage(
+                                    file.path,
+                                    contentDescription = file.name,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 280.dp),
+                                    targetSizePx = 720,
+                                )
+                            } else if (file.mime.startsWith("video/")) {
+                                VideoFrame(file.path)
                             }
-                            IconButton(
-                                onClick = { state.removePendingAttachment(file.path) },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(6.dp)
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
-                                    ),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
                                 Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = "Remove ${file.name}",
+                                    when {
+                                        file.mime.startsWith("image/") ->
+                                            Icons.Outlined.PhotoLibrary
+                                        file.mime.startsWith("video/") ->
+                                            Icons.Outlined.Videocam
+                                        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp),
                                 )
+                                Spacer(Modifier.size(8.dp))
+                                Column {
+                                    Text(
+                                        file.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow =
+                                            androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        android.text.format.Formatter
+                                            .formatFileSize(context, file.size),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
                     OutlinedTextField(
                         value = caption,
                         onValueChange = { caption = it },
-                        placeholder = {
-                            Text(
-                                if (pending.size > 1) {
-                                    "Caption for the first file (optional)"
-                                } else {
-                                    "Caption (optional)"
-                                }
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Caption (optional)") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 24.dp, top = 12.dp),
                         maxLines = 4,
-                        shape = RoundedCornerShape(24.dp),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             capitalization =
                                 androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
                         ),
                     )
-                    Spacer(Modifier.size(8.dp))
-                    Box(
+
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { state.confirmPendingAttachments(caption) }) {
-                            Icon(
-                                androidx.compose.ui.res.painterResource(
-                                    io.github.steeb_k.commune.R.drawable.ic_send_symbolic
-                                ),
-                                contentDescription = "Send",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                            )
+                        androidx.compose.material3.TextButton(
+                            onClick = { state.cancelPendingAttachments() },
+                        ) { Text("Cancel") }
+                        Spacer(Modifier.weight(1f))
+                        // With more behind this one, the GTK dialog offers
+                        // to send them all rather than ask about each. The
+                        // number counts this file too.
+                        if (remaining > 0) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { state.sendPendingAttachment(caption, all = true) },
+                            ) { Text("Send All (${remaining + 1})", maxLines = 1) }
                         }
+                        androidx.compose.material3.TextButton(
+                            onClick = { state.sendPendingAttachment(caption) },
+                        ) { Text("Send") }
                     }
                 }
             }
@@ -3217,10 +3183,10 @@ internal fun Composer(
     onTyping: (Boolean) -> Unit,
     onAttach: (() -> Unit)? = null,
     // A photo from the system camera app, which comes back through the
-    // same attachment preview page a picked file does.
+    // same attachment dialog a picked file does.
     onTakePhoto: (() -> Unit)? = null,
     // Pictures and videos from the system photo picker, and a video from
-    // the camera app; both land on the same preview page.
+    // the camera app; both land on the same attachment dialog.
     onPickMedia: (() -> Unit)? = null,
     onRecordVideo: (() -> Unit)? = null,
     onGif: (() -> Unit)? = null,

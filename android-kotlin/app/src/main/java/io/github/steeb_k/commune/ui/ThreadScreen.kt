@@ -104,7 +104,7 @@ fun ThreadScreen(state: CommuneState, room: FfiRoom) {
     EventActionSheet(state, SheetPlace.Thread)
     ReactionChooserSheet(state)
     EventSourceDialog(state)
-    AttachmentPreviewPage(state)
+    AttachmentPreviewDialog(state)
     LocationPreviewDialog(state)
     PollCreatePage(state)
     if (state.gifPickerOpen) {
