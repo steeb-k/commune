@@ -92,6 +92,9 @@ fun AppSettingsScreen(state: CommuneState) {
             )
         }
 
+        SettingsGroup("Storage")
+        StorageRows(state)
+
         SettingsGroup("About")
         UpdateRows()
 
@@ -435,5 +438,113 @@ private fun MediaRows(state: CommuneState) {
     )
     for (job in state.saveJobs.jobs) {
         SaveJobRow(state.saveJobs, job, showRoom = true)
+    }
+}
+
+/// What the account keeps on this device, measured when asked, with the
+/// two ways of giving room back: `doc/storage.md`.
+@Composable
+private fun StorageRows(state: CommuneState) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val usage = state.storageUsage
+    val busy = state.storageBusy
+    var confirm by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
+    fun size(bytes: ULong?): String =
+        bytes?.let { android.text.format.Formatter.formatFileSize(context, it.toLong()) }
+            ?: "Unknown"
+
+    SettingsActionRow(
+        title = "Used on This Device",
+        caption = busy ?: usage?.let { size(it.totalBytes) }
+            ?: "Everything except the encryption keys can be fetched from the homeserver again",
+        action = if (usage == null) "Measure" else "Measure Again",
+        enabled = busy == null,
+        onClick = { state.measureStorage() },
+    )
+    if (usage == null) return
+
+    SettingsActionRow(
+        title = "Cached Media",
+        caption = size(usage.mediaStoreBytes),
+        action = "Clear",
+        enabled = busy == null,
+        onClick = { confirm = "clear" },
+    )
+    SettingsRow(
+        title = "In the Messages Kept Here",
+        caption = listOf(
+            "Pictures" to usage.images,
+            "Videos" to usage.videos,
+            "Audio" to usage.audio,
+            "Files" to usage.files,
+        ).joinToString("\n") { (name, kind) ->
+            "$name: ${kind.count}, ${size(kind.bytes)} cached"
+        },
+    ) {}
+    SettingsRow(title = "Messages", caption = size(usage.eventCacheBytes)) {}
+    if (usage.searchIndexBytes != null) {
+        SettingsRow(title = "Search Index", caption = size(usage.searchIndexBytes)) {}
+    }
+    SettingsRow(title = "Rooms and Account", caption = size(usage.stateStoreBytes)) {}
+    SettingsRow(title = "Encryption Keys", caption = size(usage.cryptoStoreBytes)) {}
+    SettingsActionRow(
+        title = "Compact the Databases",
+        caption = "Rewrites them without the gaps that deleting leaves",
+        action = "Compact",
+        enabled = busy == null,
+        onClick = { confirm = "compact" },
+    )
+
+    when (confirm) {
+        "clear" -> androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Clear the Cached Media?") },
+            text = {
+                Text(
+                    "Pictures, videos and files that were fetched are removed from this " +
+                        "device. Nothing is lost: each is fetched from the homeserver again " +
+                        "when you next look at it.",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        confirm = null
+                        state.clearMediaCache()
+                    },
+                ) { Text("Clear") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirm = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+        "compact" -> androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Compact the Databases?") },
+            text = {
+                Text(
+                    "Each database is written out again without its gaps. This needs free " +
+                        "space about the size of what is stored, and until it is done nothing " +
+                        "loads and nothing is sent. Do not close the app while it runs.",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        confirm = null
+                        state.compactStores()
+                    },
+                ) { Text("Compact") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirm = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }

@@ -250,6 +250,22 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        "storage" => {
+            let dir = std::path::PathBuf::from(std::env::var("SEARCH_PROBE_DIR")?);
+            let what = args.next().unwrap_or_else(|| "show".to_owned());
+            let before =
+                commune_core::session::measure_storage(client.clone(), dir.clone(), dir.clone())
+                    .await;
+            println!("before: {before:#?}");
+            match what.as_str() {
+                "clear-media" => commune_core::session::empty_media_cache(client.clone()).await?,
+                "compact" => commune_core::session::compact_stores(client.clone()).await?,
+                _ => return Ok(()),
+            }
+            let after =
+                commune_core::session::measure_storage(client.clone(), dir.clone(), dir).await;
+            println!("after: {after:#?}");
+        }
         other => anyhow::bail!("unknown mode {other}"),
     }
 

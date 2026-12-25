@@ -4102,6 +4102,48 @@ class CommuneState(context: Context) {
         actionSheetEvent = null
     }
 
+    /// What the account takes on this device, once Settings has asked;
+    /// `storageBusy` says what is running, for the row to show.
+    var storageUsage by mutableStateOf<io.github.steeb_k.commune.core.FfiStorageUsage?>(null)
+        private set
+    var storageBusy by mutableStateOf<String?>(null)
+        private set
+
+    /// Measure the storage, after doing the given work if there is any.
+    /// One at a time: the three buttons share the stores.
+    private fun storageJob(label: String, failure: String?, work: (suspend () -> Unit)?) {
+        if (storageBusy != null) return
+        storageBusy = label
+        thread {
+            runBlocking {
+                if (work != null) {
+                    try {
+                        work()
+                    } catch (e: Exception) {
+                        toast(coreMessage(e, failure ?: "Could not do that"))
+                    }
+                }
+                val fresh = try {
+                    app.storageUsage()
+                } catch (_: Exception) {
+                    null
+                }
+                main.post {
+                    if (fresh != null) storageUsage = fresh
+                    storageBusy = null
+                }
+            }
+        }
+    }
+
+    fun measureStorage() = storageJob("Measuring…", null, null)
+
+    fun clearMediaCache() =
+        storageJob("Clearing…", "Could not clear the cached media") { app.clearMediaCache() }
+
+    fun compactStores() =
+        storageJob("Compacting…", "Could not compact the databases") { app.compactStores() }
+
     /// The versions of an edited message, for the sheet that lists them:
     /// `versions` is null while they are being fetched.
     class EditHistory(

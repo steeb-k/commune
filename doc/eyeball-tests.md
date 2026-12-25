@@ -2166,3 +2166,26 @@ a video, a large file, what another client draws, our own homeserver.
       ordinary way sends a new message, not a replacement.
 * [ ] Element shows the new file after the replacement, not the old one.
 * [ ] Edit History on a replaced message lists the captions.
+
+## Storage — `doc/storage.md` — 25 December 2026
+
+Item 7 of `doc/sdk-0.21-plan.md`. Seen in the hidden desktop on the test
+account: measured (184.0 MB), cleared (49.5 MB), compacted (44.3 MB), and a
+room and a picture loaded afterwards. Seen on the emulator the same way:
+measured (7.31 MB), cleared, compacted (6.03 MB), and the room's pictures
+came back. Not seen: a real account, a store of several gigabytes, a
+device short of room, closing the application in the middle of a compaction.
+
+* [ ] Desktop: Account Settings ▸ General ▸ Storage ▸ **Used on This
+      Device** fills its rows when opened, in a time that is bearable on
+      the real account.
+* [ ] The total is about what a file manager says the application's
+      folders take.
+* [ ] **Clear…** asks first, then Cached Media drops to almost nothing and
+      pictures come back when looked at.
+* [ ] **Compact…** asks first, and the application answers again when it is
+      done. How long did it take?
+* [ ] A message that was waiting to be sent with a file is still sent after
+      a Clear.
+* [ ] Android: Settings ▸ Storage ▸ **Measure** shows the same rows, and
+      Clear and Compact do the same.

@@ -89,6 +89,24 @@ mod imp {
         #[template_child]
         search_backfill_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        storage_row: TemplateChild<adw::ExpanderRow>,
+        #[template_child]
+        storage_media_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        storage_media_kinds_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        storage_events_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        storage_search_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        storage_state_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        storage_crypto_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        storage_other_row: TemplateChild<adw::ActionRow>,
+        /// Whether a measurement or a cleanup of the storage is running.
+        storage_busy: Cell<bool>,
+        #[template_child]
         save_jobs: TemplateChild<crate::components::MediaSaveJobs>,
         #[template_child]
         share_presence_row: TemplateChild<adw::SwitchRow>,
@@ -255,6 +273,164 @@ mod imp {
                 .core()
                 .media_saver()
                 .set_auto_all(self.save_new_media_row.is_active());
+        }
+
+        /// Measure the storage the first time its row is opened, and
+        /// again each time after: `doc/storage.md`. Not before, because
+        /// measuring reads every message kept on the device.
+        #[template_callback]
+        async fn storage_expanded(&self) {
+            if self.storage_row.is_expanded() {
+                self.measure_storage().await;
+            }
+        }
+
+        /// Measure the storage and write it into the rows.
+        async fn measure_storage(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            if self.storage_busy.replace(true) {
+                return;
+            }
+            self.storage_row.set_subtitle(&gettext("Measuring…"));
+
+            let usage = session.core().storage_usage().await;
+            self.storage_busy.set(false);
+
+            let size = |bytes: Option<u64>| {
+                bytes.map_or_else(
+                    || gettext("Unknown"),
+                    |bytes| glib::format_size(bytes).into(),
+                )
+            };
+            self.storage_row
+                .set_subtitle(&glib::format_size(usage.total_bytes));
+            self.storage_media_row
+                .set_subtitle(&size(usage.media_store_bytes));
+            self.storage_events_row
+                .set_subtitle(&size(usage.event_cache_bytes));
+            self.storage_search_row
+                .set_subtitle(&size(usage.search_index_bytes));
+            self.storage_search_row
+                .set_visible(usage.search_index_bytes.is_some());
+            self.storage_state_row
+                .set_subtitle(&size(usage.state_store_bytes));
+            self.storage_crypto_row
+                .set_subtitle(&size(usage.crypto_store_bytes));
+
+            let known = [
+                usage.media_store_bytes,
+                usage.event_cache_bytes,
+                usage.search_index_bytes,
+                usage.state_store_bytes,
+                usage.crypto_store_bytes,
+            ]
+            .into_iter()
+            .flatten()
+            .sum::<u64>();
+            self.storage_other_row
+                .set_subtitle(&glib::format_size(usage.total_bytes.saturating_sub(known)));
+
+            let kind = |name: String, usage: commune_core::session::MediaKindUsage| {
+                gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}',
+                    // these are variable names. One line of a list, such as
+                    // "Pictures: 12, of which 3.4 MB are cached".
+                    "{kind}: {count}, {size} cached",
+                    &[
+                        ("kind", &name),
+                        ("count", &usage.count.to_string()),
+                        ("size", &glib::format_size(usage.bytes)),
+                    ],
+                )
+            };
+            self.storage_media_kinds_row.set_subtitle(
+                &[
+                    kind(gettext("Pictures"), usage.images),
+                    kind(gettext("Videos"), usage.videos),
+                    kind(gettext("Audio"), usage.audio),
+                    kind(gettext("Files"), usage.files),
+                ]
+                .join("\n"),
+            );
+        }
+
+        /// Empty the media cache, after asking.
+        #[template_callback]
+        async fn clear_media_cache(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            if self.storage_busy.get() {
+                return;
+            }
+
+            let dialog = adw::AlertDialog::builder()
+                .default_response("cancel")
+                .heading(gettext("Clear the Cached Media?"))
+                .body(gettext(
+                    "Pictures, videos and files that were fetched are removed from this device. Nothing is lost: each is fetched from the homeserver again when you next look at it.",
+                ))
+                .build();
+            dialog.add_responses(&[("cancel", &gettext("Cancel")), ("clear", &gettext("Clear"))]);
+            dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+
+            let obj = self.obj();
+            if dialog.choose_future(Some(&*obj)).await != "clear" {
+                return;
+            }
+
+            self.storage_busy.set(true);
+            self.storage_row.set_subtitle(&gettext("Clearing…"));
+            let result = session.core().clear_media_cache().await;
+            self.storage_busy.set(false);
+
+            if let Err(error) = result {
+                error!("Could not clear the media cache: {error}");
+                toast!(obj, gettext("Could not clear the cached media"));
+            }
+            self.measure_storage().await;
+        }
+
+        /// Compact the databases, after saying what that costs.
+        #[template_callback]
+        async fn compact_stores(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            if self.storage_busy.get() {
+                return;
+            }
+
+            let dialog = adw::AlertDialog::builder()
+                .default_response("cancel")
+                .heading(gettext("Compact the Databases?"))
+                .body(gettext(
+                    "Each database is written out again without its gaps. This needs free space about the size of what is stored, and until it is done nothing loads and nothing is sent. Do not close the application while it runs.",
+                ))
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("compact", &gettext("Compact")),
+            ]);
+            dialog.set_response_appearance("compact", adw::ResponseAppearance::Suggested);
+
+            let obj = self.obj();
+            if dialog.choose_future(Some(&*obj)).await != "compact" {
+                return;
+            }
+
+            self.storage_busy.set(true);
+            self.storage_row.set_subtitle(&gettext("Compacting…"));
+            let result = session.core().compact_stores().await;
+            self.storage_busy.set(false);
+
+            if let Err(error) = result {
+                error!("Could not compact the stores: {error}");
+                toast!(obj, gettext("Could not compact the databases"));
+            }
+            self.measure_storage().await;
         }
 
         /// Keep whether the search index is filled in the background.

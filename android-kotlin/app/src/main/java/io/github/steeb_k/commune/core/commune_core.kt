@@ -1076,6 +1076,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_focused_listener(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_clear_media_cache(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_pinned_listener(
@@ -1087,6 +1089,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_commune_core_checksum_method_coreapp_clear_timeline_listener(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_typing_listener(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_compact_stores(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_confirm_verification(
     ): Int
@@ -1486,6 +1490,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_sticker_packs(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_storage_usage(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_third_party_ids(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_toggle_reaction(
@@ -1636,6 +1642,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_clear_focused_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_clear_media_cache(`ptr`: Long,
+    ): Long
     external fun uniffi_commune_core_fn_method_coreapp_clear_member_list_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_clear_pinned_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1648,6 +1656,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_clear_typing_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_compact_stores(`ptr`: Long,
+    ): Long
     external fun uniffi_commune_core_fn_method_coreapp_confirm_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_connection_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -2046,6 +2056,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_sticker_packs(`ptr`: Long,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_storage_usage(`ptr`: Long,
+    ): Long
     external fun uniffi_commune_core_fn_method_coreapp_third_party_ids(`ptr`: Long,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_toggle_reaction(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,
@@ -2413,6 +2425,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_focused_listener() and 0xFFFF) != 56278) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_media_cache() and 0xFFFF) != 16892) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener() and 0xFFFF) != 18734) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2429,6 +2444,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_typing_listener() and 0xFFFF) != 27804) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_compact_stores() and 0xFFFF) != 25693) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_confirm_verification() and 0xFFFF) != 51673) {
@@ -3026,6 +3044,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_sticker_packs() and 0xFFFF) != 2595) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_storage_usage() and 0xFFFF) != 47247) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_third_party_ids() and 0xFFFF) != 28924) {
@@ -4993,6 +5014,12 @@ public interface CoreAppInterface {
     fun `clearFocusedListener`()
     
     /**
+     * Empty the media cache and shrink its file. Nothing is lost: each
+     * file is fetched from the homeserver again when it is looked at.
+     */
+    suspend fun `clearMediaCache`()
+    
+    /**
      * Stop feeding the member-list listener.
      */
     fun `clearMemberListListener`()
@@ -5025,6 +5052,12 @@ public interface CoreAppInterface {
      * [`Self::clear_timeline_listener()`] does the timeline's.
      */
     fun `clearTypingListener`()
+    
+    /**
+     * Rewrite the databases without their gaps. Needs free room about
+     * the size of what is stored, and holds the stores while it runs.
+     */
+    suspend fun `compactStores`()
     
     /**
      * Confirm that the emojis matched.
@@ -6460,6 +6493,13 @@ public interface CoreAppInterface {
     suspend fun `stickerPacks`(): List<FfiStickerPack>
     
     /**
+     * What the session takes on this device: the size of each store and
+     * the media among the kept messages. Reads every kept message, so it
+     * is for a page that asks, not for one that polls.
+     */
+    suspend fun `storageUsage`(): FfiStorageUsage
+    
+    /**
      * The third-party identifiers on the account.
      */
     suspend fun `thirdPartyIds`(): FfiThirdPartyIds
@@ -6998,6 +7038,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * Empty the media cache and shrink its file. Nothing is lost: each
+     * file is fetched from the homeserver again when it is looked at.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearMediaCache`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_clear_media_cache(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * Stop feeding the member-list listener.
      */override fun `clearMemberListListener`()
         = 
@@ -7089,6 +7155,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     }
     
     
+
+    
+    /**
+     * Rewrite the databases without their gaps. Needs free room about
+     * the size of what is stored, and holds the stores while it runs.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `compactStores`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_compact_stores(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
 
     
     /**
@@ -12438,6 +12530,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
+     * What the session takes on this device: the size of each store and
+     * the media among the kept messages. Reads every kept message, so it
+     * is for a page that asks, not for one that polls.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `storageUsage`() : FfiStorageUsage {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_storage_usage(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiStorageUsage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
      * The third-party identifiers on the account.
      */
     @Throws(CoreException::class)
@@ -16843,6 +16961,54 @@ public object FfiConverterTypeFfiMediaInfo: FfiConverterRustBuffer<FfiMediaInfo>
 
 
 /**
+ * How many media messages of one kind are kept, and how many bytes of
+ * them are cached.
+ */
+data class FfiMediaKindUsage (
+    /**
+     * The messages of this kind.
+     */
+    var `count`: kotlin.ULong
+    , 
+    /**
+     * The bytes of them in the media cache.
+     */
+    var `bytes`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMediaKindUsage: FfiConverterRustBuffer<FfiMediaKindUsage> {
+    override fun read(buf: ByteBuffer): FfiMediaKindUsage {
+        return FfiMediaKindUsage(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMediaKindUsage) = (
+            FfiConverterULong.allocationSize(value.`count`) +
+            FfiConverterULong.allocationSize(value.`bytes`)
+    )
+
+    override fun write(value: FfiMediaKindUsage, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`count`, buf)
+            FfiConverterULong.write(value.`bytes`, buf)
+    }
+}
+
+
+
+/**
  * A member of a room.
  */
 data class FfiMember (
@@ -19473,6 +19639,118 @@ public object FfiConverterTypeFfiStickerPack: FfiConverterRustBuffer<FfiStickerP
     override fun write(value: FfiStickerPack, buf: ByteBuffer) {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterSequenceTypeFfiSticker.write(value.`stickers`, buf)
+    }
+}
+
+
+
+/**
+ * What the session takes on this device, in bytes. The media kinds are
+ * a different measure from the stores and do not add up to them.
+ */
+data class FfiStorageUsage (
+    /**
+     * Everything under the session's folders.
+     */
+    var `totalBytes`: kotlin.ULong
+    , 
+    /**
+     * The media cache.
+     */
+    var `mediaStoreBytes`: kotlin.ULong?
+    , 
+    /**
+     * The kept messages.
+     */
+    var `eventCacheBytes`: kotlin.ULong?
+    , 
+    /**
+     * The search index.
+     */
+    var `searchIndexBytes`: kotlin.ULong?
+    , 
+    /**
+     * Rooms, members and account data.
+     */
+    var `stateStoreBytes`: kotlin.ULong?
+    , 
+    /**
+     * The encryption keys.
+     */
+    var `cryptoStoreBytes`: kotlin.ULong?
+    , 
+    /**
+     * Pictures among the kept messages.
+     */
+    var `images`: FfiMediaKindUsage
+    , 
+    /**
+     * Videos among the kept messages.
+     */
+    var `videos`: FfiMediaKindUsage
+    , 
+    /**
+     * Audio among the kept messages.
+     */
+    var `audio`: FfiMediaKindUsage
+    , 
+    /**
+     * Other files among the kept messages.
+     */
+    var `files`: FfiMediaKindUsage
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiStorageUsage: FfiConverterRustBuffer<FfiStorageUsage> {
+    override fun read(buf: ByteBuffer): FfiStorageUsage {
+        return FfiStorageUsage(
+            FfiConverterULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterTypeFfiMediaKindUsage.read(buf),
+            FfiConverterTypeFfiMediaKindUsage.read(buf),
+            FfiConverterTypeFfiMediaKindUsage.read(buf),
+            FfiConverterTypeFfiMediaKindUsage.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiStorageUsage) = (
+            FfiConverterULong.allocationSize(value.`totalBytes`) +
+            FfiConverterOptionalULong.allocationSize(value.`mediaStoreBytes`) +
+            FfiConverterOptionalULong.allocationSize(value.`eventCacheBytes`) +
+            FfiConverterOptionalULong.allocationSize(value.`searchIndexBytes`) +
+            FfiConverterOptionalULong.allocationSize(value.`stateStoreBytes`) +
+            FfiConverterOptionalULong.allocationSize(value.`cryptoStoreBytes`) +
+            FfiConverterTypeFfiMediaKindUsage.allocationSize(value.`images`) +
+            FfiConverterTypeFfiMediaKindUsage.allocationSize(value.`videos`) +
+            FfiConverterTypeFfiMediaKindUsage.allocationSize(value.`audio`) +
+            FfiConverterTypeFfiMediaKindUsage.allocationSize(value.`files`)
+    )
+
+    override fun write(value: FfiStorageUsage, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`totalBytes`, buf)
+            FfiConverterOptionalULong.write(value.`mediaStoreBytes`, buf)
+            FfiConverterOptionalULong.write(value.`eventCacheBytes`, buf)
+            FfiConverterOptionalULong.write(value.`searchIndexBytes`, buf)
+            FfiConverterOptionalULong.write(value.`stateStoreBytes`, buf)
+            FfiConverterOptionalULong.write(value.`cryptoStoreBytes`, buf)
+            FfiConverterTypeFfiMediaKindUsage.write(value.`images`, buf)
+            FfiConverterTypeFfiMediaKindUsage.write(value.`videos`, buf)
+            FfiConverterTypeFfiMediaKindUsage.write(value.`audio`, buf)
+            FfiConverterTypeFfiMediaKindUsage.write(value.`files`, buf)
     }
 }
 

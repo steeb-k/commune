@@ -1122,6 +1122,11 @@
     { f: "Ignoring a user", g: "Server", kind: "spec", tag: "Spec",
       c: { commune:1, fractal:1, ew:1, ex:1, ec:1, sc:1, fc:1, nh:1, nc:1, ci:1 } },
 
+    { f: "Storage used, and clearing the media cache", g: "Account", kind: "none", tag: "Client",
+      note: "How much the account takes on the device, by kind, with a way to give it back.",
+      c: { commune:1, fractal:0, ew:-1, ex:-1, ec:-1, sc:-1, fc:-1, nh:-1, nc:-1, ci:-1 },
+      cn: { commune:"Built 25 December 2026: a Storage group in the settings of both applications, measured when asked, with Clear for the cached media and Compact for the databases. The other clients were not checked for this row." } },
+
     { f: "Replacing a sent attachment", g: "Messaging", kind: "spec", tag: "Spec",
       note: "An edit that carries a new file in place of the old one.",
       c: { commune:1, fractal:0, ew:-1, ex:-1, ec:-1, sc:-1, fc:-1, nh:-1, nc:-1, ci:-1 },

@@ -435,7 +435,8 @@ widget was in a window. Which widgets those are is not known.
   save one HTTP round trip.
 * **The storage settings page** (`get_store_sizes`, `optimize_stores`,
   a configurable `MediaRetentionPolicy`): a page of its own, deferred
-  whole rather than shipped as a stub.
+  whole rather than shipped as a stub. **Built on 25 December 2026**, less
+  the configurable policy: `doc/storage.md`.
 
 ## Memory that was free and not given back
 

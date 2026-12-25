@@ -177,6 +177,66 @@ template $AccountSettingsGeneralPage: Adw.PreferencesPage {
   }
 
   Adw.PreferencesGroup {
+    title: _("Storage");
+    description: _("What this account keeps on this device. Everything except the encryption keys can be fetched from the homeserver again.");
+
+    Adw.ExpanderRow storage_row {
+      title: _("Used on This Device");
+      subtitle: _("Open to measure");
+      notify::expanded => $storage_expanded() swapped;
+
+      Adw.ActionRow storage_media_row {
+        title: _("Cached Media");
+
+        [suffix]
+        Gtk.Button {
+          label: _("Clear…");
+          valign: center;
+          clicked => $clear_media_cache() swapped;
+        }
+      }
+
+      Adw.ActionRow storage_media_kinds_row {
+        title: _("In the Messages Kept Here");
+        subtitle-lines: 4;
+      }
+
+      Adw.ActionRow storage_events_row {
+        title: _("Messages");
+      }
+
+      Adw.ActionRow storage_search_row {
+        title: _("Search Index");
+      }
+
+      Adw.ActionRow storage_state_row {
+        title: _("Rooms and Account");
+      }
+
+      Adw.ActionRow storage_crypto_row {
+        title: _("Encryption Keys");
+      }
+
+      Adw.ActionRow storage_other_row {
+        title: _("Everything Else");
+        subtitle: _("Logs, settings and files being written");
+      }
+
+      Adw.ActionRow {
+        title: _("Compact the Databases");
+        subtitle: _("Rewrites them without the gaps that deleting leaves");
+
+        [suffix]
+        Gtk.Button {
+          label: _("Compact…");
+          valign: center;
+          clicked => $compact_stores() swapped;
+        }
+      }
+    }
+  }
+
+  Adw.PreferencesGroup {
     title: _("Privacy");
 
     Adw.SwitchRow share_presence_row {

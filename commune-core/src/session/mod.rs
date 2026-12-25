@@ -41,6 +41,7 @@ mod room_list;
 mod search_backfill;
 mod security;
 mod sidebar;
+mod storage;
 mod user_sessions;
 mod verification;
 
@@ -146,6 +147,10 @@ pub use self::{
         RoomKeysError, SessionSecurity, SessionVerificationState,
     },
     sidebar::{SIDEBAR_ITEMS, SidebarIconItemKind, SidebarItemKind, SidebarSectionName},
+    storage::{
+        MediaKindUsage, StorageError, StorageUsage, compact_stores, empty_media_cache,
+        measure_storage,
+    },
     user_sessions::{Device, DeviceError, UserSessions},
     verification::{
         DEFAULT_SUPPORTED_METHODS, IdentityVerification, VerificationError, VerificationKey,

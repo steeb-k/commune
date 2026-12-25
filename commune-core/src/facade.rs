@@ -5070,6 +5070,51 @@ impl CoreApp {
             .map_err(CoreError::from)
     }
 
+    /// What the session takes on this device: the size of each store and
+    /// the media among the kept messages. Reads every kept message, so it
+    /// is for a page that asks, not for one that polls.
+    pub async fn storage_usage(&self) -> Result<FfiStorageUsage, CoreError> {
+        let session = self.session()?;
+        let usage = session.storage_usage().await;
+        let kind = |usage: crate::session::MediaKindUsage| FfiMediaKindUsage {
+            count: usage.count,
+            bytes: usage.bytes,
+        };
+
+        Ok(FfiStorageUsage {
+            total_bytes: usage.total_bytes,
+            media_store_bytes: usage.media_store_bytes,
+            event_cache_bytes: usage.event_cache_bytes,
+            search_index_bytes: usage.search_index_bytes,
+            state_store_bytes: usage.state_store_bytes,
+            crypto_store_bytes: usage.crypto_store_bytes,
+            images: kind(usage.images),
+            videos: kind(usage.videos),
+            audio: kind(usage.audio),
+            files: kind(usage.files),
+        })
+    }
+
+    /// Empty the media cache and shrink its file. Nothing is lost: each
+    /// file is fetched from the homeserver again when it is looked at.
+    pub async fn clear_media_cache(&self) -> Result<(), CoreError> {
+        let session = self.session()?;
+        session.clear_media_cache().await.map_err(|error| {
+            tracing::error!("Could not clear the media cache: {error}");
+            CoreError::from("Could not clear the cached media".to_owned())
+        })
+    }
+
+    /// Rewrite the databases without their gaps. Needs free room about
+    /// the size of what is stored, and holds the stores while it runs.
+    pub async fn compact_stores(&self) -> Result<(), CoreError> {
+        let session = self.session()?;
+        session.compact_stores().await.map_err(|error| {
+            tracing::error!("Could not compact the stores: {error}");
+            CoreError::from("Could not compact the databases".to_owned())
+        })
+    }
+
     /// Whether the search index is filled in the background: three months
     /// of every encrypted room, paged back so that a search finds what
     /// this device never loaded. On unless it was switched off.
@@ -9270,6 +9315,42 @@ impl CoreApp {
         self.set_active_session(session_id);
         Ok(())
     }
+}
+
+/// What the session takes on this device, in bytes. The media kinds are
+/// a different measure from the stores and do not add up to them.
+#[derive(uniffi::Record, Clone, Copy)]
+pub struct FfiStorageUsage {
+    /// Everything under the session's folders.
+    pub total_bytes: u64,
+    /// The media cache.
+    pub media_store_bytes: Option<u64>,
+    /// The kept messages.
+    pub event_cache_bytes: Option<u64>,
+    /// The search index.
+    pub search_index_bytes: Option<u64>,
+    /// Rooms, members and account data.
+    pub state_store_bytes: Option<u64>,
+    /// The encryption keys.
+    pub crypto_store_bytes: Option<u64>,
+    /// Pictures among the kept messages.
+    pub images: FfiMediaKindUsage,
+    /// Videos among the kept messages.
+    pub videos: FfiMediaKindUsage,
+    /// Audio among the kept messages.
+    pub audio: FfiMediaKindUsage,
+    /// Other files among the kept messages.
+    pub files: FfiMediaKindUsage,
+}
+
+/// How many media messages of one kind are kept, and how many bytes of
+/// them are cached.
+#[derive(uniffi::Record, Clone, Copy)]
+pub struct FfiMediaKindUsage {
+    /// The messages of this kind.
+    pub count: u64,
+    /// The bytes of them in the media cache.
+    pub bytes: u64,
 }
 
 /// One version of a message.
