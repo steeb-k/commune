@@ -32,7 +32,7 @@ the proposals' own pages on 24 December 2026:
 | # | Feature | Status | Apps | Size |
 | --- | --- | --- | --- | --- |
 | 1 | [Fill the search index](#1-fill-the-search-index) | Spec | Both | **Done** 25 December 2026, `cf78dbbf`, but for Windows and a count of results |
-| 2 | [Edit history](#2-edit-history) | Spec | Both | **Done** 25 December 2026; `doc/edit-history.md` |
+| 2 | [Edit history](#2-edit-history) | Spec | Both | **Done** 25 December 2026, `b79b4616`; `doc/edit-history.md` |
 | 3 | [Say why a message cannot be decrypted](#3-say-why-a-message-cannot-be-decrypted) | Spec | Android | **Done** 25 December 2026, `6245b439` |
 | 4 | [Show the reason for a removal](#4-show-the-reason-for-a-removal) | Spec | Both | **Done** 25 December 2026, `6245b439`, and removed messages are now drawn |
 | 5 | [Block invites](#5-block-invites) | Spec | Both | **Done** 25 December 2026, `6ba86f10`; `doc/invite-blocking.md` |
