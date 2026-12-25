@@ -77,16 +77,6 @@ impl Session {
     pub async fn clear_media_cache(&self) -> Result<(), StorageError> {
         empty_media_cache(self.client()).await
     }
-
-    /// Rewrite the databases without the holes that deleting leaves, so
-    /// that their files shrink to what they hold.
-    ///
-    /// Each store writes a compacted copy beside itself and swaps it in,
-    /// which needs free room about the size of the store and holds the
-    /// store while it runs: nothing loads or sends until it is done.
-    pub async fn compact_stores(&self) -> Result<(), StorageError> {
-        compact_stores(self.client()).await
-    }
 }
 
 /// What [`Session::storage_usage()`] does, for a client without a session
@@ -163,32 +153,14 @@ pub async fn empty_media_cache(client: matrix_sdk::Client) -> Result<(), Storage
             // Put back first, whatever the cleanup said: left at zero the
             // cache would empty itself at every cleanup.
             media.set_media_retention_policy(policy).await?;
+            // The cleanup gives the room back to the filesystem itself,
+            // with an incremental vacuum, in a database that has it — see
+            // `convert_to_incremental_auto_vacuum` in `matrix/mod.rs`. The
+            // SDK's `optimize()` would shrink any database, and is marked
+            // as not for production.
             cleaned?;
 
-            // The rows are gone but the file keeps its size until it is
-            // compacted.
-            client
-                .media_store()
-                .lock()
-                .await
-                .map_err(|error| StorageError::Store(error.to_string()))?
-                .optimize()
-                .await
-                .map_err(|error| StorageError::Store(error.to_string()))?;
-
             info!("The media cache was emptied");
-            Ok(())
-        })
-        .await
-        .expect("task was not aborted")
-}
-
-/// What [`Session::compact_stores()`] does.
-pub async fn compact_stores(client: matrix_sdk::Client) -> Result<(), StorageError> {
-    RUNTIME
-        .spawn(async move {
-            client.optimize_stores().await?;
-            info!("The stores were compacted");
             Ok(())
         })
         .await

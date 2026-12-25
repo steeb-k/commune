@@ -302,7 +302,17 @@ pub async fn client_with_stored_session(
         // does not work on Android. See `crate::tls`.
         .http_client(crate::tls::matrix_client())
         .homeserver_url(homeserver)
-        .sqlite_store_with_cache_path(data_path, cache_path, Some(&passphrase))
+        // The stores as `sqlite_store_with_cache_path()` makes them, and
+        // one thing more: a database made before the SDK set incremental
+        // auto-vacuum is converted when it is opened, once, so that what
+        // is deleted — the media cache above all — gives its room back to
+        // the filesystem. See `doc/storage.md`.
+        .sqlite_store_with_config_and_cache_path(
+            matrix_sdk::SqliteStoreConfig::new(data_path)
+                .passphrase(Some(&passphrase))
+                .convert_to_incremental_auto_vacuum(true),
+            Some(cache_path),
+        )
         // force_auth option to solve an issue with some servers configuration to require
         // auth for profiles:
         // https://gitlab.gnome.org/World/fractal/-/issues/934

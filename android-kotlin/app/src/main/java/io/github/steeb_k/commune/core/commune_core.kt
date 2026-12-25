@@ -1092,8 +1092,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_clear_typing_listener(
     ): Int
-    external fun uniffi_commune_core_checksum_method_coreapp_compact_stores(
-    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_confirm_verification(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_connection_state(
@@ -1478,6 +1476,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_search_backfill_network_allowed(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_search_backfill_weeks(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_share_presence(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_thread_listener(
@@ -1668,8 +1668,6 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_clear_typing_listener(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_commune_core_fn_method_coreapp_compact_stores(`ptr`: Long,
-    ): Long
     external fun uniffi_commune_core_fn_method_coreapp_confirm_verification(`ptr`: Long,`flowId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_connection_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -2053,6 +2051,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_set_search_backfill_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_search_backfill_network_allowed(`ptr`: Long,`allowed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_commune_core_fn_method_coreapp_set_search_backfill_weeks(`ptr`: Long,`weeks`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_share_presence(`ptr`: Long,`share`: Byte,
     ): Long
@@ -2448,7 +2448,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_focused_listener() and 0xFFFF) != 56278) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_media_cache() and 0xFFFF) != 16892) {
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_media_cache() and 0xFFFF) != 50468) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_member_list_listener() and 0xFFFF) != 18734) {
@@ -2467,9 +2467,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_clear_typing_listener() and 0xFFFF) != 27804) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if ((lib.uniffi_commune_core_checksum_method_coreapp_compact_stores() and 0xFFFF) != 25693) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_confirm_verification() and 0xFFFF) != 51673) {
@@ -3046,6 +3043,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_search_backfill_network_allowed() and 0xFFFF) != 62046) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_search_backfill_weeks() and 0xFFFF) != 3650) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_share_presence() and 0xFFFF) != 38577) {
@@ -5054,7 +5054,7 @@ public interface CoreAppInterface {
     fun `clearFocusedListener`()
     
     /**
-     * Empty the media cache and shrink its file. Nothing is lost: each
+     * Empty the media cache. Nothing is lost: each
      * file is fetched from the homeserver again when it is looked at.
      */
     suspend fun `clearMediaCache`()
@@ -5092,12 +5092,6 @@ public interface CoreAppInterface {
      * [`Self::clear_timeline_listener()`] does the timeline's.
      */
     fun `clearTypingListener`()
-    
-    /**
-     * Rewrite the databases without their gaps. Needs free room about
-     * the size of what is stored, and holds the stores while it runs.
-     */
-    suspend fun `compactStores`()
     
     /**
      * Confirm that the emojis matched.
@@ -6480,6 +6474,13 @@ public interface CoreAppInterface {
     fun `setSearchBackfillNetworkAllowed`(`allowed`: kotlin.Boolean)
     
     /**
+     * How far back the search index is filled, in weeks: one of 4, 13,
+     * 26 and 52, or 0 for the whole of every room. Whatever it is, a room
+     * is covered for its newest 12,000 events at most.
+     */
+    fun `setSearchBackfillWeeks`(`weeks`: kotlin.UInt)
+    
+    /**
      * Set whether our own presence is shared with the homeserver, and
      * tell the homeserver so.
      */
@@ -7130,7 +7131,7 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
 
     
     /**
-     * Empty the media cache and shrink its file. Nothing is lost: each
+     * Empty the media cache. Nothing is lost: each
      * file is fetched from the homeserver again when it is looked at.
      */
     @Throws(CoreException::class)
@@ -7247,32 +7248,6 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
     }
     
     
-
-    
-    /**
-     * Rewrite the databases without their gaps. Needs free room about
-     * the size of what is stored, and holds the stores while it runs.
-     */
-    @Throws(CoreException::class)
-    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `compactStores`() {
-        return uniffiRustCallAsync(
-        callWithHandle { uniffiHandle ->
-            UniffiLib.uniffi_commune_core_fn_method_coreapp_compact_stores(
-                uniffiHandle,
-                
-            )
-        },
-        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
-        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
-        // lift function
-        { },
-        
-        // Error FFI converter
-        CoreException.ErrorHandler,
-    )
-    }
 
     
     /**
@@ -12475,6 +12450,24 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         it,
         
         FfiConverterBoolean.lower(`allowed`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * How far back the search index is filled, in weeks: one of 4, 13,
+     * 26 and 52, or 0 for the whole of every room. Whatever it is, a room
+     * is covered for its newest 12,000 events at most.
+     */override fun `setSearchBackfillWeeks`(`weeks`: kotlin.UInt)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_set_search_backfill_weeks(
+        it,
+        
+        FfiConverterUInt.lower(`weeks`),_status)
 }
     }
     

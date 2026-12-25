@@ -259,7 +259,6 @@ async fn main() -> anyhow::Result<()> {
             println!("before: {before:#?}");
             match what.as_str() {
                 "clear-media" => commune_core::session::empty_media_cache(client.clone()).await?,
-                "compact" => commune_core::session::compact_stores(client.clone()).await?,
                 _ => return Ok(()),
             }
             let after =

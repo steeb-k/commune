@@ -1,5 +1,6 @@
 // The filling of the search index, as the Android application sees it: the
-// core pages three months of every encrypted room back in the background,
+// core pages every encrypted room back in the background, three months
+// unless another depth is chosen,
 // and this says when it may — on a connection that is not metered, unless
 // the user allows mobile data. See doc/search.md.
 
@@ -31,6 +32,10 @@ class SearchIndexFill(private val context: Context, private val app: () -> CoreA
     var onMobileData by mutableStateOf(prefs.getBoolean("mobile_data", false))
         private set
 
+    /// How far back it goes, in weeks; zero is everything.
+    var depthWeeks by mutableStateOf(prefs.getInt("depth_weeks", DEFAULT_WEEKS))
+        private set
+
     private var started = false
 
     /// Called once the session is ready: starts the filling, and follows
@@ -39,6 +44,8 @@ class SearchIndexFill(private val context: Context, private val app: () -> CoreA
         if (started) return
         started = true
         try {
+            // The depth first, so that the first run has it.
+            app().setSearchBackfillWeeks(depthWeeks.toUInt())
             app().setSearchBackfillEnabled(enabled)
         } catch (e: Exception) {
             Log.w(TAG, "Could not say whether the search index is filled", e)
@@ -75,6 +82,16 @@ class SearchIndexFill(private val context: Context, private val app: () -> CoreA
             app().setSearchBackfillEnabled(value)
         } catch (e: Exception) {
             Log.w(TAG, "Could not change whether the search index is filled", e)
+        }
+    }
+
+    fun changeDepthWeeks(value: Int) {
+        depthWeeks = value
+        prefs.edit().putInt("depth_weeks", value).apply()
+        try {
+            app().setSearchBackfillWeeks(value.toUInt())
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not change how far back the search index is filled", e)
         }
     }
 
@@ -132,7 +149,18 @@ class SearchIndexFill(private val context: Context, private val app: () -> CoreA
         false
     }
 
-    private companion object {
-        const val TAG = "SearchIndexFill"
+    companion object {
+        private const val TAG = "SearchIndexFill"
+        const val DEFAULT_WEEKS = 13
+
+        /// The depths that are offered, in weeks, with their names; the
+        /// core's `BACKFILL_DEPTHS`.
+        val DEPTHS = listOf(
+            4 to "One Month",
+            13 to "Three Months",
+            26 to "Six Months",
+            52 to "One Year",
+            0 to "Everything",
+        )
     }
 }

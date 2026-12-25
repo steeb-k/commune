@@ -687,14 +687,18 @@ The files picked are asked about one at a time (`AttachmentPreviewDialog` in
 `RoomScreen.kt`, a dialog, composed by the room and by the thread page): a
 preview of this file — its picture, a video's first frame, or only the row
 with its name and size — a caption field for **this file**, and _Cancel_,
-_Send_ and, when more wait behind it, _Send All (n)_, where n counts this
-file and the ones behind it. It is the desktop's `AttachmentDialog` and
+_Send_ and, when more wait behind it, _Skip_ and _Send All (n)_, where n
+counts this file and the ones behind it. It is the desktop's `AttachmentDialog` and
 `send_files_inner`:
 
 * **Send** sends this file with its caption and the dialog moves to the next
   file, with an empty caption field.
 * **Send All** sends this file with its caption and every one behind it
   without asking; those have no caption.
+* **Skip** (`skipPendingAttachment()`, asked for by the user on 25 December
+  2026) leaves this file out and moves to the next. It is not shown on the
+  last file, where it would be Cancel under another name, nor when a file
+  is being replaced. The desktop dialog has no such button.
 * **Cancel**, or the back key, stops at this file: it and everything behind
   it are dropped and their cached copies deleted. What was already sent stays
   sent. A touch outside the dialog does nothing, since it would throw away
@@ -1264,3 +1268,24 @@ display gone over again. `Clock` holds the zone, so the times and the
 dividers' words are drawn again, and the formats that were made once per
 process (`DATE` here, two in `HistoryScreen.kt`) are gone. The desktop has
 the same fault by its code, which draws the same dividers, and was left alone.
+
+## SVG pictures
+
+An SVG is sent and arrives as an `m.image` like any other, and the
+platform's decoders (`ImageDecoder`, `BitmapFactory`) do not read one: until
+25 December 2026 such a message was a bubble with its caption and nothing
+above it. `MediaImage` in `ui/Common.kt` now falls back to `decodeSvg()`
+when the platform refuses a file, which draws it with AndroidSVG
+(`com.caverock:androidsvg-aar`, a new dependency) at the size the frame asks
+for.
+
+* Only a file that begins like markup is parsed, and none over 8 MB.
+* The library runs no script and fetches nothing: what the file refers to
+  outside itself is left out.
+* A file that says no size is drawn in its view box, and failing that as a
+  square.
+
+Not done: the avatar loaders, which decode with `BitmapFactory` directly; an
+SVG avatar still shows initials. `MediaMeasure` does not measure an SVG that
+is being sent either, so the message carries no width and height, as it did
+before.

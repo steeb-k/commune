@@ -5095,23 +5095,13 @@ impl CoreApp {
         })
     }
 
-    /// Empty the media cache and shrink its file. Nothing is lost: each
+    /// Empty the media cache. Nothing is lost: each
     /// file is fetched from the homeserver again when it is looked at.
     pub async fn clear_media_cache(&self) -> Result<(), CoreError> {
         let session = self.session()?;
         session.clear_media_cache().await.map_err(|error| {
             tracing::error!("Could not clear the media cache: {error}");
             CoreError::from("Could not clear the cached media".to_owned())
-        })
-    }
-
-    /// Rewrite the databases without their gaps. Needs free room about
-    /// the size of what is stored, and holds the stores while it runs.
-    pub async fn compact_stores(&self) -> Result<(), CoreError> {
-        let session = self.session()?;
-        session.compact_stores().await.map_err(|error| {
-            tracing::error!("Could not compact the stores: {error}");
-            CoreError::from("Could not compact the databases".to_owned())
         })
     }
 
@@ -5216,6 +5206,15 @@ impl CoreApp {
     pub fn set_search_backfill_enabled(&self, enabled: bool) {
         if let Some(session) = self.first_ready_session() {
             session.search_backfill().set_enabled(enabled);
+        }
+    }
+
+    /// How far back the search index is filled, in weeks: one of 4, 13,
+    /// 26 and 52, or 0 for the whole of every room. Whatever it is, a room
+    /// is covered for its newest 12,000 events at most.
+    pub fn set_search_backfill_weeks(&self, weeks: u32) {
+        if let Some(session) = self.first_ready_session() {
+            session.search_backfill().set_depth_weeks(u64::from(weeks));
         }
     }
 

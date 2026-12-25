@@ -3,7 +3,8 @@
 //! A search in an encrypted room is answered from an index on this device,
 //! and the index is fed by the event cache as it stores an event: so it
 //! knows what the device has received or scrolled past and nothing else.
-//! This pages every encrypted room back about three months in the
+//! This pages every encrypted room back — about three months unless the
+//! user chose another depth — in the
 //! background, so that a search finds what was never read here. See
 //! `doc/search.md`, "The sweep that fills the index".
 //!
@@ -39,19 +40,48 @@ use crate::RUNTIME;
 /// A week, in milliseconds.
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-/// How far back the sweep goes, in weeks: about three months.
+/// How far back the sweep goes unless it is told otherwise, in weeks:
+/// about three months.
 pub const BACKFILL_WEEKS: u64 = 13;
+
+/// The depth that means the whole of every room.
+pub const BACKFILL_EVERYTHING: u64 = 0;
+
+/// The depths a user is offered, in weeks: a month, three, six, a year,
+/// and everything. Whatever the depth, a room is covered for at most
+/// [`MAX_WALK_EVENTS`] of its newest events.
+pub const BACKFILL_DEPTHS: [u64; 5] = [4, BACKFILL_WEEKS, 26, 52, BACKFILL_EVERYTHING];
 
 /// The passes of a run, each as how many weeks back it reaches and the
 /// most requests to the homeserver it spends on one room.
 ///
 /// Every room is taken through the first pass before any is taken through
 /// the second, so the last week of everything is searchable within
-/// minutes of a start and three months of the busiest room does not hold
-/// the rest up. A pass begins where the cache begins, so a room is walked
-/// three times; the walks before the last are over what is already stored
-/// and ask the homeserver nothing.
-const PASSES: [(u64, usize); 3] = [(1, 10), (4, 40), (BACKFILL_WEEKS, 150)];
+/// minutes of a start and the whole depth of the busiest room does not
+/// hold the rest up. A pass begins where the cache begins, so a room is
+/// walked up to three times; the walks before the last are over what is
+/// already stored and ask the homeserver nothing.
+///
+/// The last pass is the whole depth, `depth_weeks`, and the ones before it
+/// are those that stop short of it. A room the last pass does not finish
+/// is carried on with by the next run, from what is stored.
+fn passes(depth_weeks: u64) -> Vec<(u64, usize)> {
+    let mut passes: Vec<(u64, usize)> = [(1, 10), (4, 40)]
+        .into_iter()
+        .filter(|(weeks, _)| depth_weeks == BACKFILL_EVERYTHING || *weeks < depth_weeks)
+        .collect();
+    passes.push((depth_weeks, 150));
+    passes
+}
+
+/// The time the given depth reaches back to from `now_ms`.
+fn depth_floor(depth_weeks: u64, now_ms: u64) -> u64 {
+    if depth_weeks == BACKFILL_EVERYTHING {
+        0
+    } else {
+        now_ms.saturating_sub(depth_weeks.saturating_mul(WEEK_MS))
+    }
+}
 
 /// The events asked for in one request.
 const PAGE_SIZE: u16 = 30;
@@ -95,8 +125,8 @@ const MAX_EMPTY_PAGES: usize = 50;
 /// event of a walk in memory until the walk is over — it can only let go
 /// of all but its newest chunk, and only when nobody is subscribed — so
 /// this is what bounds the memory of the sweep. A room with more than this
-/// in three months is covered this far back and no further.
-const MAX_WALK_EVENTS: usize = 12_000;
+/// within the depth is covered this far back and no further.
+pub const MAX_WALK_EVENTS: usize = 12_000;
 
 /// How many events read from the store are handed to the index at once.
 const HANDOVER_BATCH: usize = 600;
@@ -139,7 +169,7 @@ pub struct RoomCoverage {
     /// Whether that is the very first message of the room.
     pub reached_start: bool,
     /// Whether the room is covered as far back as the sweep goes: to its
-    /// start, to about three months ago, or in a room with more messages
+    /// start, to the depth that is set, or in a room with more messages
     /// than it will hold, as far as it could.
     pub is_complete: bool,
 }
@@ -157,6 +187,31 @@ struct RoomRecord {
     /// run walks back to this and no further.
     #[serde(default)]
     complete_at_ms: Option<u64>,
+    /// The time that walk covered the room back to: the floor of the
+    /// depth there was then, or zero when the walk ended at the start of
+    /// the room or at the most it will hold, which no depth goes past.
+    /// Missing in a record from before the depth could be chosen, which
+    /// was three months.
+    #[serde(default)]
+    complete_floor_ms: Option<u64>,
+}
+
+impl RoomRecord {
+    /// The time the room is covered back to, if it was ever walked as far
+    /// as it needed to be.
+    fn covered_floor_ms(&self) -> Option<u64> {
+        let complete_at_ms = self.complete_at_ms?;
+        Some(
+            self.complete_floor_ms
+                .unwrap_or_else(|| depth_floor(BACKFILL_WEEKS, complete_at_ms)),
+        )
+    }
+
+    /// Whether the room is covered as far back as `floor_ms`.
+    fn covers(&self, floor_ms: u64) -> bool {
+        self.covered_floor_ms()
+            .is_some_and(|covered| covered <= floor_ms)
+    }
 }
 
 /// What is kept between runs.
@@ -171,11 +226,22 @@ struct Record {
 struct Config {
     /// Whether the user wants it.
     enabled: bool,
+    /// How far back it goes, in weeks; [`BACKFILL_EVERYTHING`] for all of
+    /// every room.
+    #[serde(default = "default_depth_weeks")]
+    depth_weeks: u64,
+}
+
+fn default_depth_weeks() -> u64 {
+    BACKFILL_WEEKS
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: true }
+        Self {
+            enabled: true,
+            depth_weeks: BACKFILL_WEEKS,
+        }
     }
 }
 
@@ -345,6 +411,30 @@ impl SearchBackfill {
         self.inner.changes.send_replace(());
     }
 
+    /// How far back the index is filled, in weeks; [`BACKFILL_EVERYTHING`]
+    /// for the whole of every room.
+    #[must_use]
+    pub fn depth_weeks(&self) -> u64 {
+        self.inner.state().config.depth_weeks
+    }
+
+    /// Set how far back the index is filled. Going deeper has every room
+    /// that is not covered that far walked again, starting now; going
+    /// shallower removes nothing that was fetched.
+    pub fn set_depth_weeks(&self, depth_weeks: u64) {
+        {
+            let mut state = self.inner.state();
+            if state.config.depth_weeks == depth_weeks {
+                return;
+            }
+            state.config.depth_weeks = depth_weeks;
+            write_atomically(&self.inner.dir.join("config.json"), &state.config);
+        }
+        // Ends the wait for the next run; a run that is under way finishes
+        // at the depth it began with and the one after it has the new one.
+        self.inner.changes.send_replace(());
+    }
+
     /// Say whether the connection there is now may be used. The Android
     /// application says no on a metered one; nothing else says anything.
     pub fn set_network_allowed(&self, allowed: bool) {
@@ -377,10 +467,13 @@ impl SearchBackfill {
     pub fn coverage(&self, room_id: &RoomId) -> Option<RoomCoverage> {
         let state = self.inner.state();
         let record = state.record.rooms.get(room_id)?;
+        // The floor moves on with the clock, so a room walked to an older
+        // floor is covered to this one.
+        let floor_ms = depth_floor(state.config.depth_weeks, now_ms());
         Some(RoomCoverage {
             reached_ms: record.reached_ms,
             reached_start: record.reached_start,
-            is_complete: record.complete_at_ms.is_some(),
+            is_complete: record.covers(floor_ms),
         })
     }
 
@@ -543,7 +636,8 @@ impl Inner {
         );
 
         let now_ms = now_ms();
-        let floor_ms = now_ms.saturating_sub(BACKFILL_WEEKS * WEEK_MS);
+        let depth_weeks = self.state().config.depth_weeks;
+        let floor_ms = depth_floor(depth_weeks, now_ms);
         let rooms = self.rooms().await;
         run.rooms = rooms.len();
 
@@ -555,10 +649,13 @@ impl Inner {
             rooms
                 .into_iter()
                 .map(|room| {
+                    // A room covered to a shallower depth than there is
+                    // now counts as one that was never finished.
                     let complete_at_ms = state
                         .record
                         .rooms
                         .get(room.room_id())
+                        .filter(|record| record.covers(floor_ms))
                         .and_then(|record| record.complete_at_ms);
                     (room, walk_target(complete_at_ms, floor_ms))
                 })
@@ -573,8 +670,8 @@ impl Inner {
             rooms_done: done,
         });
 
-        'passes: for (weeks, budget) in PASSES {
-            let pass_floor_ms = now_ms.saturating_sub(weeks * WEEK_MS);
+        'passes: for (weeks, budget) in passes(depth_weeks) {
+            let pass_floor_ms = depth_floor(weeks, now_ms);
             let mut still_pending = Vec::new();
 
             for (room, final_target_ms) in pending {
@@ -598,7 +695,20 @@ impl Inner {
 
                 let is_complete = matches!(walk.end, WalkEnd::Start | WalkEnd::Limit)
                     || (walk.end == WalkEnd::Target && target_ms == final_target_ms);
-                self.record_walk(room.room_id(), walk, is_complete.then_some(now_ms));
+                // What the room is covered back to now: everything there
+                // will ever be of it, the floor of this depth, or — after
+                // a walk that only caught up with the last one — what it
+                // was covered to before.
+                let covered_floor_ms = match walk.end {
+                    WalkEnd::Start | WalkEnd::Limit => Some(0),
+                    _ if final_target_ms == floor_ms => Some(floor_ms),
+                    _ => None,
+                };
+                self.record_walk(
+                    room.room_id(),
+                    walk,
+                    is_complete.then_some((now_ms, covered_floor_ms)),
+                );
 
                 if is_complete {
                     done += 1;
@@ -623,7 +733,7 @@ impl Inner {
         run.elapsed = started.elapsed();
 
         if !run.interrupted {
-            // A room that spent its budget without reaching three months
+            // A room that spent its budget without reaching the depth
             // is not done, but there is nothing more this run will do
             // about it: the next one carries on from what is stored.
             self.set_state(SearchBackfillState::Done);
@@ -822,7 +932,7 @@ impl Inner {
     }
 
     /// Keep what a walk reached.
-    fn record_walk(&self, room_id: &RoomId, walk: Walk, complete_at_ms: Option<u64>) {
+    fn record_walk(&self, room_id: &RoomId, walk: Walk, complete: Option<(u64, Option<u64>)>) {
         let mut state = self.state();
         let record = state.record.rooms.entry(room_id.to_owned()).or_default();
 
@@ -830,8 +940,12 @@ impl Inner {
             record.reached_ms = Some(record.reached_ms.map_or(reached, |old| old.min(reached)));
         }
         record.reached_start |= walk.end == WalkEnd::Start;
-        if complete_at_ms.is_some() {
-            record.complete_at_ms = complete_at_ms;
+        if let Some((complete_at_ms, covered_floor_ms)) = complete {
+            // Worked out before the time is replaced: a record without a
+            // floor takes its floor from that time.
+            let covered_before = record.covered_floor_ms();
+            record.complete_at_ms = Some(complete_at_ms);
+            record.complete_floor_ms = covered_floor_ms.or(covered_before);
         }
 
         write_atomically(&self.dir.join("record.json"), &state.record);
@@ -944,12 +1058,67 @@ mod tests {
 
     #[test]
     fn the_passes_end_at_the_whole_depth_and_only_grow() {
-        assert_eq!(PASSES.last().map(|pass| pass.0), Some(BACKFILL_WEEKS));
-        assert!(
-            PASSES
-                .windows(2)
-                .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1)
+        for depth in BACKFILL_DEPTHS {
+            let passes = passes(depth);
+            assert_eq!(passes.last().map(|pass| pass.0), Some(depth));
+            // Everything is written as zero and is the deepest there is.
+            let weeks = |pass: &(u64, usize)| {
+                if pass.0 == BACKFILL_EVERYTHING {
+                    u64::MAX
+                } else {
+                    pass.0
+                }
+            };
+            assert!(
+                passes
+                    .windows(2)
+                    .all(|pair| weeks(&pair[0]) < weeks(&pair[1]) && pair[0].1 < pair[1].1)
+            );
+        }
+        assert_eq!(passes(4), vec![(1, 10), (4, 150)]);
+        assert_eq!(
+            passes(BACKFILL_WEEKS),
+            vec![(1, 10), (4, 40), (BACKFILL_WEEKS, 150)]
         );
+    }
+
+    #[test]
+    fn everything_reaches_back_to_the_beginning() {
+        assert_eq!(depth_floor(BACKFILL_EVERYTHING, 99 * WEEK_MS), 0);
+        assert_eq!(depth_floor(4, 10 * WEEK_MS), 6 * WEEK_MS);
+        assert_eq!(depth_floor(52, 10 * WEEK_MS), 0);
+    }
+
+    #[test]
+    fn the_settings_of_an_older_build_mean_three_months() {
+        let config: Config = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert!(!config.enabled);
+        assert_eq!(config.depth_weeks, BACKFILL_WEEKS);
+    }
+
+    #[test]
+    fn a_room_covered_for_three_months_is_not_covered_for_a_year() {
+        let now = 100 * WEEK_MS;
+        // Finished by a build that knew one depth only.
+        let old = RoomRecord {
+            complete_at_ms: Some(now),
+            ..Default::default()
+        };
+        assert!(old.covers(depth_floor(BACKFILL_WEEKS, now)));
+        assert!(old.covers(depth_floor(4, now)));
+        assert!(!old.covers(depth_floor(52, now)));
+        assert!(!old.covers(depth_floor(BACKFILL_EVERYTHING, now)));
+
+        // Walked to its first message: no depth asks for more.
+        let whole = RoomRecord {
+            complete_at_ms: Some(now),
+            complete_floor_ms: Some(0),
+            ..Default::default()
+        };
+        assert!(whole.covers(depth_floor(BACKFILL_EVERYTHING, now)));
+
+        // Never finished.
+        assert!(!RoomRecord::default().covers(depth_floor(4, now)));
     }
 
     #[test]

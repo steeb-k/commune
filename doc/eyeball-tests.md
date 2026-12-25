@@ -2170,11 +2170,13 @@ a video, a large file, what another client draws, our own homeserver.
 ## Storage — `doc/storage.md` — 25 December 2026
 
 Item 7 of `doc/sdk-0.21-plan.md`. Seen in the hidden desktop on the test
-account: measured (184.0 MB), cleared (49.5 MB), compacted (44.3 MB), and a
-room and a picture loaded afterwards. Seen on the emulator the same way:
-measured (7.31 MB), cleared, compacted (6.03 MB), and the room's pictures
-came back. Not seen: a real account, a store of several gigabytes, a
-device short of room, closing the application in the middle of a compaction.
+account: measured, cleared (the media store from 2.2 MB to 41 kB), and a
+room and a picture loaded afterwards; two databases set back to the old
+mode by hand were converted at the next start. Seen on the emulator:
+measured and cleared. The Compact button that was here for a day is gone
+(`doc/storage.md`, "No compaction"). Not seen: a real account, a store of
+several gigabytes, a device short of room, how long the first start after
+the update takes while the old databases are converted.
 
 * [ ] Desktop: Account Settings ▸ General ▸ Storage ▸ **Used on This
       Device** fills its rows when opened, in a time that is bearable on
@@ -2183,12 +2185,12 @@ device short of room, closing the application in the middle of a compaction.
       folders take.
 * [ ] **Clear…** asks first, then Cached Media drops to almost nothing and
       pictures come back when looked at.
-* [ ] **Compact…** asks first, and the application answers again when it is
-      done. How long did it take?
+* [ ] The first start after this update: is it noticeably slower than
+      usual, once? That is the databases being converted.
 * [ ] A message that was waiting to be sent with a file is still sent after
       a Clear.
 * [ ] Android: Settings ▸ Storage ▸ **Measure** shows the same rows, and
-      Clear and Compact do the same.
+      Clear does the same.
 
 ## Scheduled messages — `doc/scheduled-messages.md` — 25 December 2026
 
@@ -2224,3 +2226,27 @@ message scheduled from another client showing in the list.
       rest of the application, in the light and the dark theme.
 * [ ] A message scheduled on the phone shows on the desktop's list, with
       its words if the room is not encrypted.
+
+## The round after the list — 25 December 2026
+
+What the user asked for on reading the report of `doc/sdk-0.21-plan.md`.
+Seen in the hidden desktop: the How Far Back row and its five choices, One
+Year saved. Seen on the emulator: the same choice as a dialog, saved by the
+application and by the core; Skip leaving out the first of three pictures
+and not offered on the last; the SVG in the test room drawn in its bubble.
+Not seen: a room actually filled deeper after the depth was raised, on any
+account; an SVG from the wild.
+
+* [ ] Desktop: Account Settings ▸ General ▸ Search ▸ **How Far Back** shows
+      the whole name of the depth that is chosen, not a cut-off one.
+* [ ] After choosing One Year, a search in a busy encrypted room finds a
+      message from more than three months ago that this device never
+      loaded. How long did that take to become true?
+* [ ] Storage ▸ Used on This Device grows by an amount you can live with
+      after that.
+* [ ] Android: Settings ▸ Search ▸ **How Far Back** ▸ Change offers the
+      same five.
+* [ ] Android: with several files picked, **Skip** leaves one out and the
+      rest still go in order.
+* [ ] Android: an SVG somebody sends shows as a picture, sharp, and opens
+      in the viewer.

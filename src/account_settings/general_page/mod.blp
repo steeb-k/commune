@@ -171,8 +171,25 @@ template $AccountSettingsGeneralPage: Adw.PreferencesPage {
 
     Adw.SwitchRow search_backfill_row {
       title: _("Make Older Messages Searchable");
-      subtitle: _("Fetch the last three months of every encrypted room in the background, so that a search finds messages this device never loaded.");
+      subtitle: _("Fetch the older messages of every encrypted room in the background, so that a search finds messages this device never loaded.");
       notify::active => $search_backfill_changed() swapped;
+    }
+
+    Adw.ComboRow search_depth_row {
+      title: _("How Far Back");
+      subtitle: _("At most the newest 12,000 messages of a room");
+      sensitive: bind search_backfill_row.active;
+      notify::selected => $search_depth_changed() swapped;
+
+      model: Gtk.StringList {
+        strings [
+          _("One Month"),
+          _("Three Months"),
+          _("Six Months"),
+          _("One Year"),
+          _("Everything"),
+        ]
+      };
     }
   }
 
@@ -220,18 +237,6 @@ template $AccountSettingsGeneralPage: Adw.PreferencesPage {
       Adw.ActionRow storage_other_row {
         title: _("Everything Else");
         subtitle: _("Logs, settings and files being written");
-      }
-
-      Adw.ActionRow {
-        title: _("Compact the Databases");
-        subtitle: _("Rewrites them without the gaps that deleting leaves");
-
-        [suffix]
-        Gtk.Button {
-          label: _("Compact…");
-          valign: center;
-          clicked => $compact_stores() swapped;
-        }
       }
     }
   }

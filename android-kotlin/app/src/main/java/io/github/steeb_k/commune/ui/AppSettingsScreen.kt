@@ -8,6 +8,10 @@ package io.github.steeb_k.commune.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -77,12 +81,13 @@ fun AppSettingsScreen(state: CommuneState) {
         SettingsGroup("Search")
         SettingSwitch(
             title = "Make Older Messages Searchable",
-            subtitle = "Fetch the last three months of every encrypted room in the " +
+            subtitle = "Fetch the older messages of every encrypted room in the " +
                 "background, so that a search finds messages this device never loaded",
             checked = state.searchFill.enabled,
             onChange = { state.searchFill.changeEnabled(it) },
         )
         if (state.searchFill.enabled) {
+            SearchDepthRow(state)
             SettingSwitch(
                 title = "Also on Mobile Data",
                 subtitle = "Otherwise the older messages are fetched only on a " +
@@ -114,6 +119,69 @@ fun AppSettingsScreen(state: CommuneState) {
 
 /// Light, dark, or whatever the device is doing.
 @OptIn(ExperimentalMaterial3Api::class)
+/// How far back the search index is filled: the row names the depth
+/// there is and its button opens the five to choose from.
+@Composable
+private fun SearchDepthRow(state: CommuneState) {
+    var choosing by remember { mutableStateOf(false) }
+    val depths = io.github.steeb_k.commune.SearchIndexFill.DEPTHS
+    val current = state.searchFill.depthWeeks
+
+    SettingsActionRow(
+        title = "How Far Back",
+        caption = depths.firstOrNull { it.first == current }?.second ?: "Three Months",
+        action = "Change",
+        onClick = { choosing = true },
+    )
+
+    if (choosing) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text("How Far Back") },
+            text = {
+                Column {
+                    for ((weeks, name) in depths) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = weeks == current,
+                                    role = androidx.compose.ui.semantics.Role.RadioButton,
+                                    onClick = {
+                                        state.searchFill.changeDepthWeeks(weeks)
+                                        choosing = false
+                                    },
+                                )
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = weeks == current,
+                                onClick = null,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(name)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "A room with more than 12,000 messages in that time is covered " +
+                            "for its newest 12,000. Going further back takes more room " +
+                            "on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { choosing = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
 @Composable
 private fun ThemeRow() {
     val context = LocalContext.current
@@ -489,14 +557,6 @@ private fun StorageRows(state: CommuneState) {
     }
     SettingsRow(title = "Rooms and Account", caption = size(usage.stateStoreBytes)) {}
     SettingsRow(title = "Encryption Keys", caption = size(usage.cryptoStoreBytes)) {}
-    SettingsActionRow(
-        title = "Compact the Databases",
-        caption = "Rewrites them without the gaps that deleting leaves",
-        action = "Compact",
-        enabled = busy == null,
-        onClick = { confirm = "compact" },
-    )
-
     when (confirm) {
         "clear" -> androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirm = null },
@@ -515,30 +575,6 @@ private fun StorageRows(state: CommuneState) {
                         state.clearMediaCache()
                     },
                 ) { Text("Clear") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { confirm = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-        "compact" -> androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text("Compact the Databases?") },
-            text = {
-                Text(
-                    "Each database is written out again without its gaps. This needs free " +
-                        "space about the size of what is stored, and until it is done nothing " +
-                        "loads and nothing is sent. Do not close the app while it runs.",
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        confirm = null
-                        state.compactStores()
-                    },
-                ) { Text("Compact") }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { confirm = null }) {

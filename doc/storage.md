@@ -47,36 +47,49 @@ back to are not in it.
 empties the cache, so the retention policy is set to a cache that may hold
 nothing, the cleanup is run, and the policy is put back — whether or not the
 cleanup worked, because a policy left at zero would empty the cache at every
-cleanup from then on. The media store is then compacted, since deleted rows
-do not shrink a SQLite file. What is waiting to be sent is exempt from the
-policy and stays. Nothing is lost: every file is fetched again when it is
-next looked at. On the hidden desktop's account this took the total from
-184.0 MB to 49.5 MB, and a picture opened afterwards came back.
+cleanup from then on. The cleanup gives the room back to the filesystem
+itself, with an incremental vacuum. What is waiting to be sent is exempt
+from the policy and stays. Nothing is lost: every file is fetched again when
+it is next looked at. On the hidden desktop's account the media store went
+from 2.2 MB to 41 kB, and before the compaction below was taken out, with a
+fuller cache, the total from 184.0 MB to 49.5 MB.
 
-**Compact the databases** (`compact_stores()`, the SDK's
-`optimize_stores()`). Each of the state store, the event cache and the media
-store writes a compacted copy of itself and swaps it in (`VACUUM INTO`, new
-in 0.21; the older `VACUUM` built its copy in memory). It needs free room
-about the size of the store and holds the store while it runs, so it is a
-button behind a dialog that says so, and never done at start. The crypto
-store is not compacted: the SDK does not offer it. On the same account it
-took 49.5 MB to 44.3 MB, and the room opened afterwards loaded.
+### No compaction
 
-The SDK marks `optimize_stores()` "do not use in production" in a comment
-that predates the rewrite to `VACUUM INTO`. It is used here on the strength
-of the two runs above and one on a fresh probe account, and
-`doc/eyeball-tests.md` asks for it on a real one.
+There was a second button for a day, **Compact the Databases**, over the
+SDK's `Client::optimize_stores()`, and Clear ended with the media store's
+`optimize()`. Both carry the same line upstream — "this was added to check
+if SQLite fragmentation was the source of performance issues, **DO NOT use
+in production**" — and the user's rule on 25 December 2026 was that nothing
+so marked is shipped. Both calls are gone, from the core, the facade, the
+probe and the two settings pages.
 
-One job at a time: while one of the three runs, the other buttons do
+What replaces them is the route the SDK does support. A database it creates
+now is in SQLite's incremental auto-vacuum mode, and its own cleanups — the
+media cache's above all — end with an incremental vacuum that returns the
+freed pages. A database from before that is converted when it is opened,
+because `matrix/mod.rs` builds the stores with
+`SqliteStoreConfig::convert_to_incremental_auto_vacuum(true)`. That is one
+rewrite of each old database, at the first start after the update: it takes
+a while for a large one, needs free room about its size, and is tried again
+at the next start if it fails. The SDK asks that it only be switched on in a
+process that can wait; both applications have one process.
+
+Seen on the hidden desktop: two of the account's databases set back to no
+auto-vacuum by hand were in incremental mode again after a start (`PRAGMA
+auto_vacuum` 0, then 2). Not seen: how long the conversion takes on a real
+account of several gigabytes.
+
+One job at a time: while one of the two runs, the other button does
 nothing.
 
 ## Files
 
 | File | What |
 | --- | --- |
-| `commune-core/src/session/storage.rs` | `StorageUsage`, `measure_storage()`, `empty_media_cache()`, `compact_stores()` and the `Session` methods over them |
-| `commune-core/src/facade.rs` | `storage_usage()`, `clear_media_cache()`, `compact_stores()`, `FfiStorageUsage` |
-| `commune-core/examples/search_backfill_probe.rs` | The `storage`, `storage clear-media`, `storage compact` mode |
+| `commune-core/src/session/storage.rs` | `StorageUsage`, `measure_storage()`, `empty_media_cache()` and the `Session` methods over them |
+| `commune-core/src/facade.rs` | `storage_usage()`, `clear_media_cache()`, `FfiStorageUsage` |
+| `commune-core/examples/search_backfill_probe.rs` | The `storage` and `storage clear-media` mode |
 | `src/account_settings/general_page/mod.{rs,blp}` | The Storage group |
 | `android-kotlin/.../ui/AppSettingsScreen.kt`, `CommuneState.kt` | `StorageRows`, `measureStorage()` and the two jobs |
 
@@ -95,5 +108,5 @@ nothing.
   would only buy room for an hour.
 * Limits: a cap on the media cache, or an expiry. The SDK's policy has both
   and the application leaves them at the default.
-* `convert_to_incremental_auto_vacuum`, which would let the files shrink as
-  rows are deleted without a compaction.
+* A way to shrink a database whose rows were deleted by something other
+  than the SDK's own cleanups. See "No compaction" above.

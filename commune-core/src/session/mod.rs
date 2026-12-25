@@ -144,18 +144,15 @@ pub use self::{
         scheduled_messages, scheduling_supported, send_scheduled_now,
     },
     search_backfill::{
-        BACKFILL_WEEKS, RoomCoverage, SearchBackfill, SearchBackfillRun, SearchBackfillState,
-        SearchBackfillStatus,
+        BACKFILL_DEPTHS, BACKFILL_EVERYTHING, BACKFILL_WEEKS, MAX_WALK_EVENTS, RoomCoverage,
+        SearchBackfill, SearchBackfillRun, SearchBackfillState, SearchBackfillStatus,
     },
     security::{
         BootstrapError, CryptoIdentityState, RecoveryError, RecoveryOutcome, RecoveryState,
         RoomKeysError, SessionSecurity, SessionVerificationState,
     },
     sidebar::{SIDEBAR_ITEMS, SidebarIconItemKind, SidebarItemKind, SidebarSectionName},
-    storage::{
-        MediaKindUsage, StorageError, StorageUsage, compact_stores, empty_media_cache,
-        measure_storage,
-    },
+    storage::{MediaKindUsage, StorageError, StorageUsage, empty_media_cache, measure_storage},
     user_sessions::{Device, DeviceError, UserSessions},
     verification::{
         DEFAULT_SUPPORTED_METHODS, IdentityVerification, VerificationError, VerificationKey,

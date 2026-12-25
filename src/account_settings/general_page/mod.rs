@@ -89,6 +89,8 @@ mod imp {
         #[template_child]
         search_backfill_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        search_depth_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
         storage_row: TemplateChild<adw::ExpanderRow>,
         #[template_child]
         storage_media_row: TemplateChild<adw::ActionRow>,
@@ -393,46 +395,6 @@ mod imp {
             self.measure_storage().await;
         }
 
-        /// Compact the databases, after saying what that costs.
-        #[template_callback]
-        async fn compact_stores(&self) {
-            let Some(session) = self.session.upgrade() else {
-                return;
-            };
-            if self.storage_busy.get() {
-                return;
-            }
-
-            let dialog = adw::AlertDialog::builder()
-                .default_response("cancel")
-                .heading(gettext("Compact the Databases?"))
-                .body(gettext(
-                    "Each database is written out again without its gaps. This needs free space about the size of what is stored, and until it is done nothing loads and nothing is sent. Do not close the application while it runs.",
-                ))
-                .build();
-            dialog.add_responses(&[
-                ("cancel", &gettext("Cancel")),
-                ("compact", &gettext("Compact")),
-            ]);
-            dialog.set_response_appearance("compact", adw::ResponseAppearance::Suggested);
-
-            let obj = self.obj();
-            if dialog.choose_future(Some(&*obj)).await != "compact" {
-                return;
-            }
-
-            self.storage_busy.set(true);
-            self.storage_row.set_subtitle(&gettext("Compacting…"));
-            let result = session.core().compact_stores().await;
-            self.storage_busy.set(false);
-
-            if let Err(error) = result {
-                error!("Could not compact the stores: {error}");
-                toast!(obj, gettext("Could not compact the databases"));
-            }
-            self.measure_storage().await;
-        }
-
         /// Keep whether the search index is filled in the background.
         #[template_callback]
         fn search_backfill_changed(&self) {
@@ -443,6 +405,22 @@ mod imp {
                 .core()
                 .search_backfill()
                 .set_enabled(self.search_backfill_row.is_active());
+        }
+
+        /// Keep how far back the search index is filled. The rows of the
+        /// list are `BACKFILL_DEPTHS`, in its order.
+        #[template_callback]
+        fn search_depth_changed(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let Some(weeks) = usize::try_from(self.search_depth_row.selected())
+                .ok()
+                .and_then(|row| commune_core::session::BACKFILL_DEPTHS.get(row))
+            else {
+                return;
+            };
+            session.core().search_backfill().set_depth_weeks(*weeks);
         }
 
         /// Bind the Updates group to the application's updater.
@@ -660,6 +638,20 @@ mod imp {
                 .set_visible(commune_core::session::SearchBackfill::is_supported());
             self.search_backfill_row
                 .set_active(session.core().search_backfill().is_enabled());
+            // A depth that is not in the list, from a file written by
+            // hand, shows as the default and is left alone until changed.
+            let depth_weeks = session.core().search_backfill().depth_weeks();
+            let depth_row = commune_core::session::BACKFILL_DEPTHS
+                .iter()
+                .position(|weeks| *weeks == depth_weeks)
+                .or_else(|| {
+                    commune_core::session::BACKFILL_DEPTHS
+                        .iter()
+                        .position(|weeks| *weeks == commune_core::session::BACKFILL_WEEKS)
+                })
+                .and_then(|row| u32::try_from(row).ok())
+                .unwrap_or_default();
+            self.search_depth_row.set_selected(depth_row);
             self.update_save_folder();
             self.homeserver.set_subtitle(session.homeserver().as_str());
             self.session_id.set_subtitle(session.session_id());

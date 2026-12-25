@@ -4142,9 +4142,6 @@ class CommuneState(context: Context) {
     fun clearMediaCache() =
         storageJob("Clearing…", "Could not clear the cached media") { app.clearMediaCache() }
 
-    fun compactStores() =
-        storageJob("Compacting…", "Could not compact the databases") { app.compactStores() }
-
     /// Whether the homeserver keeps a message and sends it at a chosen
     /// time; the composer offers Send Later only when it does. Asked when
     /// a room opens, false until it has answered.
@@ -6937,6 +6934,16 @@ class CommuneState(context: Context) {
                 }
             }
         }
+    }
+
+    /// Leave out the file the dialog is showing and go on to the next.
+    /// Offered only while there is a next one.
+    fun skipPendingAttachment() {
+        val queue = pendingAttachments
+        if (queue.size < 2 || replaceTarget != null) return
+        val skipped = queue.first()
+        pendingAttachments = queue.drop(1)
+        thread { java.io.File(skipped.path).delete() }
     }
 
     /// Stop at the file the dialog is showing: it and everything behind

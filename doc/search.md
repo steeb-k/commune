@@ -202,8 +202,9 @@ port bug.
 
 Since 25 December 2026 (`doc/sdk-0.21-plan.md`, item 1). Everything above
 makes searchable what the device has loaded. This makes it load: **every
-joined encrypted room that is not a space is paged back about three months in
-the background**, so that a search finds a message this device never showed.
+joined encrypted room that is not a space is paged back in the background —
+about three months, unless another depth is chosen**, so that a search
+finds a message this device never showed.
 It is `SearchBackfill` in `commune-core/src/session/search_backfill.rs`, one
 for each session, reached through `Session::search_backfill()` — which builds
 it on first use and starts it, so the embedder asks for it once the session
@@ -323,6 +324,24 @@ run that leaves a room short comes back in fifteen minutes, not six hours.
   tells the core at every start, because that page holds what is the
   application's (`doc/android-settings.md`). The group is hidden where
   `SearchBackfill::is_supported()` is false.
+* **How Far Back**, under the switch on both: One Month, Three Months (the
+  default), Six Months, One Year or Everything (`BACKFILL_DEPTHS`, in weeks,
+  with zero for everything). Added later on 25 December 2026, when the user
+  asked for the depth to be a setting with three months as its default.
+  **There is no limit in time; the limit is 12,000 events a room**
+  (`MAX_WALK_EVENTS`), because the event cache holds every event of a walk
+  in memory until the walk is over. A room with more than that inside the
+  depth is covered for its newest 12,000 whatever is chosen, and both pages
+  say so. Going deeper has every room that is not covered that far walked
+  again: each room's record keeps the time it is covered back to
+  (`complete_floor_ms`, zero once a walk has ended at the start of the room
+  or at the 12,000), and a record from before the setting counts as three
+  months. Going shallower removes nothing. A run under way finishes at the
+  depth it began with. The last pass of a run still spends at most 150
+  requests on a room, so a year of a busy room takes several runs, a quarter
+  of an hour apart. Everything that is fetched is kept in the event cache
+  and the index, so a deeper setting takes more room on the device. Android
+  keeps the choice in its preferences, as it keeps the switch.
 * **On Android, a second switch: Also on Mobile Data**, off by default.
   `SearchIndexFill.kt` follows the default network and tells the core whether
   it may be used (`set_search_backfill_network_allowed`); on a metered
@@ -708,8 +727,9 @@ Integration points, which are where a rebase will conflict:
   zero on both sides; going to the message in the timeline is the answer
   instead.
 * Searching state events, membership changes or attachment filenames.
-* Searching what is older than about three months and was never loaded. The
-  sweep above stops there; scrolling back and searching still works past it.
+* Searching what is older than the depth that is set and was never loaded,
+  or what lies past the newest 12,000 events of a room. The sweep above
+  stops there; scrolling back and searching still works past it.
 * A persistent index on Windows. It is in memory there, so every launch starts
   from nothing and only the history loaded since is searchable; the sweep
   does not run.

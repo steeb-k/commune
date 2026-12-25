@@ -227,7 +227,9 @@ fun MediaImage(
                     }
                 }
             } catch (_: Exception) {
-                null
+                // Not something the platform decodes. An SVG is the one
+                // kind of picture it leaves out.
+                decodeSvg(path, targetSizePx)?.also { decodedMedia.put(key, it) }
             }
         }
     }
@@ -430,4 +432,65 @@ internal object Clock {
     /// A date pattern followed by the time of day.
     fun dated(datePattern: String, millis: Long): String =
         format("$datePattern, $pattern", millis)
+}
+
+/// Draw the SVG in the given file into a bitmap whose longer side is at
+/// most `targetSizePx`, or null when the file is not an SVG or cannot be
+/// drawn.
+///
+/// The library runs no script and fetches nothing: a picture, a font or
+/// a stylesheet that the file refers to outside itself is left out, which
+/// is what a picture from a stranger should get.
+private fun decodeSvg(path: String, targetSizePx: Int): android.graphics.drawable.Drawable? {
+    val file = java.io.File(path)
+    // Not worth parsing what does not look like markup, and not safe to
+    // parse what is enormous.
+    if (!file.isFile || file.length() > 8L * 1024 * 1024) return null
+    val head = try {
+        file.inputStream().use { stream ->
+            val bytes = ByteArray(512)
+            val read = stream.read(bytes)
+            if (read <= 0) "" else String(bytes, 0, read, Charsets.UTF_8)
+        }
+    } catch (_: Exception) {
+        return null
+    }
+    if (!head.contains("<svg") && !head.trimStart().startsWith("<?xml")) return null
+
+    return try {
+        val svg = file.inputStream().use { com.caverock.androidsvg.SVG.getFromInputStream(it) }
+        // The size it says it has, or failing that the box it draws in.
+        var width = svg.documentWidth
+        var height = svg.documentHeight
+        val box = svg.documentViewBox
+        if ((width <= 0f || height <= 0f) && box != null) {
+            width = box.width()
+            height = box.height()
+        }
+        if (width <= 0f || height <= 0f) {
+            width = 512f
+            height = 512f
+        }
+        if (box == null) svg.setDocumentViewBox(0f, 0f, width, height)
+
+        // Drawn at the size asked for, small or large: it has no pixels
+        // of its own to keep to.
+        val scale = targetSizePx / maxOf(width, height)
+        val w = (width * scale).toInt().coerceIn(1, 4096)
+        val h = (height * scale).toInt().coerceIn(1, 4096)
+        svg.setDocumentWidth(w.toFloat())
+        svg.setDocumentHeight(h.toFloat())
+
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            w, h, android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        svg.renderToCanvas(android.graphics.Canvas(bitmap))
+        android.graphics.drawable.BitmapDrawable(
+            android.content.res.Resources.getSystem(), bitmap,
+        )
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
 }

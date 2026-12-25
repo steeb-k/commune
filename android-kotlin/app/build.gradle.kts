@@ -175,6 +175,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // SVG pictures, which the platform's decoders do not read: without it
+    // an SVG message was a bubble with nothing in it.
+    implementation("com.caverock:androidsvg-aar:1.4")
     // UnifiedPush: ntfy-style instant notifications, stable connector.
     implementation("org.unifiedpush.android:connector:3.3.5")
     // WebRTC for 1:1 calls: the maintained build of Google's library,

@@ -279,6 +279,12 @@ compaction needs free space about the size of the data and blocks the store
 while it runs, so it is a button with a warning and not something done at
 start.
 
+**Later the same day the button was taken out.** `optimize()` and
+`optimize_stores()` are both marked "DO NOT use in production" upstream, and
+the user does not want anything so marked shipped. Clear now relies on the
+incremental auto-vacuum alone, and old databases are converted to it when
+opened. `doc/storage.md`, "No compaction".
+
 ## 8. Sign in with a QR code
 
 **What changes for the user:** sign in on a new device by scanning a code from

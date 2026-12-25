@@ -425,7 +425,14 @@ internal fun AttachmentPreviewDialog(state: CommuneState) {
                     ) {
                         androidx.compose.material3.TextButton(
                             onClick = { state.cancelPendingAttachments() },
-                        ) { Text("Cancel") }
+                        ) { Text("Cancel", maxLines = 1) }
+                        // Only with another file behind this one: skipping
+                        // the last one is what Cancel does.
+                        if (remaining > 0) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { state.skipPendingAttachment() },
+                            ) { Text("Skip", maxLines = 1) }
+                        }
                         Spacer(Modifier.weight(1f))
                         // With more behind this one, the GTK dialog offers
                         // to send them all rather than ask about each. The
