@@ -1184,6 +1184,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_import_room_keys(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_invite_blocking(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_invite_user(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_join_room(
@@ -1413,6 +1415,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_commune_core_checksum_method_coreapp_set_connection_listener(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_display_name(
+    ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_invites_blocked(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_member_list_listener(
     ): Int
@@ -1736,6 +1740,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_import_room_keys(`ptr`: Long,`path`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_invite_blocking(`ptr`: Long,
+    ): Long
     external fun uniffi_commune_core_fn_method_coreapp_invite_user(`ptr`: Long,`roomId`: RustBuffer.ByValue,`userId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_join_room(`ptr`: Long,`roomIdOrAlias`: RustBuffer.ByValue,
@@ -1965,6 +1971,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_set_connection_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_display_name(`ptr`: Long,`name`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_invites_blocked(`ptr`: Long,`blocked`: Byte,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_set_member_list_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -2559,6 +2567,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_commune_core_checksum_method_coreapp_import_room_keys() and 0xFFFF) != 36597) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_invite_blocking() and 0xFFFF) != 51667) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_invite_user() and 0xFFFF) != 19525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2902,6 +2913,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_display_name() and 0xFFFF) != 22726) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_invites_blocked() and 0xFFFF) != 58495) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_member_list_listener() and 0xFFFF) != 15059) {
@@ -5371,6 +5385,14 @@ public interface CoreAppInterface {
     suspend fun `importRoomKeys`(`path`: kotlin.String, `passphrase`: kotlin.String): kotlin.ULong
     
     /**
+     * Whether the homeserver can refuse every invitation for the
+     * account, and whether it is asked to. Where it cannot, the setting
+     * is not offered: the wish would be stored and nothing would act on
+     * it.
+     */
+    suspend fun `inviteBlocking`(): FfiInviteBlocking
+    
+    /**
      * Invite the given user to the given room.
      */
     suspend fun `inviteUser`(`roomId`: kotlin.String, `userId`: kotlin.String)
@@ -6179,6 +6201,12 @@ public interface CoreAppInterface {
      * Change the account's display name.
      */
     suspend fun `setDisplayName`(`name`: kotlin.String)
+    
+    /**
+     * Ask the homeserver to refuse every invitation for the account, or
+     * to stop refusing them.
+     */
+    suspend fun `setInvitesBlocked`(`blocked`: kotlin.Boolean)
     
     /**
      * Give the member list of the given room to the given listener, now
@@ -8381,6 +8409,32 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         { FfiConverterULong.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Whether the homeserver can refuse every invitation for the
+     * account, and whether it is asked to. Where it cannot, the setting
+     * is not offered: the wish would be stored and nothing would act on
+     * it.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `inviteBlocking`() : FfiInviteBlocking {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_invite_blocking(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFfiInviteBlocking.lift(it) },
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
     )
     }
 
@@ -11482,6 +11536,33 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`name`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Ask the homeserver to refuse every invitation for the account, or
+     * to stop refusing them.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setInvitesBlocked`(`blocked`: kotlin.Boolean) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_set_invites_blocked(
+                uniffiHandle,
+                
+        FfiConverterBoolean.lower(`blocked`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
@@ -16345,6 +16426,53 @@ public object FfiConverterTypeFfiInvite: FfiConverterRustBuffer<FfiInvite> {
             FfiConverterOptionalString.write(value.`inviterId`, buf)
             FfiConverterOptionalString.write(value.`inviterName`, buf)
             FfiConverterOptionalString.write(value.`inviterAvatarUrl`, buf)
+    }
+}
+
+
+
+/**
+ * The refusing of every invitation by the homeserver.
+ */
+data class FfiInviteBlocking (
+    /**
+     * Whether the homeserver does it when asked.
+     */
+    var `supported`: kotlin.Boolean
+    , 
+    /**
+     * Whether it is asked to.
+     */
+    var `blocked`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiInviteBlocking: FfiConverterRustBuffer<FfiInviteBlocking> {
+    override fun read(buf: ByteBuffer): FfiInviteBlocking {
+        return FfiInviteBlocking(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiInviteBlocking) = (
+            FfiConverterBoolean.allocationSize(value.`supported`) +
+            FfiConverterBoolean.allocationSize(value.`blocked`)
+    )
+
+    override fun write(value: FfiInviteBlocking, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`supported`, buf)
+            FfiConverterBoolean.write(value.`blocked`, buf)
     }
 }
 

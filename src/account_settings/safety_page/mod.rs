@@ -43,6 +43,8 @@ mod imp {
         media_previews_off_row: TemplateChild<CheckLoadingRow>,
         #[template_child]
         invite_avatars_row: TemplateChild<SwitchLoadingRow>,
+        #[template_child]
+        block_invites_row: TemplateChild<SwitchLoadingRow>,
         /// The current session.
         #[property(get, set = Self::set_session, nullable)]
         session: glib::WeakRef<Session>,
@@ -55,6 +57,9 @@ mod imp {
         /// Whether the invite avatars row is busy.
         #[property(get)]
         invite_avatars_loading: Cell<bool>,
+        /// Whether the row that blocks invitations is busy.
+        #[property(get)]
+        block_invites_loading: Cell<bool>,
         ignored_users_count_handler: RefCell<Option<glib::SignalHandlerId>>,
         global_account_data_handlers: RefCell<Vec<glib::SignalHandlerId>>,
         bindings: RefCell<Vec<glib::Binding>>,
@@ -135,8 +140,28 @@ mod imp {
                             imp.update_invite_avatars();
                         }
                     ));
-                self.global_account_data_handlers
-                    .replace(vec![media_previews_handler, invite_avatars_handler]);
+                let invites_blocked_handler =
+                    global_account_data.connect_invites_blocked_notify(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            imp.update_block_invites();
+                        }
+                    ));
+                let invite_blocking_supported_handler = global_account_data
+                    .connect_invite_blocking_supported_notify(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            imp.update_block_invites();
+                        }
+                    ));
+                self.global_account_data_handlers.replace(vec![
+                    media_previews_handler,
+                    invite_avatars_handler,
+                    invites_blocked_handler,
+                    invite_blocking_supported_handler,
+                ]);
 
                 let session_settings = session.settings();
 
@@ -163,6 +188,7 @@ mod imp {
 
             self.update_media_previews();
             self.update_invite_avatars();
+            self.update_block_invites();
             self.obj().notify_session();
         }
 
@@ -295,6 +321,58 @@ mod imp {
 
             self.set_invite_avatars_loading(false);
             self.update_invite_avatars();
+        }
+
+        /// Update the row that blocks invitations. It only shows where
+        /// the homeserver does the blocking: `doc/invite-blocking.md`.
+        fn update_block_invites(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let global_account_data = session.global_account_data();
+
+            self.block_invites_row
+                .set_visible(global_account_data.invite_blocking_supported());
+            self.block_invites_row
+                .set_is_active(global_account_data.invites_blocked());
+            self.block_invites_row
+                .set_sensitive(!self.block_invites_loading.get());
+        }
+
+        /// Ask the homeserver to refuse every invitation, or to stop.
+        #[template_callback]
+        async fn set_invites_blocked(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let global_account_data = session.global_account_data();
+
+            let blocked = self.block_invites_row.is_active();
+            if blocked == global_account_data.invites_blocked() {
+                // Nothing to do.
+                return;
+            }
+
+            self.block_invites_row.set_sensitive(false);
+            self.block_invites_loading.set(true);
+            self.obj().notify_block_invites_loading();
+
+            if global_account_data
+                .set_invites_blocked(blocked)
+                .await
+                .is_err()
+            {
+                let msg = if blocked {
+                    gettext("Could not block invitations")
+                } else {
+                    gettext("Could not stop blocking invitations")
+                };
+                toast!(self.obj(), msg);
+            }
+
+            self.block_invites_loading.set(false);
+            self.obj().notify_block_invites_loading();
+            self.update_block_invites();
         }
 
         /// Set the loading state of the invite avatars section.

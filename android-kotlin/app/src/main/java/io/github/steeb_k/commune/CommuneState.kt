@@ -212,6 +212,10 @@ class CommuneState(context: Context) {
         private set
     var settings by mutableStateOf<FfiSessionSettings?>(null)
         private set
+    /// Whether the homeserver can refuse every invitation and whether it
+    /// is asked to; null until Account Settings has asked.
+    var inviteBlocking by mutableStateOf<io.github.steeb_k.commune.core.FfiInviteBlocking?>(null)
+        private set
     /// Whether the media viewer is up. It opens at once, before the file
     /// it shows has been fetched: `viewerLoads` says where each page is.
     var viewerOpen by mutableStateOf(false)
@@ -5258,6 +5262,7 @@ class CommuneState(context: Context) {
         settings = app.sessionSettings()
         settingsOpen = true
         settingsFromApp = fromAppSettings
+        refreshInviteBlocking()
         refreshRecoveryState()
         refreshSecurityState()
     }
@@ -6448,6 +6453,52 @@ class CommuneState(context: Context) {
                 }
                 val fresh = app.sessionSettings()
                 main.post { settings = fresh }
+            }
+        }
+    }
+
+    private fun refreshInviteBlocking() {
+        thread {
+            runBlocking {
+                val fresh = try {
+                    app.inviteBlocking()
+                } catch (_: Exception) {
+                    null
+                }
+                main.post { inviteBlocking = fresh }
+            }
+        }
+    }
+
+    /// Ask the homeserver to refuse every invitation, or to stop.
+    fun setInvitesBlocked(blocked: Boolean) {
+        // Shown at once; what the homeserver took is read back after.
+        inviteBlocking = inviteBlocking?.copy(blocked = blocked)
+        thread {
+            runBlocking {
+                val failed = try {
+                    app.setInvitesBlocked(blocked)
+                    false
+                } catch (_: Exception) {
+                    true
+                }
+                val fresh = try {
+                    app.inviteBlocking()
+                } catch (_: Exception) {
+                    null
+                }
+                main.post {
+                    inviteBlocking = fresh
+                    if (failed) {
+                        toast(
+                            if (blocked) {
+                                "Could not block invitations"
+                            } else {
+                                "Could not stop blocking invitations"
+                            },
+                        )
+                    }
+                }
             }
         }
     }

@@ -1122,6 +1122,11 @@
     { f: "Ignoring a user", g: "Server", kind: "spec", tag: "Spec",
       c: { commune:1, fractal:1, ew:1, ex:1, ec:1, sc:1, fc:1, nh:1, nc:1, ci:1 } },
 
+    { f: "Blocking all invitations", g: "Server", kind: "spec", tag: "Spec",
+      note: "m.invite_permission_config: the homeserver refuses every invitation.",
+      c: { commune:1, fractal:0, ew:-1, ex:-1, ec:-1, sc:-1, fc:-1, nh:-1, nc:-1, ci:-1 },
+      cn: { commune:"Built 25 December 2026: one switch in the account's safety settings, shown only where the homeserver says it acts on it. The other clients were not checked for this row." } },
+
     { f: "Notification rules you can edit", g: "Server", kind: "spec", tag: "Push",
       c: { commune:1, fractal:0.5, ew:1, ex:0.5, ec:1, sc:1, fc:1, nh:1, nc:1, ci:1 },
       cn: { commune:"Since 26 August 2026, the whole editable surface: global defaults, keyword rules, per-room modes, and switches for the predefined rules — mentions of you, @room, invites, incoming calls — with the deprecated pre-1.7 mention rules kept in step by the SDK.",

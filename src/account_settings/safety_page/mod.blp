@@ -65,5 +65,13 @@ template $SafetyPage: Adw.PreferencesPage {
       is-loading: bind template.invite-avatars-loading;
       notify::is-active => $set_invite_avatars_enabled() swapped;
     }
+
+    $SwitchLoadingRow block_invites_row {
+      title: _("Block All Invitations");
+      subtitle: _("Your homeserver refuses every invitation to a room or a chat, from anybody. The people inviting you are told that it failed.");
+      visible: false;
+      is-loading: bind template.block-invites-loading;
+      notify::is-active => $set_invites_blocked() swapped;
+    }
   }
 }

@@ -2069,3 +2069,22 @@ numbers in the ledger are a debug build's.
       shorter on the day of the first sweep.
 * [ ] The disk: the cache folder grows by something like 5 KB a message
       fetched. On a real account, how much is that?
+
+## Blocking all invitations — `doc/invite-blocking.md` — 25 December 2026
+
+Item 5 of `doc/sdk-0.21-plan.md`. Seen in the hidden desktop and on the
+emulator against the local homeserver: the row shows, switching it on makes
+an invitation from another account fail, switching it off lets one through.
+Not seen on our own homeserver or with another client in the picture.
+
+* [ ] Account Settings ▸ Safety has **Block All Invitations** on our
+      homeserver, off.
+* [ ] With it on, somebody inviting the account from another client is told
+      that it failed, and nothing arrives here.
+* [ ] With it off again, an invitation arrives as before.
+* [ ] Switching it on one device moves the switch on the other within a
+      moment.
+* [ ] Android: Account Settings ▸ Privacy has the same row, and it does the
+      same.
+* [ ] An account on a homeserver that does not support this (matrix.org at
+      the time of writing?) shows no such row.

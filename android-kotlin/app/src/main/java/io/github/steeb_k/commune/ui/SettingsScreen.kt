@@ -93,6 +93,17 @@ fun SettingsScreen(state: CommuneState) {
             checked = settings?.urlPreviewsEnabled == true,
             onChange = { state.setUrlPreviewsEnabled(it) },
         )
+        // Only where the homeserver does the refusing: elsewhere the wish
+        // would be stored and nothing would act on it.
+        if (state.inviteBlocking?.supported == true) {
+            SettingSwitch(
+                title = "Block All Invitations",
+                subtitle = "Your homeserver refuses every invitation to a room or a chat, " +
+                    "from anybody. The people inviting you are told that it failed.",
+                checked = state.inviteBlocking?.blocked == true,
+                onChange = { state.setInvitesBlocked(it) },
+            )
+        }
         SettingsActionRow(
             title = "Ignored Users",
             caption = "Users whose messages are hidden everywhere",

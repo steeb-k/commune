@@ -38,6 +38,12 @@ mod imp {
         /// Whether to display avatars in invites.
         #[property(get, default = DEFAULT_INVITE_AVATARS_ENABLED)]
         invite_avatars_enabled: Cell<bool>,
+        /// Whether the homeserver refuses every invitation for the account.
+        #[property(get)]
+        invites_blocked: Cell<bool>,
+        /// Whether the homeserver refuses invitations when asked to.
+        #[property(get)]
+        invite_blocking_supported: Cell<bool>,
         /// The task following the core's account data.
         watch_handle: RefCell<Option<AbortHandle>>,
     }
@@ -48,6 +54,8 @@ mod imp {
                 session: Default::default(),
                 media_previews_enabled: RefCell::new(DEFAULT_MEDIA_PREVIEWS),
                 invite_avatars_enabled: Cell::new(DEFAULT_INVITE_AVATARS_ENABLED),
+                invites_blocked: Cell::new(false),
+                invite_blocking_supported: Cell::new(false),
                 watch_handle: Default::default(),
             }
         }
@@ -122,6 +130,15 @@ mod imp {
                         obj.imp().set_invite_avatars_enabled(enabled);
                     },
                 )
+                .follow(core.subscribe_invites_blocked(), |obj: &A, blocked| {
+                    obj.imp().set_invites_blocked(blocked);
+                })
+                .follow(
+                    core.subscribe_invite_blocking_supported(),
+                    |obj: &A, supported| {
+                        obj.imp().set_invite_blocking_supported(supported);
+                    },
+                )
                 .follow(core.subscribe_recent_emoji(), |obj: &A, _recent_emoji| {
                     obj.emit_by_name::<()>("recent-emoji-changed", &[]);
                 })
@@ -132,6 +149,28 @@ mod imp {
             // nothing between the two is lost.
             self.set_media_previews_enabled(core.media_previews_enabled());
             self.set_invite_avatars_enabled(core.invite_avatars_enabled());
+            self.set_invites_blocked(core.invites_blocked());
+            self.set_invite_blocking_supported(core.invite_blocking_supported());
+        }
+
+        /// Mirror whether every invitation is refused.
+        fn set_invites_blocked(&self, blocked: bool) {
+            if self.invites_blocked.get() == blocked {
+                return;
+            }
+
+            self.invites_blocked.set(blocked);
+            self.obj().notify_invites_blocked();
+        }
+
+        /// Mirror whether the homeserver refuses invitations when asked.
+        fn set_invite_blocking_supported(&self, supported: bool) {
+            if self.invite_blocking_supported.get() == supported {
+                return;
+            }
+
+            self.invite_blocking_supported.set(supported);
+            self.obj().notify_invite_blocking_supported();
         }
 
         /// Mirror which rooms display media previews.
@@ -248,6 +287,19 @@ impl GlobalAccountData {
             .expect("task was not aborted")
             .map_err(|error| {
                 error!("Could not change invite avatars enabled setting: {error}");
+            })
+    }
+
+    /// Set whether the homeserver refuses every invitation for the account.
+    pub(crate) async fn set_invites_blocked(&self, blocked: bool) -> Result<(), ()> {
+        let core = self.imp().core();
+        let handle = spawn_tokio!(async move { core.set_invites_blocked(blocked).await });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map_err(|error| {
+                error!("Could not change whether invitations are blocked: {error}");
             })
     }
 

@@ -18,9 +18,15 @@ use std::{
 use eyeball::{SharedObservable, Subscriber};
 use futures_util::StreamExt;
 use matrix_sdk::event_handler::EventHandlerDropGuard;
-use ruma::events::{
-    media_preview_config::{InviteAvatars, MediaPreviewConfigEventContent, MediaPreviews},
-    recent_emoji::{RecentEmoji, RecentEmojiEvent, RecentEmojiEventContent},
+use ruma::{
+    api::{FeatureFlag, MatrixVersion, SupportedVersions},
+    events::{
+        GlobalAccountDataEventType,
+        invite_permission_config::{InvitePermissionAction, InvitePermissionConfigEventContent},
+        media_preview_config::{InviteAvatars, MediaPreviewConfigEventContent, MediaPreviews},
+        recent_emoji::{RecentEmoji, RecentEmojiEvent, RecentEmojiEventContent},
+    },
+    serde::Raw,
 };
 use tokio::task::AbortHandle;
 use tracing::error;
@@ -35,6 +41,11 @@ use crate::{RUNTIME, UserFacingError, spawn_tokio, utils::LoadingState};
 pub const DEFAULT_MEDIA_PREVIEWS: MediaPreviews = MediaPreviews::Private;
 /// Whether invites show avatars when the account data says nothing.
 pub const DEFAULT_INVITE_AVATARS_ENABLED: bool = true;
+
+/// What a homeserver says when it refuses invitations on the account's
+/// behalf with the account data's final name, while it does not yet
+/// advertise the version of the specification that has it.
+const INVITE_BLOCKING_STABLE_FLAG: &str = "org.matrix.msc4380.stable";
 
 /// The number of quick reactions presented in the message context menu.
 pub const QUICK_REACTIONS_LEN: usize = 7;
@@ -95,18 +106,28 @@ struct GlobalAccountDataInner {
     /// The emoji this account has reacted with, in the order the account
     /// data lists them.
     recent_emoji: SharedObservable<Vec<RecentEmoji>>,
+    /// Whether the homeserver refuses every invitation for this account.
+    invites_blocked: SharedObservable<bool>,
+    /// Whether the homeserver can: `m.invite_permission_config` is only
+    /// account data, and a homeserver that does not know it would store
+    /// the wish and go on delivering invitations.
+    invite_blocking_supported: SharedObservable<bool>,
     /// How far the first read has got.
     state: SharedObservable<LoadingState>,
     /// The task following the media preview settings.
     watch_handle: Mutex<Option<AbortHandle>>,
+    /// The task following the invite permission.
+    invite_watch_handle: Mutex<Option<AbortHandle>>,
     /// The SDK event handler following the recent emoji.
     recent_emoji_drop_guard: Mutex<Option<EventHandlerDropGuard>>,
 }
 
 impl Drop for GlobalAccountDataInner {
     fn drop(&mut self) {
-        if let Ok(Some(handle)) = self.watch_handle.get_mut().map(Option::take) {
-            handle.abort();
+        for slot in [&mut self.watch_handle, &mut self.invite_watch_handle] {
+            if let Ok(Some(handle)) = slot.get_mut().map(Option::take) {
+                handle.abort();
+            }
         }
     }
 }
@@ -120,8 +141,11 @@ impl GlobalAccountData {
                 media_previews_enabled: SharedObservable::new(DEFAULT_MEDIA_PREVIEWS),
                 invite_avatars_enabled: SharedObservable::new(DEFAULT_INVITE_AVATARS_ENABLED),
                 recent_emoji: SharedObservable::new(Vec::new()),
+                invites_blocked: SharedObservable::new(false),
+                invite_blocking_supported: SharedObservable::new(false),
                 state: SharedObservable::new(LoadingState::Initial),
                 watch_handle: Mutex::new(None),
+                invite_watch_handle: Mutex::new(None),
                 recent_emoji_drop_guard: Mutex::new(None),
             }),
         }
@@ -132,6 +156,7 @@ impl GlobalAccountData {
         self.inner.state.set_if_not_eq(LoadingState::Loading);
         self.init_media_previews().await;
         self.init_recent_emoji().await;
+        self.init_invite_permission().await;
         self.inner.state.set_if_not_eq(LoadingState::Ready);
     }
 
@@ -270,6 +295,74 @@ impl GlobalAccountData {
         Ok(())
     }
 
+    /// Whether the homeserver refuses every invitation for this account.
+    #[must_use]
+    pub fn invites_blocked(&self) -> bool {
+        self.inner.invites_blocked.get()
+    }
+
+    /// Subscribe to whether every invitation is refused.
+    pub fn subscribe_invites_blocked(&self) -> Subscriber<bool> {
+        self.inner.invites_blocked.subscribe()
+    }
+
+    /// Whether the homeserver refuses invitations when asked to. Where it
+    /// does not, the switch has nothing behind it and is not offered.
+    #[must_use]
+    pub fn invite_blocking_supported(&self) -> bool {
+        self.inner.invite_blocking_supported.get()
+    }
+
+    /// Subscribe to whether the homeserver refuses invitations when asked.
+    pub fn subscribe_invite_blocking_supported(&self) -> Subscriber<bool> {
+        self.inner.invite_blocking_supported.subscribe()
+    }
+
+    /// Set whether the homeserver refuses every invitation for this
+    /// account.
+    ///
+    /// Only `default_action` is touched: whatever else the account data
+    /// holds — another client's keys, or a later version's — is written
+    /// back as it was.
+    pub async fn set_invites_blocked(&self, blocked: bool) -> Result<(), AccountDataError> {
+        if self.invites_blocked() == blocked {
+            return Ok(());
+        }
+
+        let session = self
+            .inner
+            .session
+            .upgrade()
+            .ok_or(AccountDataError::NoSession)?;
+
+        let client = session.client();
+        let handle = spawn_tokio!(async move {
+            let account = client.account();
+            let event_type = GlobalAccountDataEventType::InvitePermissionConfig;
+
+            let current = account
+                .account_data_raw(event_type.clone())
+                .await?
+                .and_then(|raw| raw.deserialize_as_unchecked::<serde_json::Value>().ok());
+            let content = invite_permission_content(current, blocked);
+
+            account
+                .set_account_data_raw(event_type, Raw::new(&content)?.cast_unchecked())
+                .await?;
+
+            Ok::<_, matrix_sdk::Error>(())
+        });
+
+        if let Err(set_error) = handle.await.expect("task was not aborted") {
+            error!("Could not change whether invitations are blocked: {set_error}");
+            return Err(AccountDataError::Server(Box::new(set_error)));
+        }
+
+        self.inner.invites_blocked.set_if_not_eq(blocked);
+
+        Ok(())
+    }
+
     /// The quick reactions of an account that has never reacted.
     #[must_use]
     pub fn default_quick_reactions() -> Vec<String> {
@@ -374,6 +467,69 @@ impl GlobalAccountData {
         self.inner
             .invite_avatars_enabled
             .set_if_not_eq(invite_avatars_enabled);
+    }
+
+    /// Ask the homeserver whether it refuses invitations when asked, read
+    /// whether it is asked to, and follow that.
+    async fn init_invite_permission(&self) {
+        let Some(session) = self.inner.session.upgrade() else {
+            return;
+        };
+
+        let client = session.client();
+        let handle = spawn_tokio!(async move {
+            // Asked first and alone: without an answer the setting is not
+            // offered, whatever the account data says.
+            let supported = match client.supported_versions().await {
+                Ok(versions) => invite_blocking_is_supported(&versions),
+                Err(versions_error) => {
+                    error!("Could not ask what the homeserver supports: {versions_error}");
+                    false
+                }
+            };
+            let observed = client.account().observe_invite_permission_config().await;
+            (supported, observed)
+        });
+
+        let (supported, observed) = handle.await.expect("task was not aborted");
+        self.inner
+            .invite_blocking_supported
+            .set_if_not_eq(supported);
+
+        let (account_data, stream) = match observed {
+            Ok(observed) => observed,
+            Err(observe_error) => {
+                error!("Could not read whether invitations are blocked: {observe_error}");
+                return;
+            }
+        };
+
+        self.inner
+            .invites_blocked
+            .set_if_not_eq(account_data.is_some_and(|content| blocks_invites(&content)));
+
+        let weak = Arc::downgrade(&self.inner);
+        let fut = stream.for_each(move |account_data| {
+            let weak = weak.clone();
+            async move {
+                if let Some(inner) = weak.upgrade() {
+                    inner
+                        .invites_blocked
+                        .set_if_not_eq(blocks_invites(&account_data));
+                }
+            }
+        });
+
+        let handle = RUNTIME.spawn(fut).abort_handle();
+        if let Some(previous) = self
+            .inner
+            .invite_watch_handle
+            .lock()
+            .expect("mutex is not poisoned")
+            .replace(handle)
+        {
+            previous.abort();
+        }
     }
 
     /// Read the recently used emoji from the account data and follow them.
@@ -593,5 +749,125 @@ mod tests {
         let reactions = quick_reactions_from(&recent(&[("\u{1F440}", 2), ("\u{1F64F}", 2)]));
 
         assert_eq!(&reactions[..2], &["\u{1F440}", "\u{1F64F}"]);
+    }
+}
+
+/// Whether the account data asks the homeserver to refuse every
+/// invitation.
+fn blocks_invites(content: &InvitePermissionConfigEventContent) -> bool {
+    content.default_action == Some(InvitePermissionAction::Block)
+}
+
+/// Whether a homeserver that supports these versions and features acts on
+/// `m.invite_permission_config`: the specification has it since 1.18, and
+/// a homeserver can say that it knows the final name before it advertises
+/// that version. One that only knows the proposal's own name is not
+/// counted — the SDK writes the final one, which it would ignore.
+fn invite_blocking_is_supported(supported: &SupportedVersions) -> bool {
+    supported
+        .versions
+        .iter()
+        .any(|version| *version >= MatrixVersion::V1_18)
+        || supported
+            .features
+            .contains(&FeatureFlag::from(INVITE_BLOCKING_STABLE_FLAG))
+}
+
+/// The content of `m.invite_permission_config` that blocks every
+/// invitation or stops blocking them, made from what is there now so that
+/// nothing else in it is lost.
+fn invite_permission_content(
+    current: Option<serde_json::Value>,
+    blocked: bool,
+) -> serde_json::Value {
+    let mut content = match current {
+        Some(serde_json::Value::Object(content)) => content,
+        _ => serde_json::Map::new(),
+    };
+
+    if blocked {
+        content.insert("default_action".to_owned(), "block".into());
+    } else {
+        content.remove("default_action");
+    }
+
+    serde_json::Value::Object(content)
+}
+
+#[cfg(test)]
+mod invite_permission_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn blocking_keeps_what_else_is_there() {
+        let current = json!({ "org.example.other": ["@a:b.c"] });
+        assert_eq!(
+            invite_permission_content(Some(current), true),
+            json!({ "org.example.other": ["@a:b.c"], "default_action": "block" })
+        );
+    }
+
+    #[test]
+    fn allowing_removes_only_the_action() {
+        let current = json!({ "default_action": "block", "org.example.other": 1 });
+        assert_eq!(
+            invite_permission_content(Some(current), false),
+            json!({ "org.example.other": 1 })
+        );
+        assert_eq!(invite_permission_content(None, false), json!({}));
+    }
+
+    #[test]
+    fn something_that_is_not_an_object_is_replaced() {
+        assert_eq!(
+            invite_permission_content(Some(json!("nonsense")), true),
+            json!({ "default_action": "block" })
+        );
+    }
+
+    #[test]
+    fn only_block_blocks() {
+        let content = |value: serde_json::Value| {
+            serde_json::from_value::<InvitePermissionConfigEventContent>(value).unwrap()
+        };
+        assert!(blocks_invites(&content(
+            json!({ "default_action": "block" })
+        )));
+        assert!(!blocks_invites(&content(json!({}))));
+        assert!(!blocks_invites(&content(
+            json!({ "default_action": "allow" })
+        )));
+        assert!(!blocks_invites(&content(json!({ "default_action": 4 }))));
+    }
+
+    fn supported(versions: &[&str], features: &[&str]) -> SupportedVersions {
+        SupportedVersions {
+            versions: versions.iter().filter_map(|v| v.parse().ok()).collect(),
+            features: features.iter().map(|f| FeatureFlag::from(*f)).collect(),
+        }
+    }
+
+    #[test]
+    fn the_version_or_the_stable_flag_is_support() {
+        assert!(invite_blocking_is_supported(&supported(&["v1.18"], &[])));
+        assert!(invite_blocking_is_supported(&supported(
+            &["v1.11", "v1.19"],
+            &[]
+        )));
+        assert!(invite_blocking_is_supported(&supported(
+            &["v1.15"],
+            &["org.matrix.msc4380.stable"]
+        )));
+    }
+
+    #[test]
+    fn the_proposal_name_alone_is_not() {
+        assert!(!invite_blocking_is_supported(&supported(
+            &["v1.15"],
+            &["org.matrix.msc4380"]
+        )));
+        assert!(!invite_blocking_is_supported(&supported(&["v1.17"], &[])));
     }
 }

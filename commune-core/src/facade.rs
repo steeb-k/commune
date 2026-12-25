@@ -5536,6 +5536,50 @@ impl CoreApp {
         session.global_account_data().quick_reactions()
     }
 
+    /// Whether the homeserver can refuse every invitation for the
+    /// account, and whether it is asked to. Where it cannot, the setting
+    /// is not offered: the wish would be stored and nothing would act on
+    /// it.
+    pub async fn invite_blocking(&self) -> FfiInviteBlocking {
+        let Ok(session) = self.session() else {
+            return FfiInviteBlocking {
+                supported: false,
+                blocked: false,
+            };
+        };
+
+        let ensure = session.clone();
+        RUNTIME
+            .spawn(async move { ensure.global_account_data().ensure_loaded().await })
+            .await
+            .expect("task was not aborted");
+
+        let account_data = session.global_account_data();
+        FfiInviteBlocking {
+            supported: account_data.invite_blocking_supported(),
+            blocked: account_data.invites_blocked(),
+        }
+    }
+
+    /// Ask the homeserver to refuse every invitation for the account, or
+    /// to stop refusing them.
+    pub async fn set_invites_blocked(&self, blocked: bool) -> Result<(), CoreError> {
+        let session = self.session()?;
+
+        RUNTIME
+            .spawn(async move {
+                session
+                    .global_account_data()
+                    .set_invites_blocked(blocked)
+                    .await
+            })
+            .await
+            .expect("task was not aborted")
+            .map_err(|error| CoreError::Failed {
+                msg: crate::UserFacingError::to_user_facing(&error),
+            })
+    }
+
     /// The users the account ignores, as `m.ignored_user_list` lists
     /// them — the application's safety page order.
     pub async fn ignored_users(&self) -> Vec<String> {
@@ -9178,6 +9222,15 @@ impl CoreApp {
         self.set_active_session(session_id);
         Ok(())
     }
+}
+
+/// The refusing of every invitation by the homeserver.
+#[derive(uniffi::Record, Clone, Copy)]
+pub struct FfiInviteBlocking {
+    /// Whether the homeserver does it when asked.
+    pub supported: bool,
+    /// Whether it is asked to.
+    pub blocked: bool,
 }
 
 /// How far back a room can be searched on this device.
