@@ -20457,14 +20457,33 @@ sealed class FfiEventKind {
     /**
      * A message that could not be decrypted.
      */
-    object UnableToDecrypt : FfiEventKind()
-    
+    data class UnableToDecrypt(
+        /**
+         * Why not; the UI words the sentence.
+         */
+        val `cause`: io.github.steeb_k.commune.core.FfiUtdCause) : FfiEventKind()
+        
+    {
+        
+
+        companion object
+    }
     
     /**
      * A redacted message.
      */
-    object Redacted : FfiEventKind()
-    
+    data class Redacted(
+        /**
+         * The reason given with the removal, when there was one: a single
+         * line of plain text, already cut to a length that can be shown.
+         */
+        val `reason`: kotlin.String?) : FfiEventKind()
+        
+    {
+        
+
+        companion object
+    }
     
     /**
      * A membership change; the UI words the sentence.
@@ -20570,8 +20589,12 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             5 -> FfiEventKind.Poll(
                 FfiConverterTypeFfiPoll.read(buf),
                 )
-            6 -> FfiEventKind.UnableToDecrypt
-            7 -> FfiEventKind.Redacted
+            6 -> FfiEventKind.UnableToDecrypt(
+                FfiConverterTypeFfiUtdCause.read(buf),
+                )
+            7 -> FfiEventKind.Redacted(
+                FfiConverterOptionalString.read(buf),
+                )
             8 -> FfiEventKind.Membership(
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
@@ -20640,12 +20663,14 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+                + FfiConverterTypeFfiUtdCause.allocationSize(value.`cause`)
             )
         }
         is FfiEventKind.Redacted -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+                + FfiConverterOptionalString.allocationSize(value.`reason`)
             )
         }
         is FfiEventKind.Membership -> {
@@ -20720,10 +20745,12 @@ public object FfiConverterTypeFfiEventKind : FfiConverterRustBuffer<FfiEventKind
             }
             is FfiEventKind.UnableToDecrypt -> {
                 buf.putInt(6)
+                FfiConverterTypeFfiUtdCause.write(value.`cause`, buf)
                 Unit
             }
             is FfiEventKind.Redacted -> {
                 buf.putInt(7)
+                FfiConverterOptionalString.write(value.`reason`, buf)
                 Unit
             }
             is FfiEventKind.Membership -> {
@@ -23457,6 +23484,87 @@ public object FfiConverterTypeFfiTimelineItem : FfiConverterRustBuffer<FfiTimeli
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Why a message could not be decrypted. Each cause reads differently,
+ * because "waiting for the keys" and "the sender refused this device" call
+ * for different reactions; only [`FfiUtdCause::Unknown`] promises a retry.
+ */
+
+enum class FfiUtdCause {
+    
+    /**
+     * No cause is known; decryption is retried when the keys arrive.
+     */
+    UNKNOWN,
+    /**
+     * It was sent before this user joined the room.
+     */
+    SENT_BEFORE_WE_JOINED,
+    /**
+     * The sender was verified once and has changed identity since.
+     */
+    VERIFICATION_VIOLATION,
+    /**
+     * The device that sent it has not been verified by its owner.
+     */
+    UNSIGNED_DEVICE,
+    /**
+     * The device that sent it could not be securely found.
+     */
+    UNKNOWN_DEVICE,
+    /**
+     * It predates this session, and key backup is off.
+     */
+    HISTORICAL_MESSAGE_AND_BACKUP_IS_DISABLED,
+    /**
+     * It predates this session, which is not verified.
+     */
+    HISTORICAL_MESSAGE_AND_DEVICE_IS_UNVERIFIED,
+    /**
+     * The sender withheld the key because this device is not verified.
+     */
+    WITHHELD_FOR_UNVERIFIED_OR_INSECURE_DEVICE,
+    /**
+     * The sender withheld the key.
+     */
+    WITHHELD_BY_SENDER,
+    /**
+     * What was sent is not a valid encrypted message.
+     */
+    MALFORMED,
+    /**
+     * It uses an algorithm this application does not know.
+     */
+    UNSUPPORTED_ALGORITHM;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiUtdCause: FfiConverterRustBuffer<FfiUtdCause> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiUtdCause.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiUtdCause) = 4UL
+
+    override fun write(value: FfiUtdCause, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 

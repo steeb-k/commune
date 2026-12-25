@@ -139,7 +139,11 @@ impl TimelineItemContentExt for TimelineItemContent {
                             | MessageType::Video(_)
                     )
                 }
-                MsgLikeKind::Sticker(_) | MsgLikeKind::UnableToDecrypt(_) => true,
+                // A removed message is still somebody's: the row says whose
+                // it was, now that a removal leaves a row.
+                MsgLikeKind::Sticker(_)
+                | MsgLikeKind::UnableToDecrypt(_)
+                | MsgLikeKind::Redacted => true,
                 _ => false,
             },
             _ => false,

@@ -160,3 +160,77 @@ pub fn format_size(bytes: u64) -> String {
         format!("{value:.1} {}", UNITS[unit])
     }
 }
+
+/// The most of a redaction's reason that is shown.
+const REDACTION_REASON_MAX_CHARS: usize = 200;
+
+/// The reason given with a redaction, made fit to print beside "This message
+/// was removed".
+///
+/// The reason is text that somebody else wrote, and whoever can remove a
+/// message can put anything there: so it is one line whatever it was, with
+/// its control characters gone and every run of whitespace a single space,
+/// and no longer than [`REDACTION_REASON_MAX_CHARS`]. `None` when nothing
+/// printable is left.
+pub fn redaction_reason_for_display(reason: &str) -> Option<String> {
+    let cleaned = reason
+        .chars()
+        .map(|c| {
+            if c.is_whitespace() || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>();
+    let mut words = cleaned.split(' ').filter(|word| !word.is_empty());
+
+    let mut line = String::from(words.next()?);
+    for word in words {
+        line.push(' ');
+        line.push_str(word);
+    }
+
+    if line.chars().count() > REDACTION_REASON_MAX_CHARS {
+        line = line.chars().take(REDACTION_REASON_MAX_CHARS).collect();
+        line.truncate(line.trim_end().len());
+        line.push('…');
+    }
+
+    Some(line)
+}
+
+#[cfg(test)]
+mod redaction_reason_tests {
+    use super::{REDACTION_REASON_MAX_CHARS, redaction_reason_for_display};
+
+    #[test]
+    fn a_plain_reason_is_kept() {
+        assert_eq!(
+            redaction_reason_for_display("spam").as_deref(),
+            Some("spam")
+        );
+    }
+
+    #[test]
+    fn nothing_printable_is_no_reason() {
+        assert_eq!(redaction_reason_for_display(""), None);
+        assert_eq!(redaction_reason_for_display(" \n\t\u{0} "), None);
+    }
+
+    #[test]
+    fn it_is_one_line() {
+        assert_eq!(
+            redaction_reason_for_display("  off\ntopic,\r\n\tand   rude\u{7} ").as_deref(),
+            Some("off topic, and rude")
+        );
+    }
+
+    #[test]
+    fn a_long_reason_is_cut() {
+        let long = "é".repeat(REDACTION_REASON_MAX_CHARS + 50);
+        let shown = redaction_reason_for_display(&long).expect("there is a reason");
+        assert_eq!(shown.chars().count(), REDACTION_REASON_MAX_CHARS + 1);
+        assert!(shown.ends_with('…'));
+    }
+}

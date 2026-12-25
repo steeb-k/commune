@@ -2071,9 +2071,16 @@ pub enum FfiEventKind {
         poll: FfiPoll,
     },
     /// A message that could not be decrypted.
-    UnableToDecrypt,
+    UnableToDecrypt {
+        /// Why not; the UI words the sentence.
+        cause: FfiUtdCause,
+    },
     /// A redacted message.
-    Redacted,
+    Redacted {
+        /// The reason given with the removal, when there was one: a single
+        /// line of plain text, already cut to a length that can be shown.
+        reason: Option<String>,
+    },
     /// A membership change; the UI words the sentence.
     Membership {
         /// The user whose membership changed.
@@ -9129,6 +9136,65 @@ impl CoreApp {
     }
 }
 
+/// Why a message could not be decrypted. Each cause reads differently,
+/// because "waiting for the keys" and "the sender refused this device" call
+/// for different reactions; only [`FfiUtdCause::Unknown`] promises a retry.
+#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq)]
+pub enum FfiUtdCause {
+    /// No cause is known; decryption is retried when the keys arrive.
+    Unknown,
+    /// It was sent before this user joined the room.
+    SentBeforeWeJoined,
+    /// The sender was verified once and has changed identity since.
+    VerificationViolation,
+    /// The device that sent it has not been verified by its owner.
+    UnsignedDevice,
+    /// The device that sent it could not be securely found.
+    UnknownDevice,
+    /// It predates this session, and key backup is off.
+    HistoricalMessageAndBackupIsDisabled,
+    /// It predates this session, which is not verified.
+    HistoricalMessageAndDeviceIsUnverified,
+    /// The sender withheld the key because this device is not verified.
+    WithheldForUnverifiedOrInsecureDevice,
+    /// The sender withheld the key.
+    WithheldBySender,
+    /// What was sent is not a valid encrypted message.
+    Malformed,
+    /// It uses an algorithm this application does not know.
+    UnsupportedAlgorithm,
+}
+
+impl From<&matrix_sdk_ui::timeline::EncryptedMessage> for FfiUtdCause {
+    fn from(encrypted_message: &matrix_sdk_ui::timeline::EncryptedMessage) -> Self {
+        use matrix_sdk_base::crypto::types::events::UtdCause;
+        use matrix_sdk_ui::timeline::EncryptedMessage;
+
+        let EncryptedMessage::MegolmV1AesSha2 { cause, .. } = encrypted_message else {
+            return Self::UnsupportedAlgorithm;
+        };
+
+        match cause {
+            UtdCause::Unknown => Self::Unknown,
+            UtdCause::SentBeforeWeJoined => Self::SentBeforeWeJoined,
+            UtdCause::VerificationViolation => Self::VerificationViolation,
+            UtdCause::UnsignedDevice => Self::UnsignedDevice,
+            UtdCause::UnknownDevice => Self::UnknownDevice,
+            UtdCause::HistoricalMessageAndBackupIsDisabled => {
+                Self::HistoricalMessageAndBackupIsDisabled
+            }
+            UtdCause::HistoricalMessageAndDeviceIsUnverified => {
+                Self::HistoricalMessageAndDeviceIsUnverified
+            }
+            UtdCause::WithheldForUnverifiedOrInsecureDevice => {
+                Self::WithheldForUnverifiedOrInsecureDevice
+            }
+            UtdCause::WithheldBySender => Self::WithheldBySender,
+            UtdCause::Malformed => Self::Malformed,
+        }
+    }
+}
+
 /// What became of a call, as far as the room can tell.
 #[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq)]
 pub enum FfiCallOutcome {
@@ -10548,10 +10614,20 @@ fn ffi_timeline_item(
                             content.body.clone(),
                         )
                     }
-                    MsgLikeKind::Redacted => (FfiEventKind::Redacted, String::new()),
-                    MsgLikeKind::UnableToDecrypt(_) => {
-                        (FfiEventKind::UnableToDecrypt, String::new())
-                    }
+                    MsgLikeKind::Redacted => (
+                        FfiEventKind::Redacted {
+                            reason: event
+                                .redaction_reason()
+                                .and_then(crate::utils::redaction_reason_for_display),
+                        },
+                        String::new(),
+                    ),
+                    MsgLikeKind::UnableToDecrypt(encrypted_message) => (
+                        FfiEventKind::UnableToDecrypt {
+                            cause: encrypted_message.into(),
+                        },
+                        String::new(),
+                    ),
                     _ => (FfiEventKind::Unsupported, String::new()),
                 },
                 TimelineItemContent::MembershipChange(membership) => (

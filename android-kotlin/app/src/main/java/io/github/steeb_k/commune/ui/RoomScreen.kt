@@ -112,6 +112,7 @@ import io.github.steeb_k.commune.core.FfiEventKind
 import io.github.steeb_k.commune.core.FfiMediaKind
 import io.github.steeb_k.commune.core.FfiMembershipChange
 import io.github.steeb_k.commune.core.FfiRoom
+import io.github.steeb_k.commune.core.FfiUtdCause
 import io.github.steeb_k.commune.core.FfiRoomCategory
 import io.github.steeb_k.commune.core.FfiStateChange
 import io.github.steeb_k.commune.core.FfiTimelineItem
@@ -1700,6 +1701,33 @@ internal fun Timeline(
     }
 }
 
+/// Why a message could not be read, in the desktop's words
+/// (`could_not_decrypt_message()`). Only the unknown cause promises a retry;
+/// for the others the sentence is the outcome.
+internal fun couldNotDecryptText(cause: FfiUtdCause): String = when (cause) {
+    FfiUtdCause.UNKNOWN ->
+        "Could not decrypt this message, decryption will be retried once the keys are available."
+    FfiUtdCause.SENT_BEFORE_WE_JOINED ->
+        "This message cannot be decrypted, it was sent before you joined the room."
+    FfiUtdCause.VERIFICATION_VIOLATION ->
+        "This message cannot be decrypted, the sender was verified once and has changed identity since."
+    FfiUtdCause.UNSIGNED_DEVICE ->
+        "This message cannot be decrypted, the device that sent it has not been verified by its owner."
+    FfiUtdCause.UNKNOWN_DEVICE ->
+        "This message cannot be decrypted, the device that sent it could not be securely found."
+    FfiUtdCause.HISTORICAL_MESSAGE_AND_BACKUP_IS_DISABLED ->
+        "This message predates this session, and key backup is off, so it is not available on this device."
+    FfiUtdCause.HISTORICAL_MESSAGE_AND_DEVICE_IS_UNVERIFIED ->
+        "This message predates this session. Verify this session to read the history it is allowed."
+    FfiUtdCause.WITHHELD_FOR_UNVERIFIED_OR_INSECURE_DEVICE ->
+        "The sender did not share the key with this device, because it is not verified."
+    FfiUtdCause.WITHHELD_BY_SENDER -> "The sender did not share the key with this device."
+    FfiUtdCause.MALFORMED ->
+        "This message cannot be decrypted, what was sent is not a valid encrypted message."
+    FfiUtdCause.UNSUPPORTED_ALGORITHM ->
+        "Could not decrypt this message, it uses an unsupported algorithm."
+}
+
 internal fun FfiEventKind.isMessageLike(): Boolean = when (this) {
     is FfiEventKind.Call,
     is FfiEventKind.Text,
@@ -1994,15 +2022,16 @@ internal fun MessageBubble(
     // of its file, which the desktop does not print under a picture and
     // neither does this. A location prints nothing — its body is the raw
     // `geo:` URI the map below already shows.
-    val body = when (event.kind) {
+    val body = when (val kind = event.kind) {
         is FfiEventKind.Text -> event.body
         is FfiEventKind.Media -> media?.caption.orEmpty()
         is FfiEventKind.Location -> ""
         // A poll draws itself below: its question is its body, and is
         // not printed twice.
         is FfiEventKind.Poll -> ""
-        is FfiEventKind.UnableToDecrypt -> "Could not decrypt this message"
-        is FfiEventKind.Redacted -> "Message removed"
+        is FfiEventKind.UnableToDecrypt -> couldNotDecryptText(kind.cause)
+        is FfiEventKind.Redacted ->
+            kind.reason?.let { "Message removed: $it" } ?: "Message removed"
         else -> return
     }
     val muted = event.kind !is FfiEventKind.Text && event.kind !is FfiEventKind.Media &&

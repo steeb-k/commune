@@ -1989,6 +1989,20 @@ fn show_in_timeline(
             // an incoming call invite, they SHOULD still display the call
             // invite in the room and annotate that it was ignored".
             | AnySyncMessageLikeEvent::CallInvite(SyncMessageLikeEvent::Original(_)) => true,
+            // A removed message leaves a row where it was, saying that it
+            // was removed and why if a reason was given. This list used to
+            // name the original form of each event alone, so a removal took
+            // the row away — at once, and for good after the next start —
+            // and the sentence the rows have for it was only ever read in a
+            // quote. Decided on 25 December 2026: a conversation with a
+            // hole in it should show the hole. A removed reaction is still
+            // nothing, which the SDK's filter above has seen to.
+            AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Redacted(_))
+            | AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Redacted(_))
+            | AnySyncMessageLikeEvent::RoomEncrypted(SyncMessageLikeEvent::Redacted(_)) => true,
+            AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Redacted(_)) => {
+                show_polls
+            }
             AnySyncMessageLikeEvent::RtcNotification(SyncMessageLikeEvent::Original(ev)) => {
                 ev.sender == own_user_id
                     || ev.content.mentions.as_ref().is_some_and(|mentions| {

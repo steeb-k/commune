@@ -642,6 +642,15 @@ impl Event {
     }
 
     /// The content of this event.
+    /// The reason given with the removal of this event, when it was removed
+    /// and a reason was given: one line of plain text, cut to a length that
+    /// can be shown.
+    pub(crate) fn redaction_reason(&self) -> Option<String> {
+        self.item()
+            .redaction_reason()
+            .and_then(commune_core::utils::redaction_reason_for_display)
+    }
+
     pub(crate) fn content(&self) -> TimelineItemContent {
         self.item().content().clone()
     }

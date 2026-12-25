@@ -2006,3 +2006,30 @@ never touched the setting.
 
 * [ ] **The sticker picker has a GIFs tab** in a new installation of a release
       build, and turning off _GIF Search_ in the settings takes it away.
+
+## Why a message is unreadable, and why one was removed — `doc/message-shields.md` — 25 December 2026
+
+Items 3 and 4 of `doc/sdk-0.21-plan.md`. Seen in the hidden desktop and on the
+emulator against the local homeserver; not on a telephone and not with a real
+account. What was seen there: removals with a short reason, a reason of two
+paragraphs and 400 characters, no reason and a blank one, both made while the
+room was open and found after a restart, each under its sender's name; and on
+Android "what was sent is not a valid encrypted message" for an event that is
+not one. No other cause could be provoked.
+
+* [ ] A removed message leaves "This message was removed." where it was, under
+      its sender's name, when it is removed and after a restart. It used to
+      vanish. A removed reaction still leaves nothing.
+* [ ] A room with many removals in a row — a moderated public room — is still
+      readable: the placeholders group under one name and do not swamp it.
+
+* [ ] Android: a message that cannot be decrypted says why in the desktop's
+      words — "it was sent before you joined the room" for history from before
+      the join — and no longer "Could not decrypt this message" for every one.
+* [ ] A message removed with a reason reads "This message was removed: spam"
+      on the desktop and "Message removed: spam" on Android; one removed
+      without a reason reads as before.
+* [ ] A reason of several paragraphs is one line, and a very long one ends in
+      an ellipsis and does not push the row out of shape.
+* [ ] Removing somebody's message with a reason from this client shows the
+      reason on the row at once, before the server has answered.

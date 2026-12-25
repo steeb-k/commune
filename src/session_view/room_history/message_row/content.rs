@@ -33,6 +33,7 @@ use super::{
 use crate::{
     Application,
     components::AudioPlayerMessage,
+    gettext_f,
     prelude::*,
     session::{Event, Member, Room},
     session_view::room_history::message_toolbar::MessageEventSource,
@@ -335,6 +336,21 @@ impl MessageContent {
                 event.transaction_id(),
                 event.event_id(),
             );
+
+            // The reason is on the event and not in its content, so the row
+            // of the removed message says it and a quote of one does not.
+            if let Some(reason) = event.redaction_reason() {
+                let child = self.child_or_default::<MessageInfo>();
+                child.set_info(
+                    MessageInfoIcon::Info,
+                    &gettext_f(
+                        // Translators: Do NOT translate the content between
+                        // '{' and '}', this is a variable name.
+                        "This message was removed: {reason}",
+                        &[("reason", &reason)],
+                    ),
+                );
+            }
         }
 
         self.imp().update_visual_media_widget();
