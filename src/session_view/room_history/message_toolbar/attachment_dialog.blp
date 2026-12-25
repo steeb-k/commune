@@ -38,6 +38,22 @@ template $AttachmentDialog: Adw.Dialog {
     content: $MediaContentViewer media {};
 
     [bottom]
+    Gtk.Label replace_note {
+      visible: false;
+      label: _("The old file stays on the homeserver and in the message’s edit history.");
+      wrap: true;
+      xalign: 0;
+      margin-start: 12;
+      margin-end: 12;
+      margin-top: 6;
+
+      styles [
+        "caption",
+        "dim-label",
+      ]
+    }
+
+    [bottom]
     Gtk.Entry caption_entry {
       visible: false;
       margin-start: 12;

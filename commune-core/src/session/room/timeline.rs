@@ -1216,7 +1216,100 @@ impl Timeline {
         // Markdown, as `send_composed()` reads the composer's text: the
         // Kotlin composer has no switch for it.
         let caption = caption_content(caption.as_deref(), true);
-        let size = std::fs::metadata(&path)
+        let (info, thumbnail) = measured_info(&path, &mime, measure);
+
+        self.send_attachment_with(AttachmentSource::File(path), mime, info, thumbnail, caption)
+            .await
+    }
+
+    /// Replace the file of the given message, which this account sent,
+    /// with the one at the given path: an edit that carries a new
+    /// attachment, through the send queue.
+    ///
+    /// The caption is the whole new text of the message. Nothing of the
+    /// old content is carried over, so a caption that is to stay has to be
+    /// handed back in.
+    pub async fn replace_attachment(
+        &self,
+        event_id: OwnedEventId,
+        path: PathBuf,
+        mime: mime::Mime,
+        measure: MediaMeasure,
+        caption: Option<String>,
+    ) -> Result<(), TimelineError> {
+        let caption = caption_content(caption.as_deref(), true);
+        let (info, thumbnail) = measured_info(&path, &mime, measure);
+
+        self.replace_attachment_with(
+            event_id,
+            AttachmentSource::File(path),
+            mime,
+            info,
+            thumbnail,
+            caption,
+        )
+        .await
+    }
+
+    /// Replace the file of the given message with the given attachment,
+    /// after asking the homeserver's upload limit.
+    ///
+    /// The old file is not deleted: it stays on the homeserver, and in
+    /// the message's edit history. A replacement carries no relation but
+    /// its own, so a message in a thread stays where it is.
+    pub async fn replace_attachment_with(
+        &self,
+        event_id: OwnedEventId,
+        source: AttachmentSource,
+        mime: mime::Mime,
+        info: AttachmentInfo,
+        thumbnail: Option<Thumbnail>,
+        caption: Option<ruma::events::room::message::TextMessageEventContent>,
+    ) -> Result<(), TimelineError> {
+        let matrix_timeline = self
+            .matrix_timeline()
+            .await
+            .ok_or(TimelineError::NoTimeline)?;
+
+        let size = match &source {
+            AttachmentSource::Data { bytes, .. } => u64::try_from(bytes.len()).ok(),
+            AttachmentSource::File(path) => {
+                std::fs::metadata(path).ok().map(|metadata| metadata.len())
+            }
+        };
+        check_upload_size(&self.inner.matrix_room.client(), size).await?;
+
+        let config = AttachmentConfig {
+            info: Some(info),
+            thumbnail,
+            caption,
+            ..Default::default()
+        };
+
+        spawn_tokio!(async move {
+            matrix_timeline
+                .edit_with_attachment(&event_id, source, mime, config)
+                .await
+        })
+        .await
+        .expect("task was not aborted")
+        .map_err(|error| {
+            error!("Could not replace the file: {error}");
+            TimelineError::from(error)
+        })
+    }
+}
+
+/// The info and the thumbnail of the file at the given path, from what the
+/// embedder measured: the kind follows the MIME type, and the core adds
+/// the size.
+fn measured_info(
+    path: &std::path::Path,
+    mime: &mime::Mime,
+    measure: MediaMeasure,
+) -> (AttachmentInfo, Option<Thumbnail>) {
+    {
+        let size = std::fs::metadata(path)
             .ok()
             .and_then(|metadata| UInt::new(metadata.len()));
         let MediaMeasure {
@@ -1258,10 +1351,11 @@ impl Timeline {
             _ => None,
         };
 
-        self.send_attachment_with(AttachmentSource::File(path), mime, info, thumbnail, caption)
-            .await
+        (info, thumbnail)
     }
+}
 
+impl Timeline {
     /// Send the recording at the given path as a voice message, under the
     /// given file name.
     ///

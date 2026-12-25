@@ -1284,6 +1284,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_rename_image_pack(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_replace_attachment(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_report_event(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_report_room(
@@ -1841,6 +1843,8 @@ internal object UniffiLib {
     external fun uniffi_commune_core_fn_method_coreapp_rename_device(`ptr`: Long,`deviceId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_rename_image_pack(`ptr`: Long,`stateKey`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_replace_attachment(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`filePath`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`info`: RustBuffer.ByValue,`caption`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_commune_core_fn_method_coreapp_report_event(`ptr`: Long,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
     ): Long
@@ -2719,6 +2723,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_rename_image_pack() and 0xFFFF) != 56319) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_replace_attachment() and 0xFFFF) != 63238) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_report_event() and 0xFFFF) != 55385) {
@@ -5743,6 +5750,14 @@ public interface CoreAppInterface {
      * Rename a pack.
      */
     suspend fun `renameImagePack`(`stateKey`: kotlin.String, `name`: kotlin.String)
+    
+    /**
+     * Replace the file of a message this account sent with another one:
+     * an edit that carries a new attachment. The caption is the whole
+     * new text, so one that is to stay is handed back in. The old file
+     * stays on the homeserver and in the message's edit history.
+     */
+    suspend fun `replaceAttachment`(`roomId`: kotlin.String, `eventId`: kotlin.String, `filePath`: kotlin.String, `mimeType`: kotlin.String, `info`: FfiMediaInfo?, `caption`: kotlin.String?)
     
     /**
      * Report the given event to the homeserver administrator, as the
@@ -9788,6 +9803,40 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
                 
         FfiConverterString.lower(`stateKey`),
         FfiConverterString.lower(`name`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_commune_core_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_commune_core_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Replace the file of a message this account sent with another one:
+     * an edit that carries a new attachment. The caption is the whole
+     * new text, so one that is to stay is handed back in. The old file
+     * stays on the homeserver and in the message's edit history.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `replaceAttachment`(`roomId`: kotlin.String, `eventId`: kotlin.String, `filePath`: kotlin.String, `mimeType`: kotlin.String, `info`: FfiMediaInfo?, `caption`: kotlin.String?) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_commune_core_fn_method_coreapp_replace_attachment(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`roomId`),
+        FfiConverterString.lower(`eventId`),
+        FfiConverterString.lower(`filePath`),
+        FfiConverterString.lower(`mimeType`),
+        FfiConverterOptionalTypeFfiMediaInfo.lower(`info`),
+        FfiConverterOptionalString.lower(`caption`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_commune_core_rust_future_poll_void(future, callback, continuation) },

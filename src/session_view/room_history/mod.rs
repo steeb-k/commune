@@ -358,6 +358,44 @@ mod imp {
             );
 
             klass.install_action(
+                "room-history.replace-file",
+                Some(&String::static_variant_type()),
+                |obj, _, v| {
+                    let Some(event_id) = v
+                        .and_then(String::from_variant)
+                        .and_then(|s| EventId::parse(s).ok())
+                    else {
+                        error!("Could not parse event ID of the file to replace");
+                        return;
+                    };
+
+                    // The caption the message has now: the replacement
+                    // carries nothing over, so the dialog starts from it.
+                    let caption = obj
+                        .timeline()
+                        .and_then(|timeline| {
+                            timeline.event_by_identifier(&TimelineEventItemId::EventId(
+                                event_id.clone(),
+                            ))
+                        })
+                        .and_then(|event| event.media_message())
+                        .and_then(|media| media.caption())
+                        .map(|(caption, _)| caption);
+
+                    spawn!(clone!(
+                        #[weak]
+                        obj,
+                        async move {
+                            obj.imp()
+                                .message_toolbar
+                                .replace_file(event_id, caption)
+                                .await;
+                        }
+                    ));
+                },
+            );
+
+            klass.install_action(
                 "room-history.show-thread",
                 Some(&String::static_variant_type()),
                 |obj, _, v| {

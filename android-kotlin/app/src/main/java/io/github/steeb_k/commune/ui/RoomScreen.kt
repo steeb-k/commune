@@ -275,7 +275,11 @@ fun RoomScreen(state: CommuneState, room: FfiRoom) {
 @Composable
 internal fun AttachmentPreviewDialog(state: CommuneState) {
     val file = state.pendingAttachments.firstOrNull() ?: return
-    val remaining = state.pendingAttachments.size - 1
+    // With a message to put the file into, this is the dialog that
+    // replaces: one file, the caption the message has, and what becomes
+    // of the old file.
+    val replacing = state.replaceTarget
+    val remaining = if (replacing != null) 0 else state.pendingAttachments.size - 1
     val context = androidx.compose.ui.platform.LocalContext.current
 
     androidx.compose.ui.window.Dialog(
@@ -295,7 +299,7 @@ internal fun AttachmentPreviewDialog(state: CommuneState) {
         // Keyed by the file, so the next one starts with an empty caption:
         // a caption belongs to the file it was typed under.
         androidx.compose.runtime.key(file.path) {
-            var caption by remember { mutableStateOf("") }
+            var caption by remember { mutableStateOf(replacing?.caption.orEmpty()) }
 
             androidx.compose.material3.Surface(
                 shape = androidx.compose.material3.AlertDialogDefaults.shape,
@@ -304,7 +308,7 @@ internal fun AttachmentPreviewDialog(state: CommuneState) {
             ) {
                 Column(modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) {
                     Text(
-                        "Send File?",
+                        if (replacing != null) "Replace File?" else "Send File?",
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.padding(horizontal = 24.dp),
                     )
@@ -387,6 +391,16 @@ internal fun AttachmentPreviewDialog(state: CommuneState) {
                         ),
                     )
 
+                    if (replacing != null) {
+                        Text(
+                            "The old file stays on the homeserver and in the message’s " +
+                                "edit history.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
+                        )
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -407,7 +421,7 @@ internal fun AttachmentPreviewDialog(state: CommuneState) {
                         }
                         androidx.compose.material3.TextButton(
                             onClick = { state.sendPendingAttachment(caption) },
-                        ) { Text("Send") }
+                        ) { Text(if (replacing != null) "Replace" else "Send") }
                     }
                 }
             }
@@ -756,6 +770,18 @@ internal fun EventActionSheet(state: CommuneState, place: SheetPlace = SheetPlac
                 ) {
                     SheetAction("Edit", Icons.Outlined.Edit) {
                         state.startEdit(event)
+                        state.dismissActionSheet()
+                    }
+                }
+                // Another file in the place of this one: an edit, so for
+                // the sender alone, and not for a sticker or a voice
+                // message, which nobody picks a file for.
+                val media = event.kind as? FfiEventKind.Media
+                if (sent && event.isOwn && media != null && !media.isSticker &&
+                    !media.isVoice && place == SheetPlace.Room
+                ) {
+                    SheetAction("Replace File", Icons.Outlined.AttachFile) {
+                        state.startReplaceFile(event)
                         state.dismissActionSheet()
                     }
                 }

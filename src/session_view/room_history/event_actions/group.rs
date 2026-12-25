@@ -451,6 +451,42 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         let permissions = room.permissions();
         let has_event_id = event.event_id().is_some();
 
+        // Put another file in the place of this one: an edit, so for the
+        // sender alone. See `doc/replace-attachment.md`.
+        if has_event_id
+            && is_from_own_user
+            && permissions.can_send_message()
+            && matches!(
+                message.msgtype(),
+                MessageType::File(_)
+                    | MessageType::Image(_)
+                    | MessageType::Video(_)
+                    | MessageType::Audio(_)
+            )
+        {
+            action_group.add_action_entries([gio::ActionEntry::builder("replace-file")
+                .activate(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _, _| {
+                        let Some(event_id) = imp.event().and_then(|event| event.event_id()) else {
+                            return;
+                        };
+                        if imp
+                            .obj()
+                            .activate_action(
+                                "room-history.replace-file",
+                                Some(&event_id.as_str().to_variant()),
+                            )
+                            .is_err()
+                        {
+                            error!("Could not activate `room-history.replace-file` action");
+                        }
+                    }
+                ))
+                .build()]);
+        }
+
         match message.msgtype() {
             MessageType::Text(_) | MessageType::Emote(_) => {
                 // Copy text.

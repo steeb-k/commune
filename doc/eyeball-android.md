@@ -2388,6 +2388,13 @@ accounts are needed for most of it — one an admin of a room, one not.
 
 ### The preview page and uploads
 
+**Superseded on 25 December 2026:** the full-window page with one caption is
+gone. Picked files are asked about one at a time again, each with its own
+caption, with Send All for the rest; the checks for that are in
+`doc/eyeball-tests.md` under "The Android attachment dialog, one file at a
+time". The entries below about cards, an ✕ on each and a first-file caption
+no longer describe anything; the ones about uploads still do.
+
 * [ ] **Everything picked is on one page**: four pictures picked show as
       four cards, each with its name and size and an ✕ that removes it. A
       video shows its first frame under a play glyph. Removing the last one

@@ -1412,6 +1412,86 @@ mod imp {
             }
         }
 
+        /// Put the given attachment in the place of the file of the given
+        /// message, with the given caption as the message's whole text.
+        async fn replace_attachment(
+            &self,
+            event_id: OwnedEventId,
+            source: AttachmentSource,
+            mime: mime::Mime,
+            info: AttachmentInfo,
+            thumbnail: Option<Thumbnail>,
+            caption: Option<String>,
+        ) {
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
+            let caption = caption_content(caption.as_deref(), self.markdown_enabled.get());
+
+            let core = timeline.core();
+            let result = spawn_tokio!(async move {
+                core.replace_attachment_with(event_id, source, mime, info, thumbnail, caption)
+                    .await
+            })
+            .await
+            .expect("task was not aborted");
+
+            match result {
+                Ok(()) => {}
+                Err(TimelineError::UploadTooLarge { max_bytes }) => {
+                    toast!(
+                        self.obj(),
+                        gettext(
+                            // Translators: Do NOT translate the content between '{' and '}', this
+                            // is a variable name.
+                            "This file is too large, the homeserver takes up to {max}",
+                        ),
+                        max = glib::format_size(max_bytes).as_str(),
+                    );
+                }
+                Err(error) => {
+                    error!("Could not replace file: {error}");
+                    toast!(self.obj(), gettext("Could not replace the file"));
+                }
+            }
+        }
+
+        /// Ask for the file that takes the place of the one in the given
+        /// message of this account, preview it and replace.
+        pub(super) async fn replace_file(&self, event_id: OwnedEventId, caption: Option<String>) {
+            let Some(_send_guard) = self.send_guard.try_lock() else {
+                return;
+            };
+            if !self.can_compose_message() {
+                return;
+            }
+
+            let obj = self.obj();
+            let dialog = gtk::FileDialog::builder()
+                .title(gettext("Select the New File"))
+                .modal(true)
+                .accept_label(gettext("Select"))
+                .build();
+
+            match dialog
+                .open_future(obj.root().and_downcast_ref::<gtk::Window>())
+                .await
+            {
+                Ok(file) => {
+                    self.send_file_inner(file, 0, true, Some((event_id, caption)))
+                        .await;
+                }
+                Err(error) => {
+                    if error.matches(gtk::DialogError::Dismissed) {
+                        debug!("File dialog dismissed by user");
+                    } else {
+                        error!("Could not open file: {error:?}");
+                        toast!(obj, gettext("Could not open file"));
+                    }
+                }
+            }
+        }
+
         /// Send the given texture as an image.
         ///
         /// Shows a preview of the image first and asks the user to confirm the
@@ -1519,7 +1599,7 @@ mod imp {
 
             for (position, file) in files.into_iter().enumerate() {
                 let remaining = total - position - 1;
-                match self.send_file_inner(file, remaining, ask).await {
+                match self.send_file_inner(file, remaining, ask, None).await {
                     SendOutcome::Cancelled => break,
                     SendOutcome::SentAll => ask = false,
                     SendOutcome::Sent | SendOutcome::Failed => {}
@@ -1531,11 +1611,16 @@ mod imp {
         ///
         /// `remaining` is how many files wait behind this one; the preview
         /// offers to send them all with it.
+        ///
+        /// With `replace`, the file is not sent as a new message: it takes
+        /// the place of the file of that message, whose caption the
+        /// preview starts from. See `doc/replace-attachment.md`.
         async fn send_file_inner(
             &self,
             file: gio::File,
             remaining: usize,
             ask: bool,
+            replace: Option<(OwnedEventId, Option<String>)>,
         ) -> SendOutcome {
             let obj = self.obj();
 
@@ -1603,6 +1688,9 @@ mod imp {
                 let dialog = AttachmentDialog::new(&file_info.filename);
                 dialog.set_file(file.clone(), file_info.mime.type_().as_str().into());
                 dialog.set_remaining(remaining);
+                if let Some((_, old_caption)) = &replace {
+                    dialog.set_replacing(old_caption.as_deref());
+                }
 
                 match dialog.queue_response_future(&*obj).await {
                     AttachmentResponse::Cancel => return SendOutcome::Cancelled,
@@ -1637,8 +1725,13 @@ mod imp {
                 _ => (AttachmentInfo::File(BaseFileInfo { size }), None),
             };
 
-            self.send_attachment(source, file_info.mime, info, thumbnail, caption)
-                .await;
+            if let Some((event_id, _)) = replace {
+                self.replace_attachment(event_id, source, file_info.mime, info, thumbnail, caption)
+                    .await;
+            } else {
+                self.send_attachment(source, file_info.mime, info, thumbnail, caption)
+                    .await;
+            }
 
             if send_all {
                 SendOutcome::SentAll
@@ -1888,6 +1981,12 @@ impl MessageToolbar {
     ///
     /// Shows a preview of the file first, if possible, and asks the user to
     /// confirm the action.
+    /// Ask for the file that takes the place of the one in the given
+    /// message, which has the given caption.
+    pub(crate) async fn replace_file(&self, event_id: OwnedEventId, caption: Option<String>) {
+        self.imp().replace_file(event_id, caption).await;
+    }
+
     pub(crate) async fn send_file(&self, file: gio::File) {
         self.imp().send_file(file).await;
     }

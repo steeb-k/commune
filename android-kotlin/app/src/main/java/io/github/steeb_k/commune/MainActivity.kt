@@ -78,6 +78,14 @@ class MainActivity : ComponentActivity() {
     // device without one the contract falls back to the document picker
     // by itself. What comes back goes onto the same attachment dialog as a
     // picked file.
+    // One file, to take the place of the file of a message already sent.
+    // A picker of its own because it has to report a cancel too: the
+    // state remembers which message was meant until this answers.
+    private val replacementPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            state.replacementPicked(uri)
+        }
+
     private val visualMediaPicker =
         registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
             if (uris.isNotEmpty()) state.queueAttachmentsFromUris(uris)
@@ -330,6 +338,7 @@ class MainActivity : ComponentActivity() {
         // onCreate, which Android runs after this.
         if (::state.isInitialized) {
             state.pickAttachment = null
+            state.pickReplacement = null
             state.takePhoto = null
             state.pickVisualMedia = null
             state.recordVideo = null
@@ -352,6 +361,7 @@ class MainActivity : ComponentActivity() {
         // activity to run on.
         state = (application as CommuneApplication).state
         state.pickAttachment = { attachmentPicker.launch(arrayOf("*/*")) }
+        state.pickReplacement = { replacementPicker.launch(arrayOf("*/*")) }
         state.takePhoto = { takePhoto() }
         state.pickVisualMedia = {
             visualMediaPicker.launch(

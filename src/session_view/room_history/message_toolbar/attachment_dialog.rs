@@ -1,4 +1,5 @@
 use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
 
 use crate::{
@@ -38,6 +39,8 @@ mod imp {
         media: TemplateChild<MediaContentViewer>,
         #[template_child]
         caption_entry: TemplateChild<gtk::Entry>,
+        #[template_child]
+        replace_note: TemplateChild<gtk::Label>,
         /// The answer, once given: whether everything waiting is to be
         /// sent too.
         notifier: OnceCell<OneshotNotifier<Option<bool>>>,
@@ -127,6 +130,16 @@ mod imp {
             self.caption_entry.set_visible(true);
             self.media.view_file(file.into(), Some(content_type)).await;
             self.set_loading(false);
+        }
+
+        /// Make this the dialog that replaces the file of a message: the
+        /// caption the message has is there to keep or to change, the
+        /// button says what it does, and a line says what becomes of the
+        /// old file.
+        pub(super) fn set_replacing(&self, caption: Option<&str>) {
+            self.caption_entry.set_text(caption.unwrap_or_default());
+            self.send_button.set_label(&gettext("_Replace"));
+            self.replace_note.set_visible(true);
         }
 
         /// The caption that was written, if any.
@@ -233,6 +246,12 @@ impl AttachmentDialog {
                 imp.set_file(file, content_type).await;
             }
         ));
+    }
+
+    /// Make this the dialog that replaces the file of a message, which
+    /// has the given caption.
+    pub(super) fn set_replacing(&self, caption: Option<&str>) {
+        self.imp().set_replacing(caption);
     }
 
     /// The caption that was written for the attachment, if any.

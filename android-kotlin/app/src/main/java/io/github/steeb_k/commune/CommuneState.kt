@@ -147,6 +147,10 @@ class CommuneState(context: Context) {
     /// Set by the activity: opens the system file picker for an attachment.
     var pickAttachment: (() -> Unit)? = null
 
+    /// Set by the activity: opens a picker for one file and answers
+    /// through `replacementPicked`, with null when nothing was picked.
+    var pickReplacement: (() -> Unit)? = null
+
     /// Set by the activity: hands the system camera app a file to fill,
     /// and queues the shot through `queueAttachmentsFromUris` like a pick.
     var takePhoto: (() -> Unit)? = null
@@ -6651,6 +6655,35 @@ class CommuneState(context: Context) {
     /// each would let the smaller file overtake.
     private val attachmentSends = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    /// The message whose file the next picked file takes the place of,
+    /// with the caption it has now: `doc/replace-attachment.md`. Set from
+    /// the action sheet, and cleared when the picker is cancelled, when
+    /// the dialog is, and when the replacement is sent.
+    class ReplaceTarget(val roomId: String, val eventId: String, val caption: String?)
+
+    var replaceTarget by mutableStateOf<ReplaceTarget?>(null)
+        private set
+
+    /// Ask for the file that takes the place of the one in the given
+    /// message of this account.
+    fun startReplaceFile(event: FfiTimelineItem.Event) {
+        val roomId = openRoom?.roomId ?: return
+        val eventId = event.eventId ?: return
+        val pick = pickReplacement ?: return
+        val caption = (event.kind as? FfiEventKind.Media)?.caption
+        replaceTarget = ReplaceTarget(roomId, eventId, caption)
+        pick()
+    }
+
+    /// The answer of the picker `startReplaceFile` opened.
+    fun replacementPicked(uri: android.net.Uri?) {
+        if (uri == null || replaceTarget == null) {
+            replaceTarget = null
+            return
+        }
+        queueAttachmentsFromUris(listOf(uri))
+    }
+
     /// Send the file the dialog is showing, with the caption typed under
     /// it, and move on to the next. With `all`, everything behind it goes
     /// too without being asked about — those have no caption, as on the
@@ -6660,6 +6693,36 @@ class CommuneState(context: Context) {
         val threadRoot = openThreadRoot
         val queue = pendingAttachments
         if (queue.isEmpty()) return
+        val replacing = replaceTarget
+        if (replacing != null) {
+            // One file, in the place of another: nothing behind it.
+            val pending = queue.first()
+            pendingAttachments = emptyList()
+            replaceTarget = null
+            val words = caption.trim().takeIf { it.isNotEmpty() }
+            attachmentSends.execute {
+                try {
+                    val info =
+                        MediaMeasure.measure(appContext, pending.path, pending.mime, pending.size)
+                    runBlocking {
+                        app.replaceAttachment(
+                            replacing.roomId,
+                            replacing.eventId,
+                            pending.path,
+                            pending.mime,
+                            info,
+                            words,
+                        )
+                    }
+                } catch (e: Exception) {
+                    toast(coreMessage(e, "Could not replace the file"))
+                } finally {
+                    java.io.File(pending.path).delete()
+                    queue.drop(1).forEach { java.io.File(it.path).delete() }
+                }
+            }
+            return
+        }
         val batch = if (all) queue else queue.take(1)
         pendingAttachments = queue.drop(batch.size)
         val words = caption.trim().takeIf { it.isNotEmpty() }
@@ -6710,6 +6773,7 @@ class CommuneState(context: Context) {
     fun cancelPendingAttachments() {
         val dropped = pendingAttachments
         pendingAttachments = emptyList()
+        replaceTarget = null
         thread { dropped.forEach { java.io.File(it.path).delete() } }
     }
 

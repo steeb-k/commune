@@ -11038,6 +11038,39 @@ impl CoreApp {
             .expect("task was not aborted")
     }
 
+    /// Replace the file of a message this account sent with another one:
+    /// an edit that carries a new attachment. The caption is the whole
+    /// new text, so one that is to stay is handed back in. The old file
+    /// stays on the homeserver and in the message's edit history.
+    pub async fn replace_attachment(
+        &self,
+        room_id: String,
+        event_id: String,
+        file_path: String,
+        mime_type: String,
+        info: Option<FfiMediaInfo>,
+        caption: Option<String>,
+    ) -> Result<(), CoreError> {
+        let room = self.room(&room_id)?;
+        let session = self.session()?;
+        let event_id = parse_event_id(&event_id)?;
+        let mime = mime_type
+            .parse::<mime::Mime>()
+            .unwrap_or(mime::APPLICATION_OCTET_STREAM);
+        let measure = info.map(FfiMediaInfo::into_measure).unwrap_or_default();
+
+        RUNTIME
+            .spawn(async move {
+                session.client().send_queue().enable_upload_progress(true);
+                room.live_timeline()
+                    .replace_attachment(event_id, file_path.into(), mime, measure, caption)
+                    .await
+                    .map_err(|error| timeline_failure(error, "Could not replace the file"))
+            })
+            .await
+            .expect("task was not aborted")
+    }
+
     /// Send a recorded voice message with the waveform the embedder
     /// measured while recording: samples between 0 and 1, as the
     /// application's `load_audio_info` produces them.

@@ -17,6 +17,12 @@ menu event-actions-menu {
     }
 
     item {
+      label: _("Replace File…");
+      action: "event.replace-file";
+      hidden-when: "action-missing";
+    }
+
+    item {
       // Translators: In this string, 'Forward' is a verb, this is to re-send
       // the same message in another room, like forwarding an e-mail.
       label: _("_Forward");

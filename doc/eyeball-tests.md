@@ -2146,3 +2146,23 @@ describe anything.
       offered in the next room.
 * [ ] **A file that cannot be sent** toasts "Could not send" with its name
       and the dialog still moves on to the next.
+
+## Replacing an attachment — `doc/replace-attachment.md` — 25 December 2026
+
+Item 6 of `doc/sdk-0.21-plan.md`. Seen in the hidden desktop (a picture for
+a picture, caption changed) and on the emulator (a picture for a zip file,
+caption kept), in a room that is not encrypted. Not seen: an encrypted room,
+a video, a large file, what another client draws, our own homeserver.
+
+* [ ] Desktop: **Replace File…** is in the menu of a file or picture you
+      sent, and not in anybody else's.
+* [ ] The dialog shows the new file, the caption the message had, and the
+      line about the old file; **Replace** swaps it in place.
+* [ ] In an encrypted room the new picture opens, here and on the phone.
+* [ ] Clearing the caption in the dialog leaves the message without one.
+* [ ] Android: **Replace File** in the long-press sheet, the picker, then
+      the same dialog.
+* [ ] Android: backing out of the picker and then attaching a file the
+      ordinary way sends a new message, not a replacement.
+* [ ] Element shows the new file after the replacement, not the old one.
+* [ ] Edit History on a replaced message lists the captions.
