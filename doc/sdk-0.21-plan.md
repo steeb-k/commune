@@ -39,7 +39,7 @@ the proposals' own pages on 24 December 2026:
 | 6 | [Replace an attachment](#6-replace-an-attachment) | Spec | Both | **Done** 25 December 2026, `7e15ca2a`; `doc/replace-attachment.md` |
 | 7 | [Storage breakdown](#7-storage-breakdown) | Spec | Both | **Done** 25 December 2026, `b29c761f`; `doc/storage.md` |
 | 8 | [Sign in with a QR code](#8-sign-in-with-a-qr-code) | **PROPOSAL** | Both | Large; **not possible on our homeserver** |
-| 9 | [Scheduled messages](#9-scheduled-messages) | Accepted | Both | Medium |
+| 9 | [Scheduled messages](#9-scheduled-messages) | Accepted | Both | **Done** 25 December 2026, `77f46b66`; `doc/scheduled-messages.md` |
 | 10 | [Message retention](#10-message-retention) | **PROPOSAL** | Both | Medium |
 | 11 | [User status](#11-user-status) | **PROPOSAL** | Both | Large: it needs sliding sync first |
 
