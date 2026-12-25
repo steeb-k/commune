@@ -73,6 +73,31 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc11" type="development" date="2026-12-25">
+      <description>
+        <p>
+          The eleventh release candidate is a small one: it corrects the GIF picker and brings
+          the libraries Commune is built from up to date.
+        </p>
+        <ul>
+          <li>
+            On Android, GIFs move again in the picker.
+          </li>
+          <li>
+            On the desktop, the GIFs tab is there from the start. It can be turned off in the
+            settings, and nothing is sent until you search.
+          </li>
+          <li>
+            Many of the libraries underneath were updated, including the one that chooses the
+            language on Windows and macOS.
+          </li>
+          <li>
+            On Windows, macOS and Android, the tenth candidate offers this one as an update. The
+            ninth and older do not: install it from the release page once, over the old one.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc10" type="development" date="2026-12-24">
       <description>
         <p>
