@@ -447,6 +447,14 @@ impl Call {
         self.imp().call_id.borrow().clone()
     }
 
+    /// Whether the offer that is ringing asks for video.
+    pub(crate) fn offers_video(&self) -> bool {
+        self.imp()
+            .core()
+            .and_then(|core| core.pending_offer())
+            .is_some_and(|offer| super::sdp_has_video(&offer.sdp))
+    }
+
     /// Answer the call.
     pub(crate) fn accept(&self, servers: &IceServers) {
         let imp = self.imp();

@@ -591,13 +591,23 @@ mod imp {
                 return;
             };
 
-            if !call.add_video() {
-                // The reason is in the log; what the person needs is to know
-                // that the button did nothing, since the call carries on
-                // either way.
-                self.toast_overlay
-                    .add_toast(adw::Toast::new(&gettext("Could not turn on the camera")));
-            }
+            crate::spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    // In a sandbox the camera is asked for first, with the
+                    // portal's dialog.
+                    Calls::prepare_camera().await;
+
+                    if !call.add_video() {
+                        // The reason is in the log; what the person needs is
+                        // to know that the button did nothing, since the call
+                        // carries on either way.
+                        imp.toast_overlay
+                            .add_toast(adw::Toast::new(&gettext("Could not turn on the camera")));
+                    }
+                }
+            ));
         }
 
         #[template_callback]

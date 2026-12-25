@@ -24,6 +24,7 @@ use tokio::{sync::broadcast::error::RecvError, task::AbortHandle};
 use tracing::{debug, warn};
 
 mod call;
+mod camera;
 mod pipeline;
 mod ringtone;
 mod state;
@@ -213,6 +214,9 @@ impl Calls {
                 self,
                 async move {
                     let servers = obj.turn_servers().await;
+                    if call.offers_video() {
+                        camera::prepare().await;
+                    }
                     call.accept(&servers);
                 }
             ));
@@ -233,6 +237,9 @@ impl Calls {
         }
 
         let servers = self.turn_servers().await;
+        if with_video {
+            camera::prepare().await;
+        }
         let call = Call::place(room, with_video, &servers);
         self.set_active_call(Some(call.clone()));
 
@@ -246,7 +253,16 @@ impl Calls {
         };
 
         let servers = self.turn_servers().await;
+        if call.offers_video() {
+            camera::prepare().await;
+        }
         call.accept(&servers);
+    }
+
+    /// Get ready to add the camera to a call: in a sandbox the camera has to
+    /// be asked for, and the asking cannot happen while a pipeline is built.
+    pub(crate) async fn prepare_camera() {
+        camera::prepare().await;
     }
 
     /// The ICE servers to use, asking the homeserver if what we have is stale.

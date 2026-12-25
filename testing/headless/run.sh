@@ -20,5 +20,5 @@ exec bwrap --dev-bind / / \
     ATSPI_DBUS_IMPLEMENTATION=dbus-daemon XDG_RUNTIME_DIR="$S/run" XDG_CONFIG_HOME="$S/home/.config" XDG_DATA_HOME="$S/home/.local/share" \
     XDG_CACHE_HOME="$S/home/.cache" XDG_DOWNLOAD_DIR="$S/home/Downloads" \
     GSETTINGS_SCHEMA_DIR="$S/schemas" GSETTINGS_BACKEND=keyfile \
-    WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+    COMMUNE_CALL_TEST_MEDIA=1 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
   dbus-run-session -- env REPO="$REPO" COMMUNE_HEADLESS="$S" bash "$REPO/testing/headless/inner.sh"

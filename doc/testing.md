@@ -276,6 +276,10 @@ virtual pointer and screenshots. It is how the desktop half of
 of the person at the machine. Its `README.md` has the commands and the five
 things that had to be found out the hard way.
 
+It has no microphone, speaker or camera, so `run.sh` sets
+`COMMUNE_CALL_TEST_MEDIA` and a call there carries a tone and a bouncing ball
+(`doc/calls.md`, "Made-up media for the hidden desktop").
+
 ## The streamed media fetch, against the server
 
 `commune-core/src/matrix/media.rs` has one test that is ignored unless asked

@@ -1070,12 +1070,21 @@ Every event in the module is answered, and most of what was written on
 
 And the older list of things nothing here has been able to exercise:
 
-1. **`autoaudiosrc` and `autovideosrc` under a portal.** On a sandboxed
-   desktop the camera wants `pipewiresrc` through the portal, and
-   `autovideosrc` may pick a `v4l2src` that cannot open the device. On the
-   machine this was built on — an IPU6 camera on Arch — `autovideosrc` opened
-   it and the frames were fine, so this is not a given failure, only an
-   untested one.
+1. **The camera in a Flatpak.** It was a given failure after all: the user
+   reported on 25 December 2026 that the Flatpak sends colored bars. The
+   sandbox has no camera device (`--device=dri` and nothing more), so
+   `autovideosrc` opened nothing and fell back on its test pattern, which
+   went out as the camera. `src/session/calls/camera.rs` now asks the camera
+   portal first when `/.flatpak-info` exists — `prepare()`, awaited before a
+   call that carries video is placed or answered and before the camera is
+   added to one — and makes the source from the first camera on the
+   `PipeWire` connection the portal hands over (`pipewiredeviceprovider`
+   with its `fd`), the way the QR scanner's library does. No camera given
+   means a receive-only video section, never the bars. Outside a sandbox
+   nothing changed. **Written without being run:** nothing here can reach a
+   portal, so the first time this code meets one is on the user's machine.
+   The microphone was never the problem — the Flatpak has the PulseAudio
+   socket.
 2. **A second answering device.** `select_answer` and `AnsweredElsewhere` are
    written and have never had two devices to exercise them.
 3. **macOS.** Everything above was measured on Linux. `doc/macos.md` records
@@ -1095,3 +1104,16 @@ Absent on purpose:
   as the session does. A client that was not running when a call happened
   cannot know how it ended, and the row says only what the invite said rather
   than guessing.
+
+## Made-up media for the hidden desktop
+
+`testing/headless` has no microphone, speaker or camera, and a call there
+used to end in its first second with "Could not open device". With
+`COMMUNE_CALL_TEST_MEDIA` set — `testing/headless/run.sh` sets it — the call
+sends a ticking tone and a bouncing ball and throws away what it hears
+(`camera.rs`: `microphone()`, `speaker()`, `source()`). It says so in the log
+at every call. With it, on 25 December 2026, the hidden desktop called the
+emulator: rang, answered, connected, the camera added in the middle of the
+call arrived at thirty frames a second, hung up. That is the first time the
+pipeline was run against a second client since it was moved onto the core's
+signalling.

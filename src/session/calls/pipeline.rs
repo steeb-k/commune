@@ -342,9 +342,7 @@ impl CallPipeline {
         // receive-only section, which is right while the sections are still
         // being chosen and wrong here: the other end was never asked for
         // video, so a section to receive it in carries nothing.
-        gst::ElementFactory::make("autovideosrc")
-            .build()
-            .map_err(|_| PipelineError::Other("there is no camera to add"))?;
+        super::camera::source().ok_or(PipelineError::Other("there is no camera to add"))?;
 
         // Names, because what has to be told apart is what was here before
         // from what the camera brought with it.
@@ -455,7 +453,7 @@ impl CallPipeline {
 
     /// Add the microphone to the pipeline, encoded and packetised for the wire.
     fn add_audio_source(&mut self) -> Result<(), PipelineError> {
-        let source = gst::ElementFactory::make("autoaudiosrc").build()?;
+        let source = super::camera::microphone()?;
         let queue = leaky_queue()?;
         let convert = gst::ElementFactory::make("audioconvert").build()?;
         let resample = gst::ElementFactory::make("audioresample").build()?;
@@ -519,7 +517,7 @@ impl CallPipeline {
     /// answer would not line up with the offer, so it becomes a receive-only
     /// transceiver and the call carries the other party's video and not ours.
     fn add_video_source(&mut self) -> Result<(), PipelineError> {
-        let Ok(source) = gst::ElementFactory::make("autovideosrc").build() else {
+        let Some(source) = super::camera::source() else {
             warn!("No camera available; the video section will be receive-only");
             self.add_recvonly_video();
             return Ok(());
@@ -1231,7 +1229,7 @@ fn attach_decoded_pad(
         let queue = gst::ElementFactory::make("queue").build()?;
         let convert = gst::ElementFactory::make("audioconvert").build()?;
         let resample = gst::ElementFactory::make("audioresample").build()?;
-        let sink = gst::ElementFactory::make("autoaudiosink").build()?;
+        let sink = super::camera::speaker()?;
 
         let elements = [&queue, &convert, &resample, &sink];
         pipeline.add_many(elements)?;

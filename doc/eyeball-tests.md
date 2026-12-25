@@ -2250,3 +2250,25 @@ account; an SVG from the wild.
       rest still go in order.
 * [ ] Android: an SVG somebody sends shows as a picture, sharp, and opens
       in the viewer.
+
+## Verification and the camera — 25 December 2026
+
+`doc/verification.md` and item 1 of the last list in `doc/calls.md`. Seen in
+the hidden desktop against the emulator: both directions of a session
+verification with emoji, and the sidebar empty afterwards. Not seen: the QR
+code scanned, and anything at all of the camera in a Flatpak.
+
+* [ ] Phone, new session ▸ Verify with Another Session; desktop accepts;
+      phone ▸ **Scan QR** scans the desktop's code and then says to confirm
+      on the other session; confirming there finishes both.
+* [ ] The same with **Compare Emoji** pressed on the phone.
+* [ ] A new desktop session ▸ Verify With Another Session; the phone accepts
+      and offers Compare Emoji and Scan QR, and does neither by itself.
+* [ ] After any of them, no **Login Request** is left in the desktop's
+      sidebar.
+* [ ] Flatpak: a video call asks for the camera once, and the other end
+      sees the camera and not colored bars. The self-view shows it too.
+* [ ] Flatpak: turning the camera on in the middle of a voice call does the
+      same.
+* [ ] Flatpak: refusing the camera gives a call with no picture from this
+      end, and no bars.
