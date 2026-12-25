@@ -73,6 +73,50 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc12" type="development" date="2026-12-25">
+      <description>
+        <p>
+          The twelfth release candidate is a large one: it brings what the newer Matrix
+          library made possible, on the desktop and on Android alike.
+        </p>
+        <ul>
+          <li>
+            Search in an encrypted room finds messages this device never loaded. Commune
+            fetches the older messages in the background: three months by default, and as far
+            back as you choose in the settings.
+          </li>
+          <li>
+            Send Later: write a message now and have your homeserver send it at a time you
+            pick, up to thirty days ahead. It is offered where the homeserver supports it.
+          </li>
+          <li>
+            Edit History shows the earlier versions of an edited message.
+          </li>
+          <li>
+            Replace File puts another file in the place of one you sent.
+          </li>
+          <li>
+            Block All Invitations, in the safety settings, refuses every invitation.
+          </li>
+          <li>
+            Storage, in the settings, shows what the account takes on the device and clears
+            the cached media.
+          </li>
+          <li>
+            A removed message keeps its place and shows the reason, if one was given. On
+            Android, a message that cannot be decrypted says why.
+          </li>
+          <li>
+            On Android, several files are asked about one at a time again, each with its own
+            caption, and with Skip and Send All. SVG pictures are drawn.
+          </li>
+          <li>
+            The first start after this update can take longer than usual, once, while the
+            databases are converted so that they give space back when something is deleted.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc11" type="development" date="2026-12-25">
       <description>
         <p>
