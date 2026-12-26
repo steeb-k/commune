@@ -485,6 +485,36 @@ than rebuild — and the Flatpak repository for seven, so a release assembled
 from a run more than a week old publishes everything but the hand-off to
 apps.kznjk.com, with a warning saying so.
 
+**A run that only ran out of runners runs again on its own.** GitHub cancels
+a job that has waited fifteen minutes for a hosted runner, with the annotation
+"The job was not acquired by Runner of type hosted even after multiple
+attempts", and for the Apple Silicon Mac runners (`macos-15`) that is common.
+Each release asks for one twice, for the arm64 half and for the universal
+bundle. 1.rc10 and 1.rc11 stopped at the first and 1.rc13 at the second, and
+each sat unpublished until somebody pressed "Re-run failed jobs".
+
+`retry.yml` runs when `release.yml`, `nightly.yml` or `assemble.yml` finishes
+as failed or cancelled, and calls `build-aux/ci/retry-run.sh`. The script
+reruns the failed jobs only when **every** job of that attempt that neither
+succeeded nor was skipped carries that annotation. A job that failed for a
+reason of its own means somebody has to look, so the run is left as it is;
+so is a run a person cancelled, and a nightly cancelled by a newer one, since
+their jobs carry no such annotation. It waits five minutes first, and stops
+after three attempts in all, so a day with no Macs ends in a failed run and
+not in a loop.
+
+Two limits. `workflow_run` fires when the whole run finishes, so an arm64
+half that got no runner is retried only once the Intel half is done, about an
+hour later. And `watch-run.sh` reports the first attempt's failure and exits:
+read its output for "was not acquired" before taking it as the answer, and
+watch the run again.
+
+The decision can be tried against any past run without rerunning anything:
+
+```sh
+bash build-aux/ci/retry-run.sh --dry-run 51864142547 1
+```
+
 **Every build embeds the KLIPY key**, from the `KLIPY_API_KEY` secret: a Meson
 option on the desktop platforms, a `local.properties` line on Android, and an
 injected `config-opts` entry for Flatpak. The tracked manifest stays clean, so
@@ -682,6 +712,14 @@ nobody was looking. Two causes, found on 17 December:
   file: xvfb-run" — the runtime image, a rolling tag, dropped it. `build.yml`
   now installs it when it is missing, and both Flatpak jobs of the 1.rc7
   release passed with it.
+
+**`retry.yml` has never run.** Added on 25 December 2026. The script's
+decision was tried with `--dry-run` against seven past runs and was right on
+each: rerun for 1.rc10, 1.rc11 and 1.rc13, leave alone for 1.rc9's Flatpak
+failure, 1.rc5's merge failure and a run cancelled by hand, nothing to do for
+1.rc12. What nobody has seen is the workflow being triggered, the token it is
+given being allowed to read the annotations and rerun the jobs, and the rerun
+then publishing.
 
 Kept honest rather than hopeful. Ticked off as each one actually runs.
 
