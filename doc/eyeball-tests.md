@@ -2272,3 +2272,28 @@ code scanned, and anything at all of the camera in a Flatpak.
       same.
 * [ ] Flatpak: refusing the camera gives a call with no picture from this
       end, and no bars.
+
+## Hiding removed messages — `doc/removed-messages.md` — 28 December 2026
+
+Seen in the hidden desktop against the local homeserver, in one room that is
+not encrypted: the switch turned off took the three placeholders away at once
+and grouped the messages around them under one name; a message removed while
+the room was open left nothing; the switch turned on brought all four back
+with their reasons. Not seen: the row itself on the settings page, a thread,
+the pinned list, an encrypted room, a restart, and a real account.
+
+* [ ] Account Settings ▸ General ▸ Messages has **Removed Messages** under
+      Link Previews, turned on, and its three lines of explanation fit.
+* [ ] Turned off, the removed messages of the room behind the dialog are
+      gone when the dialog closes, and the messages around them close up
+      under one name with no gap.
+* [ ] It is still off after a restart, and the rooms open without the
+      placeholders.
+* [ ] A message somebody removes while you are looking at it disappears
+      and leaves nothing.
+* [ ] Turned on again, every placeholder is back where it was.
+* [ ] With two accounts, turning it off for one leaves the other's rooms
+      as they were.
+* [ ] Android: Account Settings ▸ Privacy ▸ **Show Removed Messages** does
+      the same, to the room it was opened from and to a thread. Seen on the
+      emulator for a room; the rest is in `doc/eyeball-android.md`.

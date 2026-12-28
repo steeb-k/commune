@@ -80,6 +80,8 @@ stood with no name over them.
 * **Android** has it as `FfiEventKind::Redacted { reason }` and prints
   "Message removed: spam".
 * The thread list and the notifications keep the sentence without a reason.
+* Since 28 December 2026 the account can turn the placeholders off again:
+  `doc/removed-messages.md`.
 
 ## Rebase guide
 

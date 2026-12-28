@@ -1480,6 +1480,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_share_presence(
     ): Int
+    external fun uniffi_commune_core_checksum_method_coreapp_set_show_removed_messages(
+    ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_thread_listener(
     ): Int
     external fun uniffi_commune_core_checksum_method_coreapp_set_timeline_listener(
@@ -2058,6 +2060,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_share_presence(`ptr`: Long,`share`: Byte,
     ): Long
+    external fun uniffi_commune_core_fn_method_coreapp_set_show_removed_messages(`ptr`: Long,`show`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_thread_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`rootEventId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_commune_core_fn_method_coreapp_set_timeline_listener(`ptr`: Long,`roomId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -3053,6 +3057,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_share_presence() and 0xFFFF) != 38577) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_commune_core_checksum_method_coreapp_set_show_removed_messages() and 0xFFFF) != 63346) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_commune_core_checksum_method_coreapp_set_thread_listener() and 0xFFFF) != 17351) {
@@ -6492,6 +6499,12 @@ public interface CoreAppInterface {
      * tell the homeserver so.
      */
     suspend fun `setSharePresence`(`share`: kotlin.Boolean)
+    
+    /**
+     * Set whether a removed message leaves a row in the timeline. The
+     * timelines that are open follow at once.
+     */
+    fun `setShowRemovedMessages`(`show`: kotlin.Boolean)
     
     /**
      * Give the thread rooted at the given event to the given listener,
@@ -12513,6 +12526,23 @@ open class CoreApp: Disposable, AutoCloseable, CoreAppInterface
         CoreException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * Set whether a removed message leaves a row in the timeline. The
+     * timelines that are open follow at once.
+     */override fun `setShowRemovedMessages`(`show`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_commune_core_fn_method_coreapp_set_show_removed_messages(
+        it,
+        
+        FfiConverterBoolean.lower(`show`),_status)
+}
+    }
+    
+    
 
     
     /**
@@ -19615,6 +19645,11 @@ data class FfiSessionSettings (
     var `urlPreviewsEnabled`: kotlin.Boolean
     , 
     /**
+     * Whether a removed message leaves a row in the timeline.
+     */
+    var `showRemovedMessages`: kotlin.Boolean
+    , 
+    /**
      * Whether our own presence is shared with the homeserver.
      */
     var `sharePresence`: kotlin.Boolean
@@ -19639,6 +19674,7 @@ public object FfiConverterTypeFfiSessionSettings: FfiConverterRustBuffer<FfiSess
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -19647,6 +19683,7 @@ public object FfiConverterTypeFfiSessionSettings: FfiConverterRustBuffer<FfiSess
             FfiConverterBoolean.allocationSize(value.`publicReadReceiptsEnabled`) +
             FfiConverterBoolean.allocationSize(value.`typingEnabled`) +
             FfiConverterBoolean.allocationSize(value.`urlPreviewsEnabled`) +
+            FfiConverterBoolean.allocationSize(value.`showRemovedMessages`) +
             FfiConverterBoolean.allocationSize(value.`sharePresence`)
     )
 
@@ -19655,6 +19692,7 @@ public object FfiConverterTypeFfiSessionSettings: FfiConverterRustBuffer<FfiSess
             FfiConverterBoolean.write(value.`publicReadReceiptsEnabled`, buf)
             FfiConverterBoolean.write(value.`typingEnabled`, buf)
             FfiConverterBoolean.write(value.`urlPreviewsEnabled`, buf)
+            FfiConverterBoolean.write(value.`showRemovedMessages`, buf)
             FfiConverterBoolean.write(value.`sharePresence`, buf)
     }
 }

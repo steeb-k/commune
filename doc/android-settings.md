@@ -32,7 +32,7 @@ is on**:
 | `SharedPreferences` `"search_fill"` (`SearchIndexFill.kt`) | Settings | Search ▸ Make Older Messages Searchable, Also on Mobile Data. The core keeps the first with the session as well, and is told this value at every start |
 | Nothing: measured from the device when asked | Settings | Storage ▸ Used on This Device, Cached Media (`doc/storage.md`) |
 | The core's update settings | Settings | About ▸ Version, Check for Updates Automatically, Update Channel, Updates |
-| The session's local settings (the core, per session) | Account Settings | Notifications ▸ Enable Notifications for This Account; Privacy ▸ Send Read Receipts, Send Typing Notifications, Show Link Previews |
+| The session's local settings (the core, per session) | Account Settings | Notifications ▸ Enable Notifications for This Account; Privacy ▸ Send Read Receipts, Send Typing Notifications, Show Link Previews, Show Removed Messages (`doc/removed-messages.md`) |
 | The homeserver (account data, profile, devices) | Account Settings | everything else |
 
 _Settings_ is `ui/AppSettingsScreen.kt`, opened by `CommuneState.openAppSettings()`
@@ -45,7 +45,7 @@ scrolling column — the bar used to be the first row of the scroll), and
 
 Account Settings, in order: **Profile** (Display Name, Avatar, Stickers and
 Emoji — the image packs, which were a section of one row called Stickers);
-**Notifications** (the per-account switch, keywords); **Privacy** (the four
+**Notifications** (the per-account switch, keywords); **Privacy** (the five
 switches and Ignored Users; the section was called Safety); **Sessions**
 (Manage Sessions, Log Out); **Encryption** (This Session, Account Recovery,
 Message Keys, Reset Crypto Identity); **Account** (Change Password, Email

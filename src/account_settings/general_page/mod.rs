@@ -79,6 +79,8 @@ mod imp {
         #[template_child]
         url_previews_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        removed_messages_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
         save_folder_row: TemplateChild<adw::ActionRow>,
         #[template_child]
         save_folder_reset_button: TemplateChild<gtk::Button>,
@@ -143,6 +145,9 @@ mod imp {
         avatar_uri_handler: RefCell<Option<glib::SignalHandlerId>>,
         display_name_handler: RefCell<Option<glib::SignalHandlerId>>,
         user_sessions_count_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The binding of the "Removed Messages" row to the session's
+        /// settings.
+        removed_messages_binding: RefCell<Option<glib::Binding>>,
     }
 
     #[glib::object_subclass]
@@ -618,12 +623,31 @@ mod imp {
                 }
             }
 
+            if let Some(binding) = self.removed_messages_binding.take() {
+                binding.unbind();
+            }
+
             self.session.set(session.as_ref());
             self.obj().notify_session();
 
             let Some(session) = session else {
                 return;
             };
+
+            // The account's own setting, unlike the rows beside it: it is
+            // kept with the session and not with the application.
+            let removed_messages_binding = session
+                .settings()
+                .bind_property(
+                    "show-removed-messages",
+                    &*self.removed_messages_row,
+                    "active",
+                )
+                .bidirectional()
+                .sync_create()
+                .build();
+            self.removed_messages_binding
+                .replace(Some(removed_messages_binding));
 
             self.user_id.set_subtitle(session.user_id().as_str());
 

@@ -68,6 +68,10 @@ pub trait TimelineItemContentExt {
 
     /// Whether this content is edited.
     fn is_edited(&self) -> bool;
+
+    /// Whether this is the placeholder a removed message leaves: the row
+    /// that the "show removed messages" setting takes away.
+    fn is_removed_message(&self) -> bool;
 }
 
 impl TimelineItemContentExt for TimelineItemContent {
@@ -122,6 +126,13 @@ impl TimelineItemContentExt for TimelineItemContent {
             }
             _ => false,
         }
+    }
+
+    fn is_removed_message(&self) -> bool {
+        matches!(
+            self,
+            TimelineItemContent::MsgLike(msg_like) if matches!(msg_like.kind, MsgLikeKind::Redacted)
+        )
     }
 
     fn can_show_header(&self) -> bool {

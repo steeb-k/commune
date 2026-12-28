@@ -825,6 +825,12 @@ impl Event {
         )
     }
 
+    /// Whether this is the placeholder a removed message leaves, which the
+    /// "Removed Messages" setting takes out of the timeline.
+    pub(crate) fn is_removed_message(&self) -> bool {
+        self.item().content().is_removed_message()
+    }
+
     /// Whether this event's content failed to deserialize.
     pub(crate) fn failed_to_parse(&self) -> bool {
         matches!(

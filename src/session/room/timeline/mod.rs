@@ -32,6 +32,7 @@ use super::{ReceiptPosition, Room};
 use crate::{
     core_bridge::ObjectWatcher,
     prelude::*,
+    session::SessionSettings,
     spawn, spawn_tokio,
     utils::{LoadingState, SingleItemListModel},
 };
@@ -96,6 +97,12 @@ mod imp {
         /// Whether this timeline holds an event twice and hides the older
         /// copy; see `check_duplicates()`.
         has_duplicates: Cell<bool>,
+        /// Whether the placeholder of a removed message is drawn: the
+        /// account's "Removed Messages" setting, as this timeline last
+        /// heard it.
+        show_removed_messages: Cell<bool>,
+        /// The watch on that setting.
+        show_removed_messages_handler: RefCell<Option<(SessionSettings, glib::SignalHandlerId)>>,
         /// The loading state of the timeline.
         #[property(get, builder(LoadingState::default()))]
         state: Cell<LoadingState>,
@@ -192,10 +199,14 @@ mod imp {
                     //
                     // A vote in a stable poll, its end and its edits are
                     // parts of the poll rather than messages.
+                    //
+                    // A removed message leaves a row unless the account
+                    // has said that it should not (`doc/removed-messages.md`).
                     obj.downcast_ref::<Event>().is_none_or(|event| {
                         (!event.failed_to_parse() || event.is_unparsed_policy_server_change())
                             && !event.is_stable_poll_part()
                             && !imp.is_superseded(event)
+                            && !imp.hides_removed_message(event)
                     })
                 }
             ));
@@ -203,6 +214,9 @@ mod imp {
         }
 
         fn dispose(&self) {
+            if let Some((settings, handler)) = self.show_removed_messages_handler.take() {
+                settings.disconnect(handler);
+            }
             if let Some(handle) = self.watch_handle.take() {
                 handle.abort();
             }
@@ -226,6 +240,47 @@ mod imp {
                     }
                 }
             ));
+
+            // The rows of removed messages come and go with the account's
+            // setting, in the timelines that are open as well.
+            self.show_removed_messages.set(true);
+            if let Some(session) = room.session() {
+                let settings = session.settings();
+                self.show_removed_messages
+                    .set(settings.show_removed_messages());
+
+                let handler = settings.connect_show_removed_messages_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |settings| {
+                        imp.set_show_removed_messages(settings.show_removed_messages());
+                    }
+                ));
+                self.show_removed_messages_handler
+                    .replace(Some((settings, handler)));
+            }
+        }
+
+        /// Whether the given event is a removed message that the account's
+        /// setting keeps out of this timeline.
+        fn hides_removed_message(&self, event: &Event) -> bool {
+            !self.show_removed_messages.get() && event.is_removed_message()
+        }
+
+        /// Set whether the placeholder of a removed message is drawn.
+        fn set_show_removed_messages(&self, show: bool) {
+            if self.show_removed_messages.replace(show) == show {
+                return;
+            }
+
+            self.filter.changed(if show {
+                gtk::FilterChange::LessStrict
+            } else {
+                gtk::FilterChange::MoreStrict
+            });
+            // A row that left or came back changes who the row after it
+            // follows.
+            self.update_items_headers(0, self.sdk_items().n_items());
         }
 
         /// The room containing this timeline.
@@ -887,10 +942,12 @@ mod imp {
 
             // A part of a stable poll is an item that is never drawn, so
             // it is neither the row before another nor a row to give a
-            // header to.
+            // header to. The same goes for a removed message when the
+            // account's setting hides those.
             let is_hidden = |item: &glib::Object| {
-                item.downcast_ref::<Event>()
-                    .is_some_and(Event::is_stable_poll_part)
+                item.downcast_ref::<Event>().is_some_and(|event| {
+                    event.is_stable_poll_part() || self.hides_removed_message(event)
+                })
             };
 
             let (mut previous_sender, mut previous_timestamp) = (0..pos)
@@ -1097,9 +1154,20 @@ mod imp {
         }
 
         fn update_item(&self, item: &TimelineItem, data: &Arc<SdkTimelineItem>) {
+            let was_hidden_as_removed = item
+                .downcast_ref::<Event>()
+                .is_some_and(|event| self.hides_removed_message(event));
+
             item.update_with(data);
 
             if let Some(event) = item.downcast_ref::<Event>() {
+                // A message that is removed while it is on screen stays the
+                // same item, and the filter is only asked about an item when
+                // it arrives.
+                if self.hides_removed_message(event) != was_hidden_as_removed {
+                    self.filter.changed(gtk::FilterChange::Different);
+                }
+
                 // Update the identifier in the event map, in case we switched from a
                 // transaction ID to an event ID.
                 self.event_map

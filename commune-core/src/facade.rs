@@ -2356,6 +2356,8 @@ pub struct FfiSessionSettings {
     pub typing_enabled: bool,
     /// Whether URL previews are shown under messages in unencrypted rooms.
     pub url_previews_enabled: bool,
+    /// Whether a removed message leaves a row in the timeline.
+    pub show_removed_messages: bool,
     /// Whether our own presence is shared with the homeserver.
     pub share_presence: bool,
 }
@@ -3143,6 +3145,7 @@ impl CoreApp {
             public_read_receipts_enabled: settings.public_read_receipts_enabled(),
             typing_enabled: settings.typing_enabled(),
             url_previews_enabled: settings.url_previews_enabled(),
+            show_removed_messages: settings.show_removed_messages(),
             share_presence: settings.share_presence(),
         })
     }
@@ -3220,6 +3223,14 @@ impl CoreApp {
     pub fn set_url_previews_enabled(&self, enabled: bool) {
         if let Some(session) = self.first_ready_session() {
             session.settings().set_url_previews_enabled(enabled);
+        }
+    }
+
+    /// Set whether a removed message leaves a row in the timeline. The
+    /// timelines that are open follow at once.
+    pub fn set_show_removed_messages(&self, show: bool) {
+        if let Some(session) = self.first_ready_session() {
+            session.settings().set_show_removed_messages(show);
         }
     }
 
@@ -10359,8 +10370,10 @@ async fn push_timeline_items(
     // on its own time and is a reason to convert the items again.
     room.thread_counts().keep_fresh();
     let mut thread_counts = room.thread_counts().subscribe();
+    let mut show_removed = session.settings().subscribe_show_removed_messages();
 
     loop {
+        let show_removed_now = session.settings().show_removed_messages();
         let outcomes = ffi_call_outcomes(&session);
         // The stable form of a poll is aggregated from the items: its
         // votes, its end and its edits are items too, and are not drawn.
@@ -10372,7 +10385,9 @@ async fn push_timeline_items(
                 .iter()
                 .filter(|item| {
                     let unique_id = &item.unique_id().0;
-                    !polls.hides(unique_id) && !superseded.contains(unique_id)
+                    !polls.hides(unique_id)
+                        && !superseded.contains(unique_id)
+                        && (show_removed_now || !is_removed_message(item))
                 })
                 .map(|item| {
                     ffi_timeline_item(item, &session, &room, Some(&own_user_id), &outcomes, &polls)
@@ -10397,6 +10412,7 @@ async fn push_timeline_items(
                 }
             }
             Some(_) = thread_counts.next() => {}
+            Some(_) = show_removed.next() => {}
         }
     }
 }
@@ -10504,8 +10520,10 @@ async fn push_pinned_items(
     ));
     let found = Arc::new(tokio::sync::Notify::new());
     let mut duplicates = crate::session::DuplicateGuard::default();
+    let mut show_removed = session.settings().subscribe_show_removed_messages();
 
     loop {
+        let show_removed_now = session.settings().show_removed_messages();
         let outcomes = ffi_call_outcomes(&session);
         let polls = timeline.stable_polls(&items).await;
         let superseded = duplicates.superseded(room.room_id(), &items);
@@ -10515,7 +10533,9 @@ async fn push_pinned_items(
                 .iter()
                 .filter(|item| {
                     let unique_id = &item.unique_id().0;
-                    !polls.hides(unique_id) && !superseded.contains(unique_id)
+                    !polls.hides(unique_id)
+                        && !superseded.contains(unique_id)
+                        && (show_removed_now || !is_removed_message(item))
                 })
                 .map(|item| {
                     let mut ffi = ffi_timeline_item(
@@ -10619,8 +10639,18 @@ async fn push_pinned_items(
                 }
             }
             () = found.notified() => {}
+            Some(_) = show_removed.next() => {}
         }
     }
+}
+
+/// Whether the given item is the placeholder a removed message leaves,
+/// which the "show removed messages" setting keeps from crossing.
+fn is_removed_message(item: &matrix_sdk_ui::timeline::TimelineItem) -> bool {
+    use crate::matrix::ext_traits::TimelineItemContentExt;
+
+    item.as_event()
+        .is_some_and(|event| event.content().is_removed_message())
 }
 
 /// Map the SDK's send state to the FFI's.

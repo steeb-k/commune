@@ -6745,6 +6745,13 @@ class CommuneState(context: Context) {
         settings = app.sessionSettings()
     }
 
+    /// The open timelines follow by themselves: the core hands their items
+    /// over again when this changes.
+    fun setShowRemovedMessages(show: Boolean) {
+        app.setShowRemovedMessages(show)
+        settings = app.sessionSettings()
+    }
+
     fun setTypingEnabled(enabled: Boolean) {
         app.setTypingEnabled(enabled)
         settings = app.sessionSettings()

@@ -126,6 +126,11 @@ template $AccountSettingsGeneralPage: Adw.PreferencesPage {
       title: _("Link Previews");
       subtitle: _("Show a card describing the first link of a message under it. Building the card asks your homeserver about the link, so it is never done in an encrypted room.");
     }
+
+    Adw.SwitchRow removed_messages_row {
+      title: _("Removed Messages");
+      subtitle: _("Leave a line where a message was removed, saying so and why. Turned off, a removed message is gone from the conversation. This is for this account, on this device.");
+    }
   }
 
   Adw.PreferencesGroup {

@@ -93,6 +93,12 @@ fun SettingsScreen(state: CommuneState) {
             checked = settings?.urlPreviewsEnabled == true,
             onChange = { state.setUrlPreviewsEnabled(it) },
         )
+        SettingSwitch(
+            title = "Show Removed Messages",
+            subtitle = "Leave a line where a message was removed",
+            checked = settings?.showRemovedMessages == true,
+            onChange = { state.setShowRemovedMessages(it) },
+        )
         // Only where the homeserver does the refusing: elsewhere the wish
         // would be stored and nothing would act on it.
         if (state.inviteBlocking?.supported == true) {

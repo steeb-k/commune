@@ -65,6 +65,7 @@ timeline, `doc/chat-bubbles.md` for the bubbled timeline layout,
 `doc/replace-attachment.md` for swapping the file of a sent message,
 `doc/storage.md` for what the account takes on the device and giving it back,
 `doc/scheduled-messages.md` for having the homeserver send a message later,
+`doc/removed-messages.md` for the switch that hides removed messages,
 `doc/android-notifications.md` for the Android message notifications,
 `doc/android-room-screen.md` for long press, swipe to reply and Take Photo
 in the Android room,

@@ -3126,3 +3126,22 @@ it can be.
       room, edit the newer from another client: the notification says the new
       words, without a sound. Remove it: "2 new messages" or what the count
       is. Then a new message: its words, with a sound.
+
+## Hiding removed messages — `doc/removed-messages.md` — 28 December 2026
+
+Seen on the emulator against the local homeserver, in one room that is not
+encrypted: the switch on the page; turned off, the five placeholders gone
+when the room was opened again; a message removed while the room was open
+leaving nothing; turned on, all of them back. Not seen: the room changing
+under a switch flipped while it is on screen (the page covers it), a thread,
+the pinned messages, a restart, and a telephone.
+
+* [ ] **Account Settings ▸ Privacy ▸ Show Removed Messages** is there under
+      Show Link Previews, turned on.
+* [ ] **Turned off, "Message removed" is gone** from the room the settings
+      were opened from, without leaving and coming back, and the messages
+      around it close up.
+* [ ] **A message removed while the room is open** leaves nothing.
+* [ ] **Still off after the application is closed and opened.**
+* [ ] **Turned on, the rows are back**, with their reasons.
+* [ ] **A thread and the pinned messages** follow the same switch.

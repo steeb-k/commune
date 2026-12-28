@@ -12,10 +12,11 @@
 //! `GObject` shells removed: the same JSON document, under the same
 //! `"sessions"` key, so a GTK profile's settings carry over unchanged.
 //!
-//! Change notification is deliberately absent for now: these values are
-//! read when a screen opens and written when the user flips a switch, and
-//! nothing binds to them live yet. Wrap the hot ones in
-//! `eyeball::SharedObservable` when the settings UI chunk needs it.
+//! Change notification is absent for all but one: these values are read
+//! when a screen opens and written when the user flips a switch. The one is
+//! `show_removed_messages`, which the open timelines follow
+//! (`doc/removed-messages.md`). Wrap another in `eyeball::SharedObservable`
+//! when something has to follow it live.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -24,6 +25,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+use eyeball::{SharedObservable, Subscriber};
 use indexmap::{IndexMap, IndexSet};
 use ruma::{OwnedServerName, events::media_preview_config::MediaPreviews};
 use serde::{Deserialize, Serialize};
@@ -166,6 +168,14 @@ pub struct StoredSessionSettings {
     )]
     url_previews_enabled: bool,
 
+    /// Whether a removed message leaves a row in the timeline, saying that
+    /// it was removed and why.
+    #[serde(
+        default = "ruma::serde::default_true",
+        skip_serializing_if = "ruma::serde::is_true"
+    )]
+    show_removed_messages: bool,
+
     /// The sections that are expanded.
     #[serde(default)]
     sections_expanded: SectionsExpanded,
@@ -217,6 +227,7 @@ impl Default for StoredSessionSettings {
             public_read_receipts_enabled: true,
             typing_enabled: true,
             url_previews_enabled: true,
+            show_removed_messages: true,
             share_presence: true,
             sections_expanded: Default::default(),
             media_previews_enabled: Default::default(),
@@ -310,6 +321,10 @@ struct SessionSettingsInner {
     session_id: String,
     /// The stored settings.
     stored: Mutex<StoredSessionSettings>,
+    /// Whether removed messages are shown, for the timelines that are open
+    /// while the switch is flipped. The stored value is the truth and this
+    /// follows it.
+    show_removed_messages: SharedObservable<bool>,
     /// The list these settings persist through.
     list: Weak<SessionListSettingsInner>,
 }
@@ -329,6 +344,7 @@ impl SessionSettings {
     ) -> Self {
         Self(Arc::new(SessionSettingsInner {
             session_id: session_id.to_owned(),
+            show_removed_messages: SharedObservable::new(stored.show_removed_messages),
             stored: Mutex::new(stored),
             list,
         }))
@@ -432,6 +448,27 @@ impl SessionSettings {
             return;
         }
         self.write(|s| s.url_previews_enabled = enabled);
+    }
+
+    /// Whether a removed message leaves a row in the timeline.
+    #[must_use]
+    pub fn show_removed_messages(&self) -> bool {
+        self.read(|s| s.show_removed_messages)
+    }
+
+    /// Set whether a removed message leaves a row in the timeline.
+    pub fn set_show_removed_messages(&self, show: bool) {
+        if self.show_removed_messages() == show {
+            return;
+        }
+        self.write(|s| s.show_removed_messages = show);
+        self.0.show_removed_messages.set(show);
+    }
+
+    /// Be told when [`Self::show_removed_messages`] changes: a timeline that
+    /// is open hides or brings back its rows at once.
+    pub fn subscribe_show_removed_messages(&self) -> Subscriber<bool> {
+        self.0.show_removed_messages.subscribe()
     }
 
     /// Custom servers to explore.
@@ -650,6 +687,11 @@ mod tests {
 
     /// Session settings persist through the settings store and survive a
     /// reload, keeping their order.
+    ///
+    /// Removed messages are shown until the account says otherwise, and a
+    /// subscriber hears of the change. This is one test and not two because
+    /// every list writes the whole document: two tests over the one store
+    /// would overwrite each other's sessions.
     #[test]
     fn session_settings_survive_a_reload() {
         crate::config::init_test_config();
@@ -666,16 +708,26 @@ mod tests {
             .set_notifications_enabled(false);
         settings.get_or_create(&id_b).set_typing_enabled(false);
 
+        let session_b = settings.get_or_create(&id_b);
+        assert!(session_b.show_removed_messages());
+        let mut subscriber = session_b.subscribe_show_removed_messages();
+        session_b.set_show_removed_messages(false);
+        assert!(!subscriber.next_now());
+
         let reloaded = SessionListSettings::new();
         reloaded.load();
 
         let session_a = reloaded.get_or_create(&id_a);
         assert!(!session_a.notifications_enabled());
         assert!(session_a.typing_enabled());
+        assert!(session_a.show_removed_messages());
 
         let session_b = reloaded.get_or_create(&id_b);
         assert!(session_b.notifications_enabled());
         assert!(!session_b.typing_enabled());
+        assert!(!session_b.show_removed_messages());
+        // A subscriber of the reloaded settings starts from what was stored.
+        assert!(!session_b.subscribe_show_removed_messages().get());
 
         let ids = reloaded.session_ids();
         assert!(ids.get_index_of(&id_a) < ids.get_index_of(&id_b));

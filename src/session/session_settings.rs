@@ -24,6 +24,9 @@ mod imp {
         /// Whether typing notifications are enabled for this session.
         #[property(get = Self::typing_enabled, set = Self::set_typing_enabled, explicit_notify, default = true)]
         typing_enabled: PhantomData<bool>,
+        /// Whether a removed message leaves a row in the timeline.
+        #[property(get = Self::show_removed_messages, set = Self::set_show_removed_messages, explicit_notify, default = true)]
+        show_removed_messages: PhantomData<bool>,
     }
 
     #[glib::object_subclass]
@@ -85,6 +88,21 @@ mod imp {
             self.inner().set_typing_enabled(enabled);
             self.obj().notify_typing_enabled();
         }
+
+        /// Whether a removed message leaves a row in the timeline.
+        fn show_removed_messages(&self) -> bool {
+            self.inner().show_removed_messages()
+        }
+
+        /// Set whether a removed message leaves a row in the timeline.
+        fn set_show_removed_messages(&self, show: bool) {
+            if self.show_removed_messages() == show {
+                return;
+            }
+
+            self.inner().set_show_removed_messages(show);
+            self.obj().notify_show_removed_messages();
+        }
     }
 }
 
@@ -93,7 +111,7 @@ glib::wrapper! {
     ///
     /// The values, their JSON and their persistence are
     /// [`commune_core::settings::SessionSettings`]; this is the `GObject`
-    /// shell three `.blp` rows bind to bidirectionally, and the only thing
+    /// shell four `.blp` rows bind to bidirectionally, and the only thing
     /// it adds is the `notify` they need.
     ///
     /// The core has no change notification for these — it does not need
