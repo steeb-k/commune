@@ -73,6 +73,24 @@
   </content_rating>
 
   <releases>@development-release@
+    <release version="1~rc14" type="development" date="2026-12-28">
+      <description>
+        <p>
+          The fourteenth release candidate lets you hide removed messages.
+        </p>
+        <ul>
+          <li>
+            A removed message leaves a line saying so. A new switch in the account settings,
+            Removed Messages, turns that off: a removed message is then gone from the
+            conversation. It is on by default, and is set for each account on each device.
+          </li>
+          <li>
+            An update to the D-Bus library corrects a flaw that let another program on the
+            computer cut Commune off from the session bus.
+          </li>
+        </ul>
+      </description>
+    </release>
     <release version="1~rc13" type="development" date="2026-12-25">
       <description>
         <p>
